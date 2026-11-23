@@ -3,34 +3,48 @@
  * Connects directly to backend MongoDB /api/superadmin/* routes
  */
 
+import adminAuthApi from './adminAuthApi';
+import { cachedApiGet, invalidateApiCache } from './apiCache';
+
 const BASE_URL = import.meta.env?.VITE_API_URL || '/api';
 
 async function request(endpoint, options = {}) {
   const url = `${BASE_URL}${endpoint}`;
-  let token = '';
-  try {
-    token = typeof window !== 'undefined' ? localStorage.getItem('admafia_admin_token') || '' : '';
-  } catch (e) {}
-  const defaultHeaders = {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  const method = String(options.method || 'GET').toUpperCase();
+  const token = adminAuthApi.getToken('superadmin') || adminAuthApi.getToken();
+
+  const execFetch = async () => {
+    const defaultHeaders = {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+
+    const response = await fetch(url, {
+      credentials: 'include',
+      ...options,
+      headers: {
+        ...defaultHeaders,
+        ...(options.headers || {}),
+      },
+    });
+
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const errorMsg = json.error || `HTTP ${response.status}: ${response.statusText}`;
+      throw new Error(errorMsg);
+    }
+    return json;
   };
 
-  const response = await fetch(url, {
-    credentials: 'include',
-    ...options,
-    headers: {
-      ...defaultHeaders,
-      ...(options.headers || {}),
-    },
-  });
-
-  const json = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const errorMsg = json.error || `HTTP ${response.status}: ${response.statusText}`;
-    throw new Error(errorMsg);
+  if (method === 'GET' && !options.noCache) {
+    const cacheKey = `sa:${token.slice(-10)}:${url}`;
+    return cachedApiGet(cacheKey, execFetch, { ttlMs: options.ttlMs ?? 12000, force: Boolean(options.force) });
   }
-  return json;
+
+  const res = await execFetch();
+  // Any mutation immediately invalidates cached GET responses so UI stays 100% live
+  invalidateApiCache();
+  return res;
 }
 
 function buildQuery(params = {}) {
@@ -45,7 +59,7 @@ function buildQuery(params = {}) {
 
 export const superadminApi = {
   // 1. Dashboard Overview
-  getDashboardSummary: () => request('/superadmin/dashboard/summary'),
+  getDashboardSummary: (opts = {}) => request('/superadmin/dashboard/summary', opts),
 
   // 2. Check Queries
   getQueries: (params) => request(`/superadmin/queries${buildQuery(params)}`),

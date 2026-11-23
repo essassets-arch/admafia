@@ -1,12 +1,186 @@
 /**
  * AdMafia Unified Department & Admin Authentication Service
- * Communicates with MongoDB system_users collection via HttpOnly Cookie + HS256 JWT
+ * Communicates with MongoDB system_users collection via HttpOnly Cookie + HS256 JWT.
+ *
+ * Multi-Tab / Multi-Department Isolation:
+ * - Each browser tab pins its active staff session in `sessionStorage` so signing into
+ *   Marketing / Graphics / Super Admin in Tab 2 NEVER kicks out Sales in Tab 1.
+ * - Each department also persists its own `localStorage` slot (`admafia_dept_session_<dept>`)
+ *   so reopening `/sales` or `/superadmin` in a new tab resumes immediately.
+ * - Super Admin sessions seamlessly authorize all 4 department workspaces.
  */
 
 const API_BASE = '';
 
 const STORAGE_KEY = 'admafia_admin_user';
 const TOKEN_KEY = 'admafia_admin_token';
+const TAB_USER_KEY = 'admafia_tab_admin_user';
+const TAB_TOKEN_KEY = 'admafia_tab_admin_token';
+const DEPT_SLOT_PREFIX = 'admafia_dept_session_';
+
+function normalizeDeptKey(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s.includes('superadmin') || s.includes('super admin') || s === 'admin') return 'superadmin';
+  if (s.includes('sales') || s.includes('telecaller')) return 'sales';
+  if (s.includes('marketing') || s.includes('campaign')) return 'marketing';
+  if (s.includes('graphic') || s.includes('creative') || s.includes('designer')) return 'graphics';
+  return '';
+}
+
+function getDeptKeyFromUrl() {
+  if (typeof window === 'undefined') return '';
+  try {
+    const p = (window.location.pathname || '').toLowerCase();
+    const h = (window.location.hash || '').toLowerCase();
+    if (p.startsWith('/sales') || h.startsWith('#sales')) return 'sales';
+    if (p.startsWith('/marketing') || h.startsWith('#marketing') || h.startsWith('#/marketing')) return 'marketing';
+    if (p.startsWith('/graphics') || h.startsWith('#graphics') || h.startsWith('#/graphics')) return 'graphics';
+    if (
+      p.startsWith('/superadmin') ||
+      h.startsWith('#superadmin') ||
+      h.startsWith('#/superadmin') ||
+      p === '/admin' ||
+      (p.startsWith('/admin/') && !p.startsWith('/admin/login'))
+    ) {
+      return 'superadmin';
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function isTokenStructurallyValid(token) {
+  if (!token || typeof token !== 'string' || token.includes('_direct')) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64));
+    if (payload && typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function userHasAccessToDept(user, targetDept) {
+  if (!user) return false;
+  const target = normalizeDeptKey(targetDept);
+  if (!target) return true;
+
+  const role = String(user.role || '').toLowerCase();
+  const dept = String(user.department || '').toLowerCase();
+
+  // Super Admin has full access across every department workspace
+  if (dept === 'super admin' || dept === 'superadmin' || role === 'super admin' || role === 'superadmin' || role.startsWith('super admin')) {
+    return true;
+  }
+
+  if (target === 'superadmin') {
+    return role === 'operations manager' || role === 'finance auditor';
+  }
+  if (target === 'marketing') {
+    return dept === 'marketing' || role.includes('marketing') || role.includes('campaign');
+  }
+  if (target === 'graphics') {
+    return dept === 'graphics' || role.includes('graphic') || role.includes('designer');
+  }
+  if (target === 'sales') {
+    return dept === 'sales' || role.includes('sales') || role.includes('telecaller');
+  }
+  return dept === target;
+}
+
+function readSlot(storage, userKey, tokenKey) {
+  try {
+    const raw = storage.getItem(userKey);
+    const token = storage.getItem(tokenKey) || '';
+    if (!raw || !isTokenStructurallyValid(token)) {
+      if (raw || token) {
+        storage.removeItem(userKey);
+        storage.removeItem(tokenKey);
+      }
+      return null;
+    }
+    const user = JSON.parse(raw);
+    if (!user || typeof user !== 'object') return null;
+    return { user, token };
+  } catch {
+    return null;
+  }
+}
+
+function readDeptSlot(deptKey) {
+  if (!deptKey) return null;
+  try {
+    const raw = localStorage.getItem(`${DEPT_SLOT_PREFIX}${deptKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.user || !isTokenStructurallyValid(parsed.token)) {
+      localStorage.removeItem(`${DEPT_SLOT_PREFIX}${deptKey}`);
+      return null;
+    }
+    return { user: parsed.user, token: parsed.token };
+  } catch {
+    return null;
+  }
+}
+
+function resolveSessionForDept(targetDept = '') {
+  if (typeof window === 'undefined') return null;
+  const effectiveDept = normalizeDeptKey(targetDept) || getDeptKeyFromUrl();
+
+  // 1. Pinned per-tab sessionStorage ALWAYS wins if it is authorized for this department
+  const tabSession = readSlot(sessionStorage, TAB_USER_KEY, TAB_TOKEN_KEY);
+  if (tabSession && (!effectiveDept || userHasAccessToDept(tabSession.user, effectiveDept))) {
+    return tabSession;
+  }
+
+  // 2. Department-specific localStorage slot (survives new tabs & reloads even if another dept logged in elsewhere)
+  if (effectiveDept) {
+    const deptSession = readDeptSlot(effectiveDept);
+    if (deptSession && userHasAccessToDept(deptSession.user, effectiveDept)) {
+      // Pin into this tab's sessionStorage so subsequent clicks stay 100% isolated
+      try {
+        sessionStorage.setItem(TAB_USER_KEY, JSON.stringify(deptSession.user));
+        sessionStorage.setItem(TAB_TOKEN_KEY, deptSession.token);
+      } catch {}
+      return deptSession;
+    }
+
+    // 3. Super Admin slot authorizes every department workspace seamlessly
+    const superSession = readDeptSlot('superadmin');
+    if (superSession && userHasAccessToDept(superSession.user, effectiveDept)) {
+      try {
+        sessionStorage.setItem(TAB_USER_KEY, JSON.stringify(superSession.user));
+        sessionStorage.setItem(TAB_TOKEN_KEY, superSession.token);
+      } catch {}
+      return superSession;
+    }
+  }
+
+  // 4. Legacy global slot fallback
+  const globalSession = readSlot(localStorage, STORAGE_KEY, TOKEN_KEY);
+  if (globalSession && (!effectiveDept || userHasAccessToDept(globalSession.user, effectiveDept))) {
+    return globalSession;
+  }
+
+  // If no specific dept requested, return tab or any valid department slot
+  if (!effectiveDept) {
+    if (tabSession) return tabSession;
+    if (globalSession) return globalSession;
+    for (const key of ['superadmin', 'sales', 'marketing', 'graphics']) {
+      const s = readDeptSlot(key);
+      if (s) return s;
+    }
+  }
+
+  return null;
+}
 
 export const adminAuthApi = {
   /**
@@ -24,42 +198,10 @@ export const adminAuthApi = {
       return {
         ok: true,
         departments: [
-          {
-            id: 'superadmin',
-            name: 'Super Admin Control Center',
-            icon: '👑',
-            path: '/superadmin',
-            roleBadge: 'Super Admin',
-            color: '#7c3aed',
-            desks: ['Dashboard', 'Growth Analytics', 'Database & Snapshots', 'Check Queries', 'Manage Finance', 'Check Refunds', 'Account Top-Up', 'Account Block / Activate', 'Add User / Business'],
-          },
-          {
-            id: 'marketing',
-            name: 'Marketing Department',
-            icon: '✨',
-            path: '/marketing',
-            roleBadge: 'Marketing Manager',
-            color: '#ec4899',
-            desks: ['Marketing Overview', 'Customers Desk', 'Build Ideas Desk', 'Create Post Ideas', 'Verify Posts Desk', 'Customer Marketing Control'],
-          },
-          {
-            id: 'graphics',
-            name: 'Graphics Department',
-            icon: '🎨',
-            path: '/graphics',
-            roleBadge: 'Senior Graphics Designer',
-            color: '#06b6d4',
-            desks: ['Post Requests Queue', 'Upload Post / Creative', 'Approved Posts', 'Rejected Posts / Revisions'],
-          },
-          {
-            id: 'sales',
-            name: 'Sales Department',
-            icon: '💼',
-            path: '/sales',
-            roleBadge: 'Sales Executive',
-            color: '#10b981',
-            desks: ['Sales Executive Dashboard', 'Customer Groups Desk', 'Lead Qualification & Follow-up Desks'],
-          },
+          { id: 'superadmin', name: 'Super Admin Control Center', icon: '👑', path: '/superadmin', roleBadge: 'Super Admin', color: '#7c3aed', desks: [] },
+          { id: 'marketing', name: 'Marketing Department', icon: '✨', path: '/marketing', roleBadge: 'Marketing Manager', color: '#ec4899', desks: [] },
+          { id: 'graphics', name: 'Graphics Department', icon: '🎨', path: '/graphics', roleBadge: 'Senior Graphics Designer', color: '#06b6d4', desks: [] },
+          { id: 'sales', name: 'Sales Department', icon: '💼', path: '/sales', roleBadge: 'Sales Executive', color: '#10b981', desks: [] },
         ],
       };
     }
@@ -93,51 +235,40 @@ export const adminAuthApi = {
   },
 
   /**
-   * Save user session to localStorage
+   * Save user session to per-tab sessionStorage + department-scoped localStorage slot + global key
    */
   saveSession(user, token) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
+      if (typeof window === 'undefined') return;
       if (token) {
+        sessionStorage.setItem(TAB_USER_KEY, JSON.stringify(user));
+        sessionStorage.setItem(TAB_TOKEN_KEY, token);
+
+        const deptKey = normalizeDeptKey(user?.department || user?.role);
+        if (deptKey) {
+          localStorage.setItem(`${DEPT_SLOT_PREFIX}${deptKey}`, JSON.stringify({ user, token }));
+        }
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
         localStorage.setItem(TOKEN_KEY, token);
       }
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new Event('admafia_admin_session_changed'));
-      }
+      window.dispatchEvent(new Event('admafia_admin_session_changed'));
     } catch (e) {
-      console.warn('[adminAuthApi] Could not save session to localStorage', e);
+      console.warn('[adminAuthApi] Could not save session', e);
     }
   },
 
   /**
-   * Get active authenticated user (requires valid, non-expired JWT token)
+   * Get active authenticated user for current tab or target department (requires valid non-expired JWT)
    */
-  getCurrentUser() {
-    try {
-      if (typeof window === 'undefined') return null;
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return null;
-      const token = localStorage.getItem(TOKEN_KEY) || '';
-      const parts = token.split('.');
-      if (!token || token.includes('_direct') || parts.length !== 3) {
-        localStorage.removeItem(STORAGE_KEY);
-        localStorage.removeItem(TOKEN_KEY);
-        return null;
-      }
-      // Verify JWT expiration claim if present
-      try {
-        const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-        const payload = JSON.parse(atob(base64));
-        if (payload && typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
-          localStorage.removeItem(STORAGE_KEY);
-          localStorage.removeItem(TOKEN_KEY);
-          return null;
-        }
-      } catch {}
-      return JSON.parse(raw);
-    } catch (e) {
-      return null;
-    }
+  getCurrentUser(targetDept = '') {
+    return resolveSessionForDept(targetDept)?.user || null;
+  },
+
+  /**
+   * Get active session token for current tab or target department
+   */
+  getToken(targetDept = '') {
+    return resolveSessionForDept(targetDept)?.token || '';
   },
 
   /**
@@ -170,50 +301,59 @@ export const adminAuthApi = {
   },
 
   /**
-   * Resolve workspace respecting an optional `?dept=` query if authorized, else default workspace
+   * Resolve workspace respecting an optional `?dept=` query ONLY if authorized; returns null if unauthorized
    */
   resolveRequestedWorkspace(deptQuery = '') {
+    const requestedKey = normalizeDeptKey(deptQuery);
+    if (requestedKey) {
+      const user = this.getCurrentUser(requestedKey);
+      if (!user || !userHasAccessToDept(user, requestedKey)) return null;
+      if (requestedKey === 'sales') return { path: '/sales', view: 'sales-portal', label: 'Sales Desk' };
+      if (requestedKey === 'marketing') return { path: '/marketing', view: 'marketing-portal', label: 'Marketing Desk' };
+      if (requestedKey === 'graphics') return { path: '/graphics', view: 'graphics-portal', label: 'Graphics Studio' };
+      if (requestedKey === 'superadmin') return { path: '/superadmin', view: 'superadmin-portal', label: 'Super Admin HQ' };
+    }
     const user = this.getCurrentUser();
     if (!user) return null;
-    const q = String(deptQuery || '').toLowerCase();
-    if (q.includes('sales') && this.hasAccessTo('Sales')) {
-      return { path: '/sales', view: 'sales-portal', label: 'Sales Desk' };
-    }
-    if (q.includes('marketing') && this.hasAccessTo('Marketing')) {
-      return { path: '/marketing', view: 'marketing-portal', label: 'Marketing Desk' };
-    }
-    if (q.includes('graphics') && this.hasAccessTo('Graphics')) {
-      return { path: '/graphics', view: 'graphics-portal', label: 'Graphics Studio' };
-    }
-    if ((q.includes('superadmin') || q.includes('super admin')) && this.hasAccessTo('Super Admin')) {
-      return { path: '/superadmin', view: 'superadmin-portal', label: 'Super Admin HQ' };
-    }
     return this.getDefaultWorkspace(user);
   },
 
   /**
-   * Get active session token
+   * Clear current tab + scoped department session (never kills Customer Portal cookie)
    */
-  getToken() {
+  logout(scopeDept = '') {
     try {
-      return localStorage.getItem(TOKEN_KEY) || '';
-    } catch (e) {
-      return '';
-    }
-  },
-
-  /**
-   * Clear session & HttpOnly cookie on Sign Out
-   */
-  logout() {
-    try {
+      const activeUser = this.getCurrentUser(scopeDept);
+      const deptKey = normalizeDeptKey(scopeDept) || getDeptKeyFromUrl() || normalizeDeptKey(activeUser?.department || activeUser?.role);
       fetch(`${API_BASE}/api/auth/logout`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'staff' }),
       }).catch(() => {});
-      localStorage.removeItem(STORAGE_KEY);
-      localStorage.removeItem(TOKEN_KEY);
+
+      sessionStorage.removeItem(TAB_USER_KEY);
+      sessionStorage.removeItem(TAB_TOKEN_KEY);
+
+      if (deptKey) {
+        localStorage.removeItem(`${DEPT_SLOT_PREFIX}${deptKey}`);
+      }
+      // Only remove global fallback if it belongs to the same department being signed out
+      const globalRaw = localStorage.getItem(STORAGE_KEY);
+      if (globalRaw) {
+        try {
+          const parsed = JSON.parse(globalRaw);
+          const globalDept = normalizeDeptKey(parsed?.department || parsed?.role);
+          if (!deptKey || globalDept === deptKey) {
+            localStorage.removeItem(STORAGE_KEY);
+            localStorage.removeItem(TOKEN_KEY);
+          }
+        } catch {
+          localStorage.removeItem(STORAGE_KEY);
+          localStorage.removeItem(TOKEN_KEY);
+        }
+      }
+
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event('admafia_admin_session_changed'));
       }
@@ -221,38 +361,11 @@ export const adminAuthApi = {
   },
 
   /**
-   * Check if current user has authorized access to a department
-   * @param {'Super Admin'|'Marketing'|'Graphics'|'Sales'|string} targetDept
+   * Check if current tab or department slot has authorized access to `targetDept`
    */
   hasAccessTo(targetDept) {
-    const user = this.getCurrentUser();
-    if (!user) return false;
-
-    const role = (user.role || '').toLowerCase();
-    const dept = (user.department || '').toLowerCase();
-    const target = (targetDept || '').toLowerCase();
-
-    if (dept === 'super admin' || role === 'super admin' || role === 'operations manager' || role === 'finance auditor') {
-      return true;
-    }
-
-    if (target.includes('superadmin') || target.includes('super admin')) {
-      return dept === 'super admin' || role.includes('super admin');
-    }
-
-    if (target.includes('marketing')) {
-      return dept === 'marketing' || role.includes('marketing') || role.includes('campaign');
-    }
-
-    if (target.includes('graphics') || target.includes('creative')) {
-      return dept === 'graphics' || role.includes('graphic') || role.includes('designer');
-    }
-
-    if (target.includes('sales')) {
-      return dept === 'sales' || role.includes('sales') || role.includes('telecaller');
-    }
-
-    return dept === target;
+    const user = this.getCurrentUser(targetDept);
+    return userHasAccessToDept(user, targetDept);
   },
 };
 

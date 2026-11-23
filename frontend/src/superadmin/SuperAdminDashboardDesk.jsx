@@ -39,11 +39,11 @@ export default function SuperAdminDashboardDesk({ onNavigateToDesk, onNavigate }
   });
   const [unitToday, setUnitToday] = useState(null);
 
-  const loadDashboard = useCallback(async () => {
+  const loadDashboard = useCallback(async (force = false) => {
     try {
       const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
       const [res, unitRes] = await Promise.all([
-        superadminApi.getDashboardSummary(),
+        superadminApi.getDashboardSummary({ force }),
         superadminApi.getUnitFinance({ from: todayIso, to: todayIso }).catch(() => null),
       ]);
       if (res && res.ok) {
@@ -65,14 +65,17 @@ export default function SuperAdminDashboardDesk({ onNavigateToDesk, onNavigate }
   }, []);
 
   useEffect(() => {
-    loadDashboard();
-    const timer = setInterval(loadDashboard, 30000);
+    loadDashboard(false);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadDashboard(true);
+    }, 30000);
     return () => clearInterval(timer);
   }, [loadDashboard]);
 
   const handleRefresh = () => {
     setRefreshing(true);
-    loadDashboard();
+    loadDashboard(true);
   };
 
   const { summary, recentTransactions, recentAuditActions } = data;

@@ -18,6 +18,7 @@ import adminAuthApi from '../services/adminAuthApi';
 import NotificationBell from '../components/NotificationBell';
 import { useAdminTheme } from '../utils/adminTheme';
 import AdminThemeToggle from '../components/AdminThemeToggle';
+import AdminLiveClock from '../components/AdminLiveClock';
 import './marketing.css';
 
 const DESK_TO_STUDIO = {
@@ -74,7 +75,7 @@ function resolveDeskFromUrl() {
 
 export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
   const { theme } = useAdminTheme();
-  const activeUser = adminAuthApi.getCurrentUser() || {
+  const activeUser = adminAuthApi.getCurrentUser('marketing') || {
     fullName: 'Senior Marketing Director',
     role: 'Marketing Manager',
   };
@@ -92,15 +93,8 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
   const [targetIdeaId, setTargetIdeaId] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [summary, setSummary] = useState(null);
-  const [liveClock, setLiveClock] = useState(() => new Date());
 
   const activeStudio = DESK_TO_STUDIO[activeDesk] || 'campaigns_hub';
-
-  // Real-time IST Clock
-  useEffect(() => {
-    const timer = setInterval(() => setLiveClock(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   // Sync hash/popstate
   useEffect(() => {
@@ -118,7 +112,7 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
     };
   }, []);
 
-  // Fetch summary badge counts
+  // Fetch summary badge counts (background refresh only; no redundant re-fetch on sub-tab click)
   const loadSummary = useCallback(async () => {
     try {
       const res = await marketingApi.getSummary();
@@ -132,9 +126,12 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
 
   useEffect(() => {
     loadSummary();
-    const interval = setInterval(loadSummary, 30000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadSummary();
+    }, 45000);
     return () => clearInterval(interval);
-  }, [activeDesk, loadSummary]);
+  }, [loadSummary]);
 
   const navigateToDesk = (deskOrStudioKey, customerId = null, ideaId = null) => {
     const raw = String(deskOrStudioKey || '').trim().toLowerCase().replace(/-/g, '_');
@@ -342,13 +339,7 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
               <span className="mkt-topbar-logout-label">Logout</span>
             </button>
             <div className="marketing-clock-tag">
-              {liveClock.toLocaleTimeString('en-IN', {
-                timeZone: 'Asia/Kolkata',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-                hour12: true,
-              })} IST
+              <AdminLiveClock variant="text" />
             </div>
             <div
               className="mkt-user-pill"

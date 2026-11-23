@@ -40,14 +40,15 @@ export default function AdminLoginPage({
     }
   };
 
-  // Never show Administrator Sign In if an active admin/staff session is already valid (checked once on mount)
+  // Never show Administrator Sign In if an active admin/staff session is ALREADY authorized for the requested dept
   useEffect(() => {
-    const existing = adminAuthApi.getCurrentUser();
-    if (!existing) return;
     const deptParam =
       typeof window !== 'undefined' ? new URLSearchParams(window.location.search || '').get('dept') || '' : '';
     const ws = adminAuthApi.resolveRequestedWorkspace(deptParam);
-    goToWorkspace(existing, targetUrl || ws?.path || '/superadmin');
+    if (!ws) return;
+    const existing = adminAuthApi.getCurrentUser(deptParam);
+    if (!existing) return;
+    goToWorkspace(existing, targetUrl || ws.path || '/superadmin');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

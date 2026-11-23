@@ -1665,22 +1665,8 @@ export function SmartTable({
         </div>
       )}
 
-      {/* 2A. LIVE REACT-PORTAL TABULATOR v6 ENGINE */}
-      {viewMode === 'tabulator' && (
-        <TabulatorLiveGrid
-          visibleHeaders={visibleHeaders}
-          pagedRecords={pagedRecords}
-          emptyNode={emptyBlockNode}
-          sortState={sortState}
-          onToggleSort={handleToggleSort}
-          showColFilters={showColFilters}
-          colFilters={colFilters}
-          onColFilterChange={handleColFilterChange}
-          onClearColFilters={handleClearColFilters}
-          activeColFilterCount={activeColFilterCount}
-          fallbackTableNode={classicGridNode}
-        />
-      )}
+      {/* 2A. INSTANT NATIVE REACT DATA GRID (Zero 460KB Tabulator waterfall / zero portal rebuilds) */}
+      {viewMode === 'tabulator' && classicGridNode}
 
       {/* 2B. MOBILE-FIRST RESPONSIVE CARDS VIEW */}
       {viewMode === 'cards' && (

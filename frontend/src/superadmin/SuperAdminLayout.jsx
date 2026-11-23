@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import {
   LayoutDashboard,
   HelpCircle,
@@ -18,22 +18,23 @@ import {
 } from 'lucide-react';
 
 import SuperAdminDashboardDesk from './SuperAdminDashboardDesk';
-import SuperAdminGrowthAnalyticsDesk from './SuperAdminGrowthAnalyticsDesk';
-import SuperAdminLaunchOfferDesk from './SuperAdminLaunchOfferDesk';
-import SuperAdminDatabaseDesk from './SuperAdminDatabaseDesk';
-import SuperAdminQueriesDesk from './SuperAdminQueriesDesk';
-import SuperAdminFinanceDesk from './SuperAdminFinanceDesk';
-import SuperAdminUnitFinanceDesk from './SuperAdminUnitFinanceDesk';
-import SuperAdminRefundsDesk from './SuperAdminRefundsDesk';
-import SuperAdminTopupsDesk from './SuperAdminTopupsDesk';
-import SuperAdminAccountsDesk from './SuperAdminAccountsDesk';
-import SuperAdminAddUserDesk from './SuperAdminAddUserDesk';
-import SuperAdminCountryPricingDesk from './SuperAdminCountryPricingDesk';
+const SuperAdminGrowthAnalyticsDesk = lazy(() => import('./SuperAdminGrowthAnalyticsDesk'));
+const SuperAdminLaunchOfferDesk = lazy(() => import('./SuperAdminLaunchOfferDesk'));
+const SuperAdminDatabaseDesk = lazy(() => import('./SuperAdminDatabaseDesk'));
+const SuperAdminQueriesDesk = lazy(() => import('./SuperAdminQueriesDesk'));
+const SuperAdminFinanceDesk = lazy(() => import('./SuperAdminFinanceDesk'));
+const SuperAdminUnitFinanceDesk = lazy(() => import('./SuperAdminUnitFinanceDesk'));
+const SuperAdminRefundsDesk = lazy(() => import('./SuperAdminRefundsDesk'));
+const SuperAdminTopupsDesk = lazy(() => import('./SuperAdminTopupsDesk'));
+const SuperAdminAccountsDesk = lazy(() => import('./SuperAdminAccountsDesk'));
+const SuperAdminAddUserDesk = lazy(() => import('./SuperAdminAddUserDesk'));
+const SuperAdminCountryPricingDesk = lazy(() => import('./SuperAdminCountryPricingDesk'));
 
 import superadminApi from '../services/superadminApi';
 import adminAuthApi from '../services/adminAuthApi';
 import NotificationBell from '../components/NotificationBell';
 import AdminThemeToggle from '../components/AdminThemeToggle';
+import AdminLiveClock from '../components/AdminLiveClock';
 import { useAdminTheme } from '../utils/adminTheme';
 import './superadmin.css';
 
@@ -102,9 +103,9 @@ function resolveDeskFromUrl() {
   }
 }
 
-export default function SuperAdminLayout({ onSignOut, onBackToWebsite }) {
+export default function SuperAdminLayout({ onSignOut, onBackToWebsite, onSwitchDepartment }) {
   const { theme } = useAdminTheme();
-  const activeUser = adminAuthApi.getCurrentUser() || {
+  const activeUser = adminAuthApi.getCurrentUser('superadmin') || {
     fullName: 'Ad Mafia Executive Super Admin',
     role: 'Super Admin',
   };
@@ -120,16 +121,9 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite }) {
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [summary, setSummary] = useState(null);
-  const [liveClock, setLiveClock] = useState(() => new Date());
   const [syncing, setSyncing] = useState(false);
 
   const activeHub = DESK_TO_HUB[activeDesk] || 'command_center';
-
-  // Live IST Clock
-  useEffect(() => {
-    const timer = setInterval(() => setLiveClock(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   // Sync hash/popstate
   useEffect(() => {
@@ -147,11 +141,11 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite }) {
     };
   }, []);
 
-  // Fetch summary badge counts
-  const loadSummaryData = useCallback(async () => {
+  // Fetch summary badge counts (deduplicated via SWR cache; no redundant fetch on every sub-tab switch)
+  const loadSummaryData = useCallback(async (force = false) => {
     setSyncing(true);
     try {
-      const res = await superadminApi.getDashboardSummary();
+      const res = await superadminApi.getDashboardSummary({ force });
       if (res && res.ok) {
         setSummary(res.summary);
       }
@@ -159,14 +153,17 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite }) {
       console.error('[SuperAdminLayout] Summary load error:', err);
     } finally {
       setSyncing(false);
-    };
+    }
   }, []);
 
   useEffect(() => {
-    loadSummaryData();
-    const interval = setInterval(loadSummaryData, 30000); // 30s live refresh
+    loadSummaryData(false);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadSummaryData(true);
+    }, 45000);
     return () => clearInterval(interval);
-  }, [activeDesk, loadSummaryData]);
+  }, [loadSummaryData]);
 
   // Supports both hub keys ('finance_hub') and legacy desk keys ('refunds', 'accounts_users', etc.)
   const navigateToDesk = (keyOrHub) => {
@@ -395,7 +392,7 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite }) {
               type="button"
               className="sa-footer-link"
               style={{ fontSize: 11, padding: '7px 8px', justifyContent: 'center' }}
-              onClick={() => (window.location.href = '/marketing')}
+              onClick={() => (onSwitchDepartment ? onSwitchDepartment('/marketing', 'marketing-portal') : (window.location.href = '/marketing'))}
               title="Switch to Marketing Operations"
             >
               <Sparkles size={13} color="#a855f7" />
@@ -405,7 +402,7 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite }) {
               type="button"
               className="sa-footer-link"
               style={{ fontSize: 11, padding: '7px 8px', justifyContent: 'center' }}
-              onClick={() => (window.location.href = '/graphics')}
+              onClick={() => (onSwitchDepartment ? onSwitchDepartment('/graphics', 'graphics-portal') : (window.location.href = '/graphics'))}
               title="Switch to Graphics Creative Desk"
             >
               <Palette size={13} color="#ec4899" />
@@ -418,7 +415,7 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite }) {
               type="button"
               className="sa-footer-link"
               style={{ fontSize: 11, padding: '7px 8px', justifyContent: 'center' }}
-              onClick={() => (window.location.href = '/sales')}
+              onClick={() => (onSwitchDepartment ? onSwitchDepartment('/sales', 'sales-portal') : (window.location.href = '/sales'))}
               title="Switch to Sales Operations Desk"
             >
               <Briefcase size={13} color="#3b82f6" />
@@ -479,19 +476,8 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite }) {
           </div>
 
           <div className="sa-topbar-right">
-            {/* Live IST Clock */}
-            <div className="sa-clock-pill">
-              <Clock size={14} color="var(--adm-text-muted, #64748b)" />
-              <span>
-                {liveClock.toLocaleTimeString('en-IN', {
-                  timeZone: 'Asia/Kolkata',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                })}{' '}
-                IST
-              </span>
-            </div>
+            {/* Isolated Live IST Clock (zero parent re-renders) */}
+            <AdminLiveClock variant="pill" />
 
             {/* Synchronized White / Dark Theme Switcher */}
             <AdminThemeToggle />
@@ -500,7 +486,7 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite }) {
             <button
               type="button"
               className="sa-icon-btn"
-              onClick={loadSummaryData}
+              onClick={() => loadSummaryData(true)}
               title="Refresh Control Center Data"
             >
               <RefreshCw size={16} className={syncing ? 'sa-spin' : ''} />
@@ -554,49 +540,57 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite }) {
             <SuperAdminDashboardDesk onNavigate={navigateToDesk} onNavigateToDesk={navigateToDesk} />
           )}
 
-          {activeDesk === 'growth_analytics' && (
-            <SuperAdminGrowthAnalyticsDesk />
-          )}
+          <Suspense
+            fallback={
+              <div style={{ padding: '40px 24px', textAlign: 'center', color: '#64748b', fontSize: 13, fontWeight: 600 }}>
+                Loading desk module...
+              </div>
+            }
+          >
+            {activeDesk === 'growth_analytics' && (
+              <SuperAdminGrowthAnalyticsDesk />
+            )}
 
-          {activeDesk === 'launch_offer' && (
-            <SuperAdminLaunchOfferDesk />
-          )}
+            {activeDesk === 'launch_offer' && (
+              <SuperAdminLaunchOfferDesk />
+            )}
 
-          {activeDesk === 'database_backups' && (
-            <SuperAdminDatabaseDesk />
-          )}
+            {activeDesk === 'database_backups' && (
+              <SuperAdminDatabaseDesk />
+            )}
 
-          {activeDesk === 'queries' && (
-            <SuperAdminQueriesDesk />
-          )}
+            {activeDesk === 'queries' && (
+              <SuperAdminQueriesDesk />
+            )}
 
-          {activeDesk === 'unit_finance' && (
-            <SuperAdminUnitFinanceDesk />
-          )}
+            {activeDesk === 'unit_finance' && (
+              <SuperAdminUnitFinanceDesk />
+            )}
 
-          {activeDesk === 'finance' && (
-            <SuperAdminFinanceDesk />
-          )}
+            {activeDesk === 'finance' && (
+              <SuperAdminFinanceDesk />
+            )}
 
-          {activeDesk === 'refunds' && (
-            <SuperAdminRefundsDesk />
-          )}
+            {activeDesk === 'refunds' && (
+              <SuperAdminRefundsDesk />
+            )}
 
-          {activeDesk === 'topups' && (
-            <SuperAdminTopupsDesk />
-          )}
+            {activeDesk === 'topups' && (
+              <SuperAdminTopupsDesk />
+            )}
 
-          {activeDesk === 'accounts' && (
-            <SuperAdminAccountsDesk />
-          )}
+            {activeDesk === 'accounts' && (
+              <SuperAdminAccountsDesk />
+            )}
 
-          {activeDesk === 'country_pricing' && (
-            <SuperAdminCountryPricingDesk />
-          )}
+            {activeDesk === 'country_pricing' && (
+              <SuperAdminCountryPricingDesk />
+            )}
 
-          {activeDesk === 'add_user' && (
-            <SuperAdminAddUserDesk />
-          )}
+            {activeDesk === 'add_user' && (
+              <SuperAdminAddUserDesk />
+            )}
+          </Suspense>
         </main>
       </div>
     </div>

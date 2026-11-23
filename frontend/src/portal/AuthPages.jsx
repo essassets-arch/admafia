@@ -1643,17 +1643,13 @@ export function CustomerLoginPage({ onLoggedIn, onSwitchToRegister, onBackToWebs
           password: pwdValue,
         });
         if (staffRes && staffRes.ok) {
-          const openedPendingWa = launchPendingWhatsAppIfAny();
+          launchPendingWhatsAppIfAny();
           const dest = staffRes.targetUrl || adminAuthApi.getDefaultWorkspace(staffRes.user)?.path || '/superadmin';
-          if (!openedPendingWa) {
+          try {
+            window.history.pushState({}, '', dest);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          } catch {
             window.location.href = dest;
-          } else {
-            try {
-              window.history.pushState({}, '', dest);
-              window.dispatchEvent(new PopStateEvent('popstate'));
-            } catch {
-              window.location.href = dest;
-            }
           }
           return;
         }

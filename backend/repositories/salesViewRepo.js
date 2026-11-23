@@ -444,46 +444,61 @@ export const FAILED_TX_FILTER = {
 
 const byDateDesc = (field) => (a, b) => new Date(b[field] || 0) - new Date(a[field] || 0);
 
-/** Row-shaped data for GET /api/state (everything the legacy handler loaded with raw SQL). */
+function matchesFailedTxInMemory(t) {
+  if (!t) return false;
+  return (
+    FAIL_STATUS_RE.test(String(t.status || '')) ||
+    FAIL_TYPE_RE.test(String(t.txType || '')) ||
+    FAIL_DESC_RE.test(String(t.description || '')) ||
+    FAIL_TYPE_RE.test(String(t.paymentMethod || '')) ||
+    FAIL_UTR_RE.test(String(t.referenceUtr || ''))
+  );
+}
+
+/** Row-shaped data for GET /api/state (optimized: derives lead counts & failed txs in memory — 11 queries instead of 17). */
 export async function loadSalesStateRows() {
   const [
-    customers, wallets, leadCounts, leads, payments, pendingVerifs, queries, tasks, groups,
-    memberAgg, groupMasterAgg, groupAssignAgg, masterLeads, assignAgg, failedTxs, deletedFailed, allTxs,
+    customers, wallets, leads, payments, pendingVerifs, queries, tasks, groups,
+    masterLeads, assignAgg, deletedFailed, allTxs,
   ] = await Promise.all([
     Customer.find({}).sort({ registeredAt: -1 }).lean(),
     Wallet.find({}).lean(),
-    Lead.aggregate([{ $group: { _id: '$customerId', n: { $sum: 1 } } }]),
     Lead.find({}).sort({ assignedAt: -1 }).lean(),
     PaymentRecord.find({}).sort({ createdAt: -1 }).lean(),
     PendingVerification.find({}).sort({ submittedAt: -1 }).lean(),
     SupportQuery.find({}).sort({ createdAt: -1 }).lean(),
     SalesTask.find({}).sort({ createdAt: -1 }).lean(),
     CustomerGroup.find({}).sort({ createdAt: 1 }).lean(),
-    Customer.aggregate([
-      { $unwind: '$groupMemberships' },
-      { $group: { _id: '$groupMemberships.groupId', ids: { $addToSet: '$_id' } } },
-    ]),
-    MasterLead.aggregate([{ $match: { groupId: { $ne: null } } }, { $group: { _id: '$groupId', n: { $sum: 1 } } }]),
-    LeadAssignment.aggregate([{ $match: { groupId: { $ne: null } } }, { $group: { _id: '$groupId', n: { $sum: 1 } } }]),
     MasterLead.find({}).sort({ createdAt: -1 }).lean(),
     LeadAssignment.aggregate([
       {
         $group: {
-          _id: '$masterLeadId',
+          _id: { masterLeadId: '$masterLeadId', groupId: '$groupId' },
           recipients: { $sum: 1 },
           interested: { $sum: { $cond: [{ $eq: ['$responseStatus', 'Interested'] }, 1, 0] } },
           converted: { $sum: { $cond: [{ $in: ['$status', ['Converted', 'Won']] }, 1, 0] } },
         },
       },
     ]),
-    WalletTransaction.find(FAILED_TX_FILTER).sort({ createdAt: -1 }).lean(),
     DeletedFailedTransaction.find({}).lean(),
     WalletTransaction.find({}).sort({ createdAt: -1 }).lean(),
   ]);
 
   const walletByCust = new Map(wallets.map((w) => [w.customerId, w]));
-  const leadCountByCust = new Map(leadCounts.map((l) => [l._id, l.n]));
-  const custViewRows = customers.map((c) => buildCustomerViewRow(c, walletByCust.get(c._id), leadCountByCust.get(c._id) || 0));
+  // Compute delivered & held lead counts directly from already-loaded leads (saves extra Lead.aggregate scan)
+  const leadCountByCust = new Map();
+  const heldCountByCust = new Map();
+  for (const l of leads) {
+    if (!l.customerId) continue;
+    if (l.deliveryStatus === 'held') {
+      heldCountByCust.set(l.customerId, (heldCountByCust.get(l.customerId) || 0) + 1);
+    } else {
+      leadCountByCust.set(l.customerId, (leadCountByCust.get(l.customerId) || 0) + 1);
+    }
+  }
+  const custViewRows = customers.map((c) =>
+    buildCustomerViewRow(c, walletByCust.get(c._id), leadCountByCust.get(c._id) || 0, heldCountByCust.get(c._id) || 0)
+  );
   const custById = new Map(customers.map((c) => [c._id, c]));
   const match = makeCustomerMatcher(customers);
 
@@ -492,10 +507,34 @@ export async function loadSalesStateRows() {
   const queryRows = queries.map((q) => supportQueryToRow(q, custById.get(q.customerId)));
   const taskRows = tasks.map((t) => salesTaskToRow(t, custById.get(t.customerId)));
 
-  // Groups: customer_count = distinct members from customer memberships (+ group.members array)
-  const memberSets = new Map(memberAgg.map((m) => [m._id, new Set(m.ids)]));
-  const groupMasterCount = new Map(groupMasterAgg.map((g) => [g._id, g.n]));
-  const groupAssignCount = new Map(groupAssignAgg.map((g) => [g._id, g.n]));
+  // Derive group memberships & master-lead counts in memory from already-loaded docs (saves 3 extra aggregate scans)
+  const memberSets = new Map();
+  for (const c of customers) {
+    for (const gm of c.groupMemberships || []) {
+      if (!gm?.groupId) continue;
+      if (!memberSets.has(gm.groupId)) memberSets.set(gm.groupId, new Set());
+      memberSets.get(gm.groupId).add(c._id);
+    }
+  }
+  const groupMasterCount = new Map();
+  for (const m of masterLeads) {
+    if (m.groupId) groupMasterCount.set(m.groupId, (groupMasterCount.get(m.groupId) || 0) + 1);
+  }
+  const groupAssignCount = new Map();
+  const assignByMaster = new Map();
+  for (const a of assignAgg) {
+    const mlId = a._id?.masterLeadId;
+    const gId = a._id?.groupId;
+    if (gId) groupAssignCount.set(gId, (groupAssignCount.get(gId) || 0) + (a.recipients || 0));
+    if (mlId) {
+      const prev = assignByMaster.get(mlId) || { recipients: 0, interested: 0, converted: 0 };
+      prev.recipients += a.recipients || 0;
+      prev.interested += a.interested || 0;
+      prev.converted += a.converted || 0;
+      assignByMaster.set(mlId, prev);
+    }
+  }
+
   const groupRows = groups.map((g) => {
     const members = new Set(memberSets.get(g._id) || []);
     for (const m of g.members || []) members.add(m);
@@ -515,7 +554,6 @@ export async function loadSalesStateRows() {
   });
   const groupById = new Map(groups.map((g) => [g._id, g]));
 
-  const assignByMaster = new Map(assignAgg.map((a) => [a._id, a]));
   const masterLeadRows = masterLeads.map((m) => {
     const g = m.groupId ? groupById.get(m.groupId) : null;
     const a = assignByMaster.get(m._id);
@@ -546,6 +584,8 @@ export async function loadSalesStateRows() {
     };
   });
 
+  // Derive failed transactions in memory from already-loaded allTxs (eliminates unindexed 5-field regex DB scan!)
+  const failedTxs = allTxs.filter(matchesFailedTxInMemory);
   const failedRows = failedTxs.map((t) => {
     const c = match(t.customerId, null);
     return {

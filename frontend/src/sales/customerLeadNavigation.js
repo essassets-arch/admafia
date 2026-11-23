@@ -29,12 +29,12 @@ export function navigateToCustomerLeadPage(custOrKey, mode = 'add', from = 'lead
   params.set('mode', mode === 'history' ? 'history' : 'add');
   if (from) params.set('from', from);
   const nextHash = `#customer-leads?${params.toString()}`;
+  const nextUrl = `/sales${nextHash}`;
   try {
-    if (window.location.hash !== nextHash) {
-      window.location.hash = nextHash;
-    } else {
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    if (`${window.location.pathname}${window.location.hash}` !== nextUrl) {
+      window.history.pushState({ salesLeadWorkspace: true }, '', nextUrl);
     }
+    window.dispatchEvent(new PopStateEvent('popstate'));
     const scroller = document.querySelector('.sales-content-scroll');
     if (scroller) scroller.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (_) {}

@@ -3,34 +3,45 @@
  * Connects directly to backend MongoDB /api/graphics/* routes
  */
 
+import adminAuthApi from './adminAuthApi';
+import { cachedApiGet, invalidateApiCache } from './apiCache';
+
 const BASE_URL = import.meta.env?.VITE_API_URL || '/api';
 
 async function request(endpoint, options = {}) {
   const url = `${BASE_URL}${endpoint}`;
-  let token = '';
-  try {
-    token = typeof window !== 'undefined' ? localStorage.getItem('admafia_admin_token') || '' : '';
-  } catch (e) {}
-  const defaultHeaders = {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  const method = String(options.method || 'GET').toUpperCase();
+  const token = adminAuthApi.getToken('graphics') || adminAuthApi.getToken();
+
+  const execFetch = async () => {
+    const defaultHeaders = {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+
+    const response = await fetch(url, {
+      credentials: 'include',
+      ...options,
+      headers: {
+        ...defaultHeaders,
+        ...(options.headers || {}),
+      },
+    });
+
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const errorMsg = json.error || `HTTP ${response.status}: ${response.statusText}`;
+      throw new Error(errorMsg);
+    }
+    return json;
   };
 
-  const response = await fetch(url, {
-    credentials: 'include',
-    ...options,
-    headers: {
-      ...defaultHeaders,
-      ...(options.headers || {}),
-    },
-  });
-
-  const json = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const errorMsg = json.error || `HTTP ${response.status}: ${response.statusText}`;
-    throw new Error(errorMsg);
+  if (method === 'GET' && !options.noCache) {
+    return cachedApiGet(`gfx:${token.slice(-10)}:${url}`, execFetch, { ttlMs: options.ttlMs ?? 12000, force: Boolean(options.force) });
   }
-  return json;
+  const res = await execFetch();
+  invalidateApiCache();
+  return res;
 }
 
 export const graphicsApi = {

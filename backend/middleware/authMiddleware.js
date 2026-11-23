@@ -2,7 +2,8 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { Customer, SystemUser, SecurityEventLog } from '../models/index.js';
 
 const COOKIE_NAME = 'admafia_session';
-const DEFAULT_STAFF_TTL_SEC = 12 * 60 * 60; // 12 hours
+const STAFF_COOKIE_NAME = 'admafia_staff_session';
+const DEFAULT_STAFF_TTL_SEC = 7 * 24 * 60 * 60; // 7 days (instantly revocable via tokenVersion on logout/block)
 const DEFAULT_CUSTOMER_TTL_SEC = 7 * 24 * 60 * 60; // 7 days
 const DEV_FALLBACK_JWT_SECRET = 'admafia_default_dev_jwt_secret_change_in_prod_2026';
 
@@ -128,10 +129,10 @@ export function parseCookies(cookieHeader) {
   return out;
 }
 
-export function setAuthCookie(res, token, ttlSeconds = DEFAULT_CUSTOMER_TTL_SEC) {
+export function setAuthCookie(res, token, ttlSeconds = DEFAULT_CUSTOMER_TTL_SEC, cookieName = COOKIE_NAME) {
   const isProd = process.env.NODE_ENV === 'production';
   const parts = [
-    `${COOKIE_NAME}=${encodeURIComponent(token)}`,
+    `${cookieName}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
@@ -140,14 +141,30 @@ export function setAuthCookie(res, token, ttlSeconds = DEFAULT_CUSTOMER_TTL_SEC)
   if (isProd) {
     parts.push('Secure');
   }
-  res.setHeader('Set-Cookie', parts.join('; '));
+  const existing = res.getHeader('Set-Cookie');
+  const cookieStr = parts.join('; ');
+  if (Array.isArray(existing)) {
+    res.setHeader('Set-Cookie', [...existing, cookieStr]);
+  } else if (existing) {
+    res.setHeader('Set-Cookie', [String(existing), cookieStr]);
+  } else {
+    res.setHeader('Set-Cookie', cookieStr);
+  }
 }
 
-export function clearAuthCookie(res) {
-  res.setHeader(
-    'Set-Cookie',
-    `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
-  );
+export function clearAuthCookie(res, scope = 'all') {
+  const cookiesToClear = [];
+  if (scope === 'customer' || scope === 'all') {
+    cookiesToClear.push(`${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  }
+  if (scope === 'staff' || scope === 'all') {
+    cookiesToClear.push(`${STAFF_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  }
+  if (cookiesToClear.length === 1) {
+    res.setHeader('Set-Cookie', cookiesToClear[0]);
+  } else if (cookiesToClear.length > 1) {
+    res.setHeader('Set-Cookie', cookiesToClear);
+  }
 }
 
 export function issueCustomerSession(res, customer) {
@@ -164,7 +181,7 @@ export function issueCustomerSession(res, customer) {
     },
     DEFAULT_CUSTOMER_TTL_SEC
   );
-  setAuthCookie(res, token, DEFAULT_CUSTOMER_TTL_SEC);
+  setAuthCookie(res, token, DEFAULT_CUSTOMER_TTL_SEC, COOKIE_NAME);
   return token;
 }
 
@@ -182,7 +199,7 @@ export function issueStaffSession(res, staffUser) {
     },
     DEFAULT_STAFF_TTL_SEC
   );
-  setAuthCookie(res, token, DEFAULT_STAFF_TTL_SEC);
+  setAuthCookie(res, token, DEFAULT_STAFF_TTL_SEC, STAFF_COOKIE_NAME);
   return token;
 }
 
@@ -205,7 +222,24 @@ export function extractTokenFromRequest(req) {
   }
 
   const cookies = parseCookies(req.headers?.cookie);
+  const isStaffPath =
+    reqPath.startsWith('/api/superadmin') ||
+    reqPath.startsWith('/api/sales') ||
+    reqPath.startsWith('/api/marketing') ||
+    reqPath.startsWith('/api/graphics') ||
+    reqPath.startsWith('/api/ops') ||
+    reqPath.startsWith('/api/admin') ||
+    reqPath === '/api/state' ||
+    reqPath === '/api/auth/admin-session';
+
+  if (isStaffPath) {
+    if (cookies[STAFF_COOKIE_NAME]) return cookies[STAFF_COOKIE_NAME];
+    if (cookies[COOKIE_NAME]) return cookies[COOKIE_NAME];
+    return null;
+  }
+
   if (cookies[COOKIE_NAME]) return cookies[COOKIE_NAME];
+  if (cookies[STAFF_COOKIE_NAME]) return cookies[STAFF_COOKIE_NAME];
   return null;
 }
 

@@ -1279,7 +1279,14 @@ app.post('/api/auth/logout', async (req, res) => {
   } catch {
     // non-fatal
   }
-  clearAuthCookie(res);
+  const rawScope = String(req.body?.scope || req.query?.scope || '').toLowerCase();
+  const clearScope =
+    rawScope === 'customer' || rawScope === 'staff'
+      ? rawScope
+      : req.auth?.actorType === 'customer' || req.auth?.actorType === 'staff'
+        ? req.auth.actorType
+        : 'all';
+  clearAuthCookie(res, clearScope);
   res.json({ ok: true, message: 'Signed out successfully.' });
 });
 

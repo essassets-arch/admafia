@@ -3,6 +3,9 @@
  * Supports HttpOnly Session Cookies + Bearer JWT RBAC + Tenant Isolation
  */
 
+import adminAuthApi from './adminAuthApi';
+import { cachedApiGet, invalidateApiCache } from './apiCache';
+
 export const CUSTOMER_TOKEN_KEY = 'admafia_customer_token';
 const ADMIN_TOKEN_KEY = 'admafia_admin_token';
 
@@ -31,7 +34,7 @@ export function getActiveAuthToken() {
       h.startsWith('#marketing') ||
       h.startsWith('#graphics');
 
-    const adminTok = localStorage.getItem(ADMIN_TOKEN_KEY) || '';
+    const adminTok = adminAuthApi.getToken() || localStorage.getItem(ADMIN_TOKEN_KEY) || '';
     const custTok = localStorage.getItem(CUSTOMER_TOKEN_KEY) || '';
     if (isStaffSurface) {
       return adminTok || custTok;
@@ -44,28 +47,43 @@ export function getActiveAuthToken() {
 
 async function apiRequest(endpoint, options = {}) {
   const url = `${API_BASE}${endpoint}`;
+  const method = String(options.method || 'GET').toUpperCase();
   const token = getActiveAuthToken();
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(options.headers || {}),
+
+  const execFetch = async () => {
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
+    };
+
+    const response = await fetch(url, {
+      credentials: 'include',
+      ...options,
+      headers,
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.ok === false) {
+      const err = new Error(data.error || `API Error (${response.status})`);
+      err.status = response.status;
+      err.code = data.code || null;
+      err.payload = data;
+      throw err;
+    }
+    return data;
   };
 
-  const response = await fetch(url, {
-    credentials: 'include',
-    ...options,
-    headers,
-  });
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.ok === false) {
-    const err = new Error(data.error || `API Error (${response.status})`);
-    err.status = response.status;
-    err.code = data.code || null;
-    err.payload = data;
-    throw err;
+  if (method === 'GET' && !options.noCache && !endpoint.startsWith('/public/launch-offer')) {
+    const cacheKey = `crm:${token.slice(-10)}:${url}`;
+    return cachedApiGet(cacheKey, execFetch, { ttlMs: options.ttlMs ?? 10000, force: Boolean(options.force) });
   }
-  return data;
+
+  const res = await execFetch();
+  if (method !== 'GET') {
+    invalidateApiCache();
+  }
+  return res;
 }
 
 export const crmApi = {
@@ -91,8 +109,10 @@ export const crmApi = {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'customer' }),
       }).catch(() => {});
     } finally {
+      invalidateApiCache();
       try {
         localStorage.removeItem(CUSTOMER_TOKEN_KEY);
         localStorage.removeItem('growthline_active_user');

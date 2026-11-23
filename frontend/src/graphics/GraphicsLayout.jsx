@@ -18,6 +18,7 @@ import adminAuthApi from '../services/adminAuthApi';
 import NotificationBell from '../components/NotificationBell';
 import { useAdminTheme } from '../utils/adminTheme';
 import AdminThemeToggle from '../components/AdminThemeToggle';
+import AdminLiveClock from '../components/AdminLiveClock';
 import './graphics.css';
 
 const DESK_TO_VIEW = {
@@ -74,7 +75,7 @@ function normalizeDeskKey(key) {
 
 export default function GraphicsLayout({ onSignOut, onBackToWebsite }) {
   const { theme } = useAdminTheme();
-  const activeUser = adminAuthApi.getCurrentUser() || {
+  const activeUser = adminAuthApi.getCurrentUser('graphics') || {
     fullName: 'Lead Creative & Graphics Designer',
     role: 'Senior Graphics Designer',
   };
@@ -88,15 +89,8 @@ export default function GraphicsLayout({ onSignOut, onBackToWebsite }) {
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [summary, setSummary] = useState(null);
-  const [liveClock, setLiveClock] = useState(() => new Date());
 
   const activeView = DESK_TO_VIEW[activeDesk] || 'studio_board';
-
-  // Single 1-second IST Clock (topbar only)
-  useEffect(() => {
-    const timer = setInterval(() => setLiveClock(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   // Sync hash/popstate
   useEffect(() => {
@@ -118,7 +112,7 @@ export default function GraphicsLayout({ onSignOut, onBackToWebsite }) {
     };
   }, []);
 
-  // Fetch summary badge counts
+  // Fetch summary badge counts (background refresh only; no redundant re-fetch on sub-tab click)
   const loadSummary = useCallback(async () => {
     try {
       const res = await graphicsApi.getSummary();
@@ -132,9 +126,12 @@ export default function GraphicsLayout({ onSignOut, onBackToWebsite }) {
 
   useEffect(() => {
     loadSummary();
-    const interval = setInterval(loadSummary, 30000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadSummary();
+    }, 45000);
     return () => clearInterval(interval);
-  }, [activeDesk, loadSummary]);
+  }, [loadSummary]);
 
   const navigateToDesk = (deskKey, requestData = null) => {
     const raw = String(deskKey || '').trim().toLowerCase().replace(/[-/]/g, '_');
@@ -368,13 +365,7 @@ export default function GraphicsLayout({ onSignOut, onBackToWebsite }) {
             </button>
 
             <div className="graphics-clock-tag">
-              {liveClock.toLocaleTimeString('en-IN', {
-                timeZone: 'Asia/Kolkata',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-                hour12: true,
-              })} IST
+              <AdminLiveClock variant="text" />
             </div>
 
             <div className="graphics-user-profile">

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import Swal from 'sweetalert2';
 import { 
   Menu, X, ChevronRight, ChevronDown, Laptop, Shield, 
@@ -9,18 +9,7 @@ import MetaAdsCalculator from './components/MetaAdsCalculator';
 import WhatsAppWidget from './components/WhatsAppWidget';
 import HomepageLaunchOfferStrip from './components/HomepageLaunchOfferStrip';
 import countryService, { formatDailyRate, formatDailyBudget, formatMonthlySpend, formatCurrency } from './services/countryService';
-import AuthPage from './components/AuthPage';
-import PortalDashboard from './portal/PortalDashboard';
-import WorkspaceSetupPage from './portal/WorkspaceSetupPage';
-import CheckoutPage from './portal/CheckoutPage';
-import SalesLoginPage from './sales/SalesLoginPage';
-import SalesExecutiveDashboard from './sales/SalesExecutiveDashboard';
-import MarketingLayout from './marketing/MarketingLayout';
-import GraphicsLayout from './graphics/GraphicsLayout';
-import SuperAdminLayout from './superadmin/SuperAdminLayout';
-import AdminLoginPage from './admin/AdminLoginPage';
 import adminAuthApi from './services/adminAuthApi';
-import { CustomerLoginPage, CustomerRegisterPage, CustomerAuthShell } from './portal/AuthPages';
 import crmApi from './services/crmApi';
 import {
   gateOrOpenWhatsApp,
@@ -28,6 +17,51 @@ import {
   saveRegisterPrefill,
 } from './utils/whatsappGate';
 import './portal/portal.css';
+
+// Route-level code splitting: Landing stays synchronous for SSR `/`, while heavy workspaces load on demand
+const AuthPage = lazy(() => import('./components/AuthPage'));
+const PortalDashboard = lazy(() => import('./portal/PortalDashboard'));
+const WorkspaceSetupPage = lazy(() => import('./portal/WorkspaceSetupPage'));
+const CheckoutPage = lazy(() => import('./portal/CheckoutPage'));
+const SalesExecutiveDashboard = lazy(() => import('./sales/SalesExecutiveDashboard'));
+const MarketingLayout = lazy(() => import('./marketing/MarketingLayout'));
+const GraphicsLayout = lazy(() => import('./graphics/GraphicsLayout'));
+const SuperAdminLayout = lazy(() => import('./superadmin/SuperAdminLayout'));
+const AdminLoginPage = lazy(() => import('./admin/AdminLoginPage'));
+const CustomerAuthShell = lazy(() =>
+  import('./portal/AuthPages').then((mod) => ({ default: mod.CustomerAuthShell }))
+);
+
+function WorkspaceChunkLoader() {
+  return (
+    <div
+      style={{
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 12,
+        background: '#0b1120',
+        color: '#e2e8f0',
+        fontFamily: "'Figtree', system-ui, sans-serif",
+      }}
+    >
+      <div
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: '50%',
+          border: '3px solid rgba(99, 102, 241, 0.25)',
+          borderTopColor: '#6366f1',
+          animation: 'spin 0.7s linear infinite',
+        }}
+      />
+      <div style={{ fontSize: 13, fontWeight: 600, color: '#94a3b8' }}>Loading workspace...</div>
+      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+    </div>
+  );
+}
 
 // One-time cleanup of legacy static/mock data in localStorage for strict customer isolation + JWT v4 enforcement
 try {
@@ -188,9 +222,106 @@ const resolveView = () => {
     return 'landing';
   }
 
-  // 2. Explicit Register Request (#register or /register or #create-account)
+  // 2. Dedicated Department & Admin Unified Authentication (/admin/login or /superadmin/login)
+  // Evaluated BEFORE generic #register/#login checks so internal staff hashes (e.g. /sales#registrations) never hijack!
+  if (
+    p === '/admin/login' ||
+    p.startsWith('/admin/login') ||
+    p === '/superadmin/login' ||
+    p.startsWith('/superadmin/login') ||
+    h.includes('admin/login') ||
+    h.includes('superadmin/login') ||
+    p === '/staff/login' ||
+    h.includes('staff/login')
+  ) {
+    const deptParam = new URLSearchParams(window.location.search || '').get('dept') || '';
+    const activeAdminWs = adminAuthApi.resolveRequestedWorkspace(deptParam);
+    if (activeAdminWs) {
+      try {
+        window.history.replaceState({}, '', activeAdminWs.path);
+      } catch (e) {}
+      window.location.hash = '';
+      return activeAdminWs.view;
+    }
+    return 'admin-login';
+  }
+
+  // 2A. Super Admin Operations Control Center (/superadmin or /admin)
+  if (
+    p.startsWith('/superadmin') ||
+    h.startsWith('#superadmin') ||
+    h.startsWith('#/superadmin') ||
+    p === '/admin' ||
+    p.startsWith('/admin/') ||
+    h.startsWith('#admin') ||
+    h.startsWith('#/admin')
+  ) {
+    const adminUser = adminAuthApi.getCurrentUser('superadmin');
+    if (!adminUser || !adminAuthApi.hasAccessTo('Super Admin')) {
+      try {
+        window.history.replaceState({}, '', '/admin/login?dept=superadmin');
+      } catch (e) {}
+      return 'admin-login';
+    }
+    return 'superadmin-portal';
+  }
+
+  // 2B. Sales Operations Desks (/sales)
+  if (p.startsWith('/sales') || h.startsWith('#sales')) {
+    if (h === '#sales/login' || h === '#login') {
+      if (adminAuthApi.hasAccessTo('Sales')) {
+        try {
+          window.history.replaceState({}, '', '/sales');
+        } catch (e) {}
+        return 'sales-portal';
+      }
+      try {
+        window.history.replaceState({}, '', '/admin/login?dept=sales');
+      } catch (e) {}
+      return 'admin-login';
+    }
+    const adminUser = adminAuthApi.getCurrentUser('sales');
+    if (!adminUser || !adminAuthApi.hasAccessTo('Sales')) {
+      try {
+        window.history.replaceState({}, '', '/admin/login?dept=sales');
+      } catch (e) {}
+      return 'admin-login';
+    }
+    // Canonicalize /#sales to /sales so internal hashes stay safely scoped under /sales
+    if (!p.startsWith('/sales')) {
+      try {
+        window.history.replaceState({}, '', '/sales#dashboard');
+      } catch (e) {}
+    }
+    return 'sales-portal';
+  }
+
+  // 2C. Marketing Department Operations Panel (/marketing)
+  if (p.startsWith('/marketing') || h.startsWith('#marketing') || h.startsWith('#/marketing')) {
+    const adminUser = adminAuthApi.getCurrentUser('marketing');
+    if (!adminUser || !adminAuthApi.hasAccessTo('Marketing')) {
+      try {
+        window.history.replaceState({}, '', '/admin/login?dept=marketing');
+      } catch (e) {}
+      return 'admin-login';
+    }
+    return 'marketing-portal';
+  }
+
+  // 2D. Graphics Department Creative Ops Panel (/graphics)
+  if (p.startsWith('/graphics') || h.startsWith('#graphics') || h.startsWith('#/graphics')) {
+    const adminUser = adminAuthApi.getCurrentUser('graphics');
+    if (!adminUser || !adminAuthApi.hasAccessTo('Graphics')) {
+      try {
+        window.history.replaceState({}, '', '/admin/login?dept=graphics');
+      } catch (e) {}
+      return 'admin-login';
+    }
+    return 'graphics-portal';
+  }
+
+  // 3. Explicit Register Request (#register or /register or #create-account)
   // MUST ALWAYS OPEN REGISTER FORM, NEVER DASHBOARD!
-  // Per User Request: "on create account open register form not dashbaord"
   if (
     h.includes('#register') ||
     h.includes('register') ||
@@ -204,7 +335,7 @@ const resolveView = () => {
     return 'register';
   }
 
-  // 3. Explicit Customer Login Request (#login or /login)
+  // 4. Explicit Customer Login Request (#login or /login)
   if (h.includes('#login') || p.startsWith('/login')) {
     if (p.includes('/app')) {
       try {
@@ -239,98 +370,6 @@ const resolveView = () => {
       return activeAdminWs.view;
     }
     return 'login';
-  }
-
-  // 4. Dedicated Department & Admin Unified Authentication (/admin/login or /superadmin/login or #admin/login)
-  if (
-    p === '/admin/login' ||
-    p.startsWith('/admin/login') ||
-    p === '/superadmin/login' ||
-    p.startsWith('/superadmin/login') ||
-    h.includes('admin/login') ||
-    h.includes('superadmin/login') ||
-    p === '/staff/login' ||
-    h.includes('staff/login')
-  ) {
-    const deptParam = new URLSearchParams(window.location.search || '').get('dept') || '';
-    const activeAdminWs = adminAuthApi.resolveRequestedWorkspace(deptParam);
-    if (activeAdminWs) {
-      try {
-        window.history.replaceState({}, '', activeAdminWs.path);
-      } catch (e) {}
-      window.location.hash = '';
-      return activeAdminWs.view;
-    }
-    return 'admin-login';
-  }
-
-  // 4A. Super Admin Operations Control Center (/superadmin or /admin)
-  if (
-    p.startsWith('/superadmin') ||
-    h.startsWith('#superadmin') ||
-    h.startsWith('#/superadmin') ||
-    p === '/admin' ||
-    p.startsWith('/admin/') ||
-    h.startsWith('#admin') ||
-    h.startsWith('#/admin')
-  ) {
-    const adminUser = adminAuthApi.getCurrentUser();
-    if (!adminUser || !adminAuthApi.hasAccessTo('Super Admin')) {
-      try {
-        window.history.replaceState({}, '', '/admin/login?dept=superadmin');
-      } catch (e) {}
-      return 'admin-login';
-    }
-    return 'superadmin-portal';
-  }
-
-  // 4B. Sales Operations Desks (/sales)
-  if (p.startsWith('/sales') || h.startsWith('#sales')) {
-    if (h.includes('login') || h === '#sales/login') {
-      if (adminAuthApi.hasAccessTo('Sales')) {
-        try {
-          window.history.replaceState({}, '', '/sales');
-        } catch (e) {}
-        window.location.hash = '';
-        return 'sales-portal';
-      }
-      try {
-        window.history.replaceState({}, '', '/admin/login?dept=sales');
-      } catch (e) {}
-      return 'admin-login';
-    }
-    const adminUser = adminAuthApi.getCurrentUser();
-    if (!adminUser || !adminAuthApi.hasAccessTo('Sales')) {
-      try {
-        window.history.replaceState({}, '', '/admin/login?dept=sales');
-      } catch (e) {}
-      return 'admin-login';
-    }
-    return 'sales-portal';
-  }
-
-  // 4C. Marketing Department Operations Panel (/marketing)
-  if (p.startsWith('/marketing') || h.startsWith('#marketing') || h.startsWith('#/marketing')) {
-    const adminUser = adminAuthApi.getCurrentUser();
-    if (!adminUser || !adminAuthApi.hasAccessTo('Marketing')) {
-      try {
-        window.history.replaceState({}, '', '/admin/login?dept=marketing');
-      } catch (e) {}
-      return 'admin-login';
-    }
-    return 'marketing-portal';
-  }
-
-  // 4D. Graphics Department Creative Ops Panel (/graphics)
-  if (p.startsWith('/graphics') || h.startsWith('#graphics') || h.startsWith('#/graphics')) {
-    const adminUser = adminAuthApi.getCurrentUser();
-    if (!adminUser || !adminAuthApi.hasAccessTo('Graphics')) {
-      try {
-        window.history.replaceState({}, '', '/admin/login?dept=graphics');
-      } catch (e) {}
-      return 'admin-login';
-    }
-    return 'graphics-portal';
   }
 
   // 5. Customer Portal (/app or /app/lead)
@@ -570,7 +609,9 @@ export default function App({ initialCountry = null } = {}) {
     try {
       window.history.pushState({}, '', path);
     } catch (e) {}
-    window.location.hash = path.startsWith('#') ? path : '';
+    if (path.startsWith('#')) {
+      window.location.hash = path;
+    }
     const protectedViews = ['superadmin-portal', 'sales-portal', 'marketing-portal', 'graphics-portal', 'portal'];
     const v = protectedViews.includes(targetView) ? resolveView() : (targetView || resolveView());
     transitionView(v);
@@ -659,213 +700,221 @@ export default function App({ initialCountry = null } = {}) {
   // View: Unified Department & Admin Login (/admin/login or /superadmin/login)
   if (currentView === 'admin-login') {
     return (
-      <AdminLoginPage
-        onLoginSuccess={(user, targetUrl) => {
-          const dest = targetUrl || '/superadmin';
-          try {
-            window.history.pushState({}, '', dest);
-          } catch (e) {}
-          setCurrentAdmin(adminAuthApi.getCurrentUser());
-          setCurrentView(resolveView());
-        }}
-        onBackToWebsite={openPublicWebsitePreview}
-      />
+      <Suspense fallback={<WorkspaceChunkLoader label="Loading Staff Sign-In..." />}>
+        <AdminLoginPage
+          onLoginSuccess={(user, targetUrl) => {
+            const dest = targetUrl || '/superadmin';
+            try {
+              window.history.pushState({}, '', dest);
+            } catch (e) {}
+            setCurrentAdmin(user || adminAuthApi.getCurrentUser());
+            setCurrentView(resolveView());
+          }}
+          onBackToWebsite={openPublicWebsitePreview}
+        />
+      </Suspense>
     );
   }
 
   // View: Sales Executive Login (/sales#login)
   if (currentView === 'sales-login') {
     return (
-      <AdminLoginPage
-        requiredDept="sales"
-        targetUrl="/sales"
-        onLoginSuccess={(user, targetUrl) => {
-          try { window.history.pushState({}, '', targetUrl || '/sales'); } catch(e) {}
-          setCurrentAdmin(adminAuthApi.getCurrentUser());
-          setCurrentView(resolveView());
-        }}
-        onBackToWebsite={openPublicWebsitePreview}
-      />
+      <Suspense fallback={<WorkspaceChunkLoader label="Loading Sales Sign-In..." />}>
+        <AdminLoginPage
+          requiredDept="sales"
+          targetUrl="/sales"
+          onLoginSuccess={(user, targetUrl) => {
+            try { window.history.pushState({}, '', targetUrl || '/sales'); } catch(e) {}
+            setCurrentAdmin(user || adminAuthApi.getCurrentUser('sales'));
+            setCurrentView(resolveView());
+          }}
+          onBackToWebsite={openPublicWebsitePreview}
+        />
+      </Suspense>
     );
   }
 
   // View: Sales Executive Operations Workspace (/sales#dashboard)
   if (currentView === 'sales-portal') {
     return (
-      <SalesExecutiveDashboard
-        onSignOut={() => {
-          adminAuthApi.logout();
-          setCurrentAdmin(null);
-          try { window.history.pushState({}, '', '/admin/login?dept=sales'); } catch (e) {}
-          window.location.hash = '';
-          setCurrentView('admin-login');
-        }}
-        onBackToWebsite={openPublicWebsitePreview}
-      />
+      <Suspense fallback={<WorkspaceChunkLoader label="Opening Sales Operations Desk..." />}>
+        <SalesExecutiveDashboard
+          onSignOut={() => {
+            adminAuthApi.logout('sales');
+            setCurrentAdmin(null);
+            try { window.history.pushState({}, '', '/admin/login?dept=sales'); } catch (e) {}
+            setCurrentView('admin-login');
+          }}
+          onBackToWebsite={openPublicWebsitePreview}
+        />
+      </Suspense>
     );
   }
 
   // View: Marketing Department Operations Workspace (/marketing)
   if (currentView === 'marketing-portal') {
     return (
-      <MarketingLayout
-        onSignOut={() => {
-          adminAuthApi.logout();
-          setCurrentAdmin(null);
-          try { window.history.pushState({}, '', '/admin/login?dept=marketing'); } catch (e) {}
-          window.location.hash = '';
-          setCurrentView('admin-login');
-        }}
-        onBackToWebsite={openPublicWebsitePreview}
-      />
+      <Suspense fallback={<WorkspaceChunkLoader label="Opening Marketing Desk..." />}>
+        <MarketingLayout
+          onSignOut={() => {
+            adminAuthApi.logout('marketing');
+            setCurrentAdmin(null);
+            try { window.history.pushState({}, '', '/admin/login?dept=marketing'); } catch (e) {}
+            setCurrentView('admin-login');
+          }}
+          onBackToWebsite={openPublicWebsitePreview}
+        />
+      </Suspense>
     );
   }
 
   // View: Graphics Department Creative Ops Workspace (/graphics)
   if (currentView === 'graphics-portal') {
     return (
-      <GraphicsLayout
-        onSignOut={() => {
-          adminAuthApi.logout();
-          setCurrentAdmin(null);
-          try { window.history.pushState({}, '', '/admin/login?dept=graphics'); } catch (e) {}
-          window.location.hash = '';
-          setCurrentView('admin-login');
-        }}
-        onBackToWebsite={openPublicWebsitePreview}
-      />
+      <Suspense fallback={<WorkspaceChunkLoader label="Opening Graphics Desk..." />}>
+        <GraphicsLayout
+          onSignOut={() => {
+            adminAuthApi.logout('graphics');
+            setCurrentAdmin(null);
+            try { window.history.pushState({}, '', '/admin/login?dept=graphics'); } catch (e) {}
+            setCurrentView('admin-login');
+          }}
+          onBackToWebsite={openPublicWebsitePreview}
+        />
+      </Suspense>
     );
   }
 
   // View: Super Admin Control Center (/superadmin or /admin)
   if (currentView === 'superadmin-portal') {
     return (
-      <SuperAdminLayout
-        onSignOut={() => {
-          adminAuthApi.logout();
-          setCurrentAdmin(null);
-          try { window.history.pushState({}, '', '/admin/login?dept=superadmin'); } catch (e) {}
-          window.location.hash = '';
-          setCurrentView('admin-login');
-        }}
-        onBackToWebsite={openPublicWebsitePreview}
-      />
+      <Suspense fallback={<WorkspaceChunkLoader label="Opening Super Admin Control Center..." />}>
+        <SuperAdminLayout
+          onSwitchDepartment={(path, view) => navigateTo(path, view)}
+          onSignOut={() => {
+            adminAuthApi.logout('superadmin');
+            setCurrentAdmin(null);
+            try { window.history.pushState({}, '', '/admin/login?dept=superadmin'); } catch (e) {}
+            setCurrentView('admin-login');
+          }}
+          onBackToWebsite={openPublicWebsitePreview}
+        />
+      </Suspense>
     );
   }
 
   // View: Dedicated Standalone Workspace Configuration Page (#workspace-setup)
   if (currentView === 'workspace-setup') {
     return (
-      <WorkspaceSetupPage
-        onSaved={(profileData) => {
-          // Success handled in WorkspaceSetupPage
-        }}
-        onBackToDashboard={() => {
-          try { window.history.pushState({}, '', '/app/lead#app/dashboard'); } catch(e) {}
-          window.location.hash = '#app/dashboard';
-          setCurrentView('portal');
-        }}
-        onGoToSalesDesk={() => {
-          try { window.history.pushState({}, '', '/sales#profiles'); } catch(e) {}
-          window.location.hash = '#profiles';
-          setCurrentView('sales-portal');
-        }}
-      />
+      <Suspense fallback={<WorkspaceChunkLoader label="Loading Workspace Setup..." />}>
+        <WorkspaceSetupPage
+          onSaved={(profileData) => {
+            // Success handled in WorkspaceSetupPage
+          }}
+          onBackToDashboard={() => {
+            try { window.history.pushState({}, '', '/app/lead#app/dashboard'); } catch(e) {}
+            setCurrentView('portal');
+          }}
+          onGoToSalesDesk={() => {
+            try { window.history.pushState({}, '', '/sales#profiles'); } catch(e) {}
+            setCurrentView('sales-portal');
+          }}
+        />
+      </Suspense>
     );
   }
 
   // View 1: Customer Portal Dashboard (/app/)
   if (currentView === 'portal') {
     return (
-      <PortalDashboard
-        key={currentUser?.id || currentUser?.phone || currentUser?.username || 'portal'}
-        onSignOut={() => {
-          crmApi.logout();
-          try {
-            sessionStorage.clear();
-          } catch(e) {}
-          setCurrentUser(null);
-          try {
-            window.history.pushState({}, '', '/');
-          } catch(e) {}
-          window.location.hash = '';
-          setCurrentView('landing');
-          window.location.href = '/';
-        }}
-        onBackToWebsite={openPublicWebsitePreview}
-      />
+      <Suspense fallback={<WorkspaceChunkLoader label="Opening Client Portal..." />}>
+        <PortalDashboard
+          key={currentUser?.id || currentUser?.phone || currentUser?.username || 'portal'}
+          onSignOut={() => {
+            crmApi.logout();
+            setCurrentUser(null);
+            try {
+              window.history.pushState({}, '', '/');
+            } catch(e) {}
+            setCurrentView('landing');
+          }}
+          onBackToWebsite={openPublicWebsitePreview}
+        />
+      </Suspense>
     );
   }
 
   // View 2 & 3: Persistent Smooth-Sliding Customer Auth Shell (/login & /register)
   if (currentView === 'login' || currentView === 'register') {
     return (
-      <CustomerAuthShell
-        mode={currentView}
-        onLoggedIn={(user) => {
-          if (user) {
-            try { localStorage.setItem('growthline_active_user', JSON.stringify(user)); } catch (e) {}
-            setCurrentUser(user);
-          }
-          try { window.history.pushState({}, '', '/app/lead#app/dashboard'); } catch (e) {}
-          window.location.hash = '#app/dashboard';
-          transitionView('portal');
-        }}
-        onRegistered={(newCustomer) => {
-          if (newCustomer) {
-            try { localStorage.setItem('growthline_active_user', JSON.stringify(newCustomer)); } catch (e) {}
-            setCurrentUser(newCustomer);
-          }
-          try { window.history.pushState({}, '', '/app/lead#app/dashboard'); } catch (e) {}
-          window.location.hash = '#app/dashboard';
-          transitionView('portal');
-        }}
-        onSwitchMode={(nextMode) => {
-          const targetPath = nextMode === 'login' ? '/#login' : '/register';
-          try { window.history.pushState({}, '', targetPath); } catch (e) {}
-          window.location.hash = nextMode === 'login' ? '#login' : '';
-          setCurrentView(nextMode);
-        }}
-        onBackToWebsite={openPublicWebsitePreview}
-      />
+      <Suspense fallback={<WorkspaceChunkLoader label="Loading Sign-In..." />}>
+        <CustomerAuthShell
+          mode={currentView}
+          onLoggedIn={(user) => {
+            if (user) {
+              try { localStorage.setItem('growthline_active_user', JSON.stringify(user)); } catch (e) {}
+              setCurrentUser(user);
+            }
+            try { window.history.pushState({}, '', '/app/lead#app/dashboard'); } catch (e) {}
+            transitionView('portal');
+          }}
+          onRegistered={(newCustomer) => {
+            if (newCustomer) {
+              try { localStorage.setItem('growthline_active_user', JSON.stringify(newCustomer)); } catch (e) {}
+              setCurrentUser(newCustomer);
+            }
+            try { window.history.pushState({}, '', '/app/lead#app/dashboard'); } catch (e) {}
+            transitionView('portal');
+          }}
+          onSwitchMode={(nextMode) => {
+            const targetPath = nextMode === 'login' ? '/#login' : '/register';
+            try { window.history.pushState({}, '', targetPath); } catch (e) {}
+            setCurrentView(nextMode);
+          }}
+          onBackToWebsite={openPublicWebsitePreview}
+        />
+      </Suspense>
     );
   }
 
   // View 4: Commercial Package & Payment Funnel (/onboarding/checkout)
   if (currentView === 'checkout') {
     return (
-      <CheckoutPage
-        country={activeCountry}
-        onBackToWebsite={() => {
-          window.location.hash = '';
-          setCurrentView('landing');
-        }}
-        onBackToLogin={() => {
-          window.location.hash = '#login';
-          setCurrentView('login');
-        }}
-      />
+      <Suspense fallback={<WorkspaceChunkLoader label="Loading Checkout..." />}>
+        <CheckoutPage
+          country={activeCountry}
+          onBackToWebsite={() => {
+            try { window.history.pushState({}, '', '/'); } catch (e) {}
+            setCurrentView('landing');
+          }}
+          onBackToLogin={() => {
+            try { window.history.pushState({}, '', '/#login'); } catch (e) {}
+            setCurrentView('login');
+          }}
+        />
+      </Suspense>
     );
   }
 
   // View 5: Agency Leadership / Unified Customer Auth
   if (currentView === 'auth') {
     return (
-      <AuthPage
-        onAuthenticated={(user) => {
-          if (user) {
-            try { localStorage.setItem('growthline_active_user', JSON.stringify(user)); } catch (e) {}
-            setCurrentUser(user);
-          }
-          try { window.history.pushState({}, '', '/app/lead#app/dashboard'); } catch (e) {}
-          window.location.hash = '#app/dashboard';
-          setCurrentView('portal');
-        }}
-        onBackToHome={() => {
-          window.location.hash = '';
-          setCurrentView('landing');
-        }}
-      />
+      <Suspense fallback={<WorkspaceChunkLoader label="Loading Portal Auth..." />}>
+        <AuthPage
+          onAuthenticated={(user) => {
+            if (user) {
+              try { localStorage.setItem('growthline_active_user', JSON.stringify(user)); } catch (e) {}
+              setCurrentUser(user);
+            }
+            try { window.history.pushState({}, '', '/app/lead#app/dashboard'); } catch (e) {}
+            setCurrentView('portal');
+          }}
+          onBackToHome={() => {
+            try { window.history.pushState({}, '', '/'); } catch (e) {}
+            setCurrentView('landing');
+          }}
+        />
+      </Suspense>
     );
   }
 
