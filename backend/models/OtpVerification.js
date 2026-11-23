@@ -6,7 +6,7 @@ const OtpVerificationSchema = new mongoose.Schema({
   countryCode: { type: String, default: 'IN' },
   purpose: {
     type: String,
-    enum: ['register', 'password_reset', 'verify_phone'],
+    enum: ['register', 'login', 'quick_claim', 'password_reset', 'verify_phone'],
     default: 'register',
     index: true,
   },

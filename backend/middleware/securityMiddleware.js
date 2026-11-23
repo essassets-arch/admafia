@@ -46,8 +46,8 @@ export function securityHeadersMiddleware(req, res, next) {
       "font-src 'self' data: https://fonts.gstatic.com",
       "img-src 'self' data: blob: https:",
       "connect-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://lumberjack.razorpay.com https://*.razorpay.com https://fcm.googleapis.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com https://firebase.googleapis.com https://*.googleapis.com https://www.gstatic.com https://www.facebook.com https://connect.facebook.net",
-      "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com https://www.facebook.com https:",
-      "form-action 'self' https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com https:",
+      "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com https://www.facebook.com",
+      "form-action 'self' https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com",
       "object-src 'none'",
       "base-uri 'self'",
     ].join('; ')
@@ -57,12 +57,24 @@ export function securityHeadersMiddleware(req, res, next) {
 }
 
 /**
+ * Neutralizes Excel / LibreOffice CSV Formula Injection (`=`, `+`, `-`, `@`, tab, CR).
+ */
+export function sanitizeCsvCell(rawValue) {
+  const str = String(rawValue ?? '');
+  const trimmed = str.replace(/"/g, '""');
+  if (/^[=+\-@\t\r]/.test(trimmed)) {
+    return `'${trimmed}`;
+  }
+  return trimmed;
+}
+
+/**
  * Strict Origin Allowlist CORS Middleware (blocks arbitrary third-party origin credential theft).
  */
 export function strictCorsMiddleware(req, res, next) {
   const rawAllowed =
     process.env.CORS_ALLOWED_ORIGINS ||
-    'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5051,http://127.0.0.1:5051,http://localhost:5001,http://127.0.0.1:5001,http://localhost:5050,http://127.0.0.1:5050,https://admafia.marketing,https://www.admafia.marketing';
+    'http://localhost:5000,http://127.0.0.1:5000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5051,http://127.0.0.1:5051,http://localhost:5001,http://127.0.0.1:5001,http://localhost:5050,http://127.0.0.1:5050,https://admafia.marketing,https://www.admafia.marketing';
   const allowedSet = new Set(
     rawAllowed
       .split(',')
@@ -79,6 +91,7 @@ export function strictCorsMiddleware(req, res, next) {
   if (
     reqPath.startsWith('/api/payments/razorpay/callback') ||
     reqPath.startsWith('/api/payments/razorpay/webhook') ||
+    reqPath.startsWith('/api/webhooks/whatsapp') ||
     reqPath.startsWith('/api/webhooks/chatbot')
   ) {
     return next();
@@ -171,8 +184,28 @@ export function mongoSanitizeMiddleware(req, _res, next) {
 }
 
 /**
- * Distributed Redis-backed (with automatic memory fallback) Rate Limiter.
+ * Distributed Redis-backed (with resilient in-memory fail-safe fallback) Rate Limiter.
+ * Never fails open silently on Redis errors.
  */
+const emergencyMemoryRateStore = new Map();
+
+function incrEmergencyMemoryRate(key, windowSeconds) {
+  const now = Date.now();
+  const existing = emergencyMemoryRateStore.get(key);
+  if (!existing || existing.expiresAt <= now) {
+    const next = { count: 1, expiresAt: now + windowSeconds * 1000 };
+    emergencyMemoryRateStore.set(key, next);
+    if (emergencyMemoryRateStore.size > 15000) {
+      for (const [k, v] of emergencyMemoryRateStore.entries()) {
+        if (v.expiresAt <= now) emergencyMemoryRateStore.delete(k);
+      }
+    }
+    return next.count;
+  }
+  existing.count += 1;
+  return existing.count;
+}
+
 export function createRateLimiter({ name, maxRequests, windowSeconds, keyFn }) {
   return async (req, res, next) => {
     // Allow internal local load testing override ONLY when NODE_ENV=test and header matches
@@ -183,30 +216,34 @@ export function createRateLimiter({ name, maxRequests, windowSeconds, keyFn }) {
     const subject = keyFn ? keyFn(req, ip) : ip;
     const key = `rl:${name}:${subject}`;
 
+    let count = 0;
     try {
-      const { count } = await incrWithTtl(key, windowSeconds);
-      const remaining = Math.max(0, maxRequests - count);
-      res.setHeader('X-RateLimit-Limit', String(maxRequests));
-      res.setHeader('X-RateLimit-Remaining', String(remaining));
-
-      if (count > maxRequests) {
-        res.setHeader('Retry-After', String(windowSeconds));
-        SecurityEventLog.create({
-          category: 'RATE_LIMIT',
-          ipAddress: ip,
-          path: req.originalUrl || req.path,
-          method: req.method,
-          detail: `Limiter [${name}] tripped (${count}/${maxRequests} per ${windowSeconds}s)`,
-        }).catch(() => {});
-        return res.status(429).json({
-          ok: false,
-          code: 'RATE_LIMIT_EXCEEDED',
-          error: `Too many requests. Please retry after ${windowSeconds} seconds.`,
-          retryAfterSeconds: windowSeconds,
-        });
-      }
+      const out = await incrWithTtl(key, windowSeconds);
+      count = Number(out?.count || 0);
     } catch {
-      // Fail open only if rate limiter backend throws unexpectedly
+      // Fail-safe to in-memory counter instead of failing open!
+      count = incrEmergencyMemoryRate(key, windowSeconds);
+    }
+
+    const remaining = Math.max(0, maxRequests - count);
+    res.setHeader('X-RateLimit-Limit', String(maxRequests));
+    res.setHeader('X-RateLimit-Remaining', String(remaining));
+
+    if (count > maxRequests) {
+      res.setHeader('Retry-After', String(windowSeconds));
+      SecurityEventLog.create({
+        category: 'RATE_LIMIT',
+        ipAddress: ip,
+        path: req.originalUrl || req.path,
+        method: req.method,
+        detail: `Limiter [${name}] tripped (${count}/${maxRequests} per ${windowSeconds}s)`,
+      }).catch(() => {});
+      return res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMIT_EXCEEDED',
+        error: `Too many requests. Please retry after ${windowSeconds} seconds.`,
+        retryAfterSeconds: windowSeconds,
+      });
     }
 
     return next();

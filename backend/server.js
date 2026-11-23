@@ -4,7 +4,7 @@ import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { initMongo, getMongoStatus, isMongoConnected } from './mongo.js';
 import { withMongoTransaction } from './repositories/tx.js';
 import {
@@ -21,6 +21,8 @@ import {
   LeadAssignment,
   DeletedFailedTransaction,
   SecurityEventLog,
+  WebhookInbox,
+  CronHeartbeat,
 } from './models/index.js';
 import { hashPassword, verifyPassword } from './utils/passwordCrypto.js';
 import {
@@ -31,6 +33,12 @@ import { consumeOtpVerificationToken } from './services/whatsappOtpService.js';
 import { otpAuthRouter } from './routes/otpAuth.js';
 import { notificationsRouter } from './routes/notifications.js';
 import { superadminOpsRouter } from './routes/superadminOps.js';
+import { promoOfferRouter, superadminPromoRouter } from './routes/promoOffer.js';
+import {
+  ensureDefaultPromoCampaign,
+  getActivePromoBalance,
+  claimPromoCreditAtomic,
+} from './services/promoService.js';
 import {
   attachOptionalAuth,
   requireAuth,
@@ -40,6 +48,8 @@ import {
   issueCustomerSession,
   issueStaffSession,
   clearAuthCookie,
+  assertProductionSecretsConfigured,
+  invalidateAuthTokenCache,
 } from './middleware/authMiddleware.js';
 import {
   securityHeadersMiddleware,
@@ -153,14 +163,6 @@ import {
   updateLeadAssignmentAndSync,
 } from './repositories/leadsAndOpsRepo.js';
 
-// Enterprise Crash-Protection: Prevent container exit on unhandled promise rejections or uncaught errors
-process.on('uncaughtException', (err) => {
-  console.error('[UNCAUGHT EXCEPTION]', err.stack || err.message || err);
-});
-process.on('unhandledRejection', (reason) => {
-  console.error('[UNHANDLED REJECTION]', reason?.stack || reason?.message || reason);
-});
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -178,6 +180,22 @@ if (fs.existsSync(rootEnvPath)) {
   dotenv.config({ path: rootEnvPath, override: true });
 }
 Object.assign(process.env, explicitProcessEnv);
+
+// SEC-01: Fail-closed startup guard in production if JWT_SECRET is missing or weak
+try {
+  assertProductionSecretsConfigured();
+} catch (fatalErr) {
+  console.error(fatalErr?.message || fatalErr);
+  process.exit(1);
+}
+
+// Enterprise Crash-Protection: Prevent container exit on unhandled promise rejections or uncaught errors
+process.on('uncaughtException', (err) => {
+  console.error('[UNCAUGHT EXCEPTION]', err.stack || err.message || err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[UNHANDLED REJECTION]', reason?.stack || reason?.message || reason);
+});
 
 const app = express();
 const PORT = Number(process.env.PORT || 5000);
@@ -205,14 +223,17 @@ app.use(
 app.use(mongoSanitizeMiddleware);
 app.use(attachOptionalAuth);
 
-// 4. Multi-Tier Distributed Rate Limiters (Redis-backed with automatic memory fallback)
+// 4. Multi-Tier Distributed Rate Limiters (Redis-backed with resilient in-memory fail-safe fallback)
 const globalApiLimiter = createRateLimiter({ name: 'api_global', maxRequests: 300, windowSeconds: 60 });
 const loginBruteForceLimiter = createRateLimiter({ name: 'auth_login', maxRequests: 10, windowSeconds: 300 });
+const registerAbuseLimiter = createRateLimiter({ name: 'auth_register', maxRequests: 12, windowSeconds: 900 });
 const paymentOrderLimiter = createRateLimiter({ name: 'rzp_order', maxRequests: 35, windowSeconds: 300 });
+const paymentVerifyLimiter = createRateLimiter({ name: 'rzp_verify', maxRequests: 40, windowSeconds: 300 });
 app.use('/api', globalApiLimiter);
 
-// 5. Universal WhatsApp OTP Auth & Real-Time Notifications Routers
+// 5. Universal WhatsApp OTP Auth, Launch 200 Offer & Real-Time Notifications Routers
 app.use('/api', otpAuthRouter);
+app.use('/api', promoOfferRouter);
 app.use('/api/notifications', notificationsRouter);
 
 const razorpayKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
@@ -238,7 +259,18 @@ const uploadsDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
-app.use('/uploads', express.static(uploadsDir));
+// SEC-16: Serve uploaded media with strict nosniff & sandbox headers (prevents stored XSS/MIME sniffing)
+app.use(
+  '/uploads',
+  express.static(uploadsDir, {
+    dotfiles: 'deny',
+    setHeaders: (res) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    },
+  })
+);
 
 // Helper: Format customer view row (see repositories/salesViewRepo.js buildCustomerViewRow) to frontend shape
 function mapCustomerRow(row, passwordPlain = '••••••••••••') {
@@ -258,6 +290,8 @@ function mapCustomerRow(row, passwordPlain = '•••••••••••�
   const resolvedContact = !isGeneric(row.contact_person) ? row.contact_person : (!isGeneric(row.contact) ? row.contact : fallbackName);
 
   const balance = Number(row.balance ?? row.wallet_balance ?? 0);
+  const promoBalance = Number(row.promo_balance ?? 0);
+  const spendableBalance = balance + promoBalance;
   const dailyPacing = Number(row.daily_pacing ?? 300);
   const amountPaid = Number(row.amount_paid ?? 0);
   const evalProf = evaluateCustomerProfileCompletion(row);
@@ -273,6 +307,10 @@ function mapCustomerRow(row, passwordPlain = '•••••••••••�
     personalEmail: row.personal_email || '',
     password: '••••••••••••',
     passwordMasked: '••••••••••••',
+    hasPassword: row.has_password !== false,
+    tokenVersion: Number(row.token_version ?? 1),
+    promoSource: row.promo_source || null,
+    promoSlotNumber: row.promo_slot_number || null,
     category: evalProf.sanitized.category,
     industry: evalProf.sanitized.industry,
     website: row.website || '',
@@ -312,12 +350,18 @@ function mapCustomerRow(row, passwordPlain = '•••••••••••�
     schedulePreset: row.schedule_preset || 'custom',
     balance,
     walletBalance: balance,
+    promoBalance,
+    promoExpiresAt: row.promo_expires_at || null,
+    promoCode: row.promo_code || null,
+    promoTotalIssued: Number(row.promo_total_issued ?? 0),
+    promoTotalUsed: Number(row.promo_total_used ?? 0),
+    spendableBalance,
     dailyPacing,
     dailyAdSpend: dailyPacing,
     amountPaid,
     totalLifetimePaid: amountPaid,
     totalAdSpent: Number(row.total_ad_spent ?? 0),
-    runwayDays: Number(row.runway_days ?? Math.floor(balance / Math.max(dailyPacing, 1))),
+    runwayDays: Number(row.runway_days ?? Math.floor(spendableBalance / Math.max(dailyPacing, 1))),
     totalLeadsDispatched: Number(row.total_leads_dispatched ?? 0),
     heldLeadsCount: Number(row.held_leads_count ?? 0),
     lockedHeldLeadsCount: Number(row.held_leads_count ?? 0),
@@ -951,10 +995,23 @@ function mapMasterLeadRow(row) {
 // =============================================================================
 // 1. HEALTH & FULL SYSTEM STATE
 // =============================================================================
+// SEC-15: Public /api/health returns minimal liveness status only (no live customer/payment counts or DB host leakage).
+// Full counts & internal telemetry are returned ONLY to authenticated internal staff callers.
 app.get('/api/health', async (req, res) => {
   try {
     if (!isMongoConnected()) {
-      throw new Error(`MongoDB is not connected${getMongoStatus().lastError ? `: ${getMongoStatus().lastError}` : ''}`);
+      throw new Error('Database connection is not ready');
+    }
+    const mongoStatus = getMongoStatus();
+    const redisStatus = await getRedisHealth();
+    const isStaff = req.auth?.actorType === 'staff';
+    if (!isStaff) {
+      return res.json({
+        ok: true,
+        status: 'healthy',
+        db: { connected: Boolean(mongoStatus.connected) },
+        redis: { mode: redisStatus?.mode || 'ready' },
+      });
     }
     const [
       customersCount, leadsCount, walletsCount, paymentsCount, groupsCount, masterLeadsCount, leadAssignmentsCount,
@@ -967,10 +1024,9 @@ app.get('/api/health', async (req, res) => {
       MasterLead.countDocuments({}),
       LeadAssignment.countDocuments({}),
     ]);
-    const mongoStatus = getMongoStatus();
-    const redisStatus = await getRedisHealth();
     res.json({
       ok: true,
+      status: 'healthy',
       db: mongoStatus,
       mongo: mongoStatus,
       redis: redisStatus,
@@ -985,7 +1041,7 @@ app.get('/api/health', async (req, res) => {
       },
     });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'Health check failed' });
   }
 });
 
@@ -1206,12 +1262,28 @@ app.get('/api/state', requireStaff(), async (req, res) => {
 // =============================================================================
 // 2. AUTHENTICATION & CUSTOMER REGISTRATION (/api/auth/register & /api/auth/login)
 // =============================================================================
-app.post('/api/auth/logout', (_req, res) => {
+app.post('/api/auth/logout', async (req, res) => {
+  try {
+    const revokeAll =
+      String(req.query?.allDevices || req.body?.allDevices || '').toLowerCase() === 'true' ||
+      req.body?.allDevices === true;
+    if (revokeAll && req.auth?.sub) {
+      if (req.auth.actorType === 'customer') {
+        await Customer.updateOne({ _id: String(req.auth.customerId || req.auth.sub) }, { $inc: { tokenVersion: 1 } }).catch(() => {});
+        invalidateAuthTokenCache('customer', req.auth.customerId || req.auth.sub);
+      } else if (req.auth.actorType === 'staff') {
+        await SystemUser.updateOne({ _id: String(req.auth.sub) }, { $inc: { tokenVersion: 1 } }).catch(() => {});
+        invalidateAuthTokenCache('staff', req.auth.sub);
+      }
+    }
+  } catch {
+    // non-fatal
+  }
   clearAuthCookie(res);
   res.json({ ok: true, message: 'Signed out successfully.' });
 });
 
-app.post('/api/auth/register', async (req, res) => {
+app.post('/api/auth/register', registerAbuseLimiter, async (req, res) => {
   let cleanUsername = '';
   try {
     const {
@@ -1219,7 +1291,8 @@ app.post('/api/auth/register', async (req, res) => {
       phone,
       mobile,
       email = '',
-      password,
+      password = '',
+      skipPassword = false,
       otpVerificationToken,
       companyName,
       contactPerson,
@@ -1231,6 +1304,9 @@ app.post('/api/auth/register', async (req, res) => {
       category = '',
       deposit = 0,
       initialDeposit: reqInitialDeposit,
+      claimPromoOffer = false,
+      deviceFingerprint = '',
+      promoSource = 'register',
     } = req.body || {};
     void country;
     void countryCode;
@@ -1239,10 +1315,11 @@ app.post('/api/auth/register', async (req, res) => {
     void reqInitialDeposit;
 
     const rawPassword = String(password || '').trim();
-    if (rawPassword.length < 6) {
+    const isPasswordlessSignup = Boolean(skipPassword) || rawPassword.length === 0;
+    if (!isPasswordlessSignup && rawPassword.length < 8) {
       return res.status(400).json({
         ok: false,
-        error: 'Password is required and must be at least 6 characters long.',
+        error: 'Password must be at least 8 characters long, or skip password to sign in with WhatsApp OTP.',
       });
     }
 
@@ -1353,7 +1430,9 @@ app.post('/api/auth/register', async (req, res) => {
     const initialDeposit = 0;
     const payStatus = 'pending';
 
-    const storedPassword = await hashPassword(rawPassword);
+    const storedPassword = isPasswordlessSignup
+      ? await hashPassword(`WA_OTP_${randomBytes(24).toString('hex')}`)
+      : await hashPassword(rawPassword);
     const now = new Date();
     const evalProf = evaluateCustomerProfileCompletion({
       phone: cleanPhone,
@@ -1366,7 +1445,8 @@ app.post('/api/auth/register', async (req, res) => {
     });
     const queueType = initialDeposit >= dailyBudget ? 'Completed' : 'Payment Pending';
 
-    // Strict new Customer creation + wallet + verification queue + real-time Outbox event in ONE MongoDB transaction
+    // Strict new Customer creation + wallet + optional Launch 200 promo claim + verification queue + Outbox in ONE transaction
+    let promoClaimResult = null;
     const effectiveCustId = await withMongoTransaction(async (session) => {
       const assignedAmmCode = await allocateNextMarketingCode(session);
       await Customer.create(
@@ -1376,6 +1456,8 @@ app.post('/api/auth/register', async (req, res) => {
           phone: cleanPhone,
           email: cleanEmail,
           passwordHash: storedPassword,
+          hasPassword: !isPasswordlessSignup,
+          tokenVersion: 1,
           companyName: formattedName,
           category: evalProf.sanitized.category,
           contactPerson: contactName,
@@ -1397,13 +1479,18 @@ app.post('/api/auth/register', async (req, res) => {
         { session }
       );
 
-      // Wallet (created once; registration never credits money - initialDeposit is always 0)
+      // Wallet (created once; registration never credits cash money - initialDeposit is always 0)
       await Wallet.updateOne(
         { customerId: custId },
         {
           $setOnInsert: {
             _id: walId,
             availableBalance: initialDeposit,
+            promoBalance: 0,
+            promoExpiresAt: null,
+            promoCode: null,
+            promoTotalIssued: 0,
+            promoTotalUsed: 0,
             totalLifetimePaid: initialDeposit,
             totalAdSpent: 0,
             adCampaignActive: false,
@@ -1420,6 +1507,18 @@ app.post('/api/auth/register', async (req, res) => {
         },
         { upsert: true, session, timestamps: false }
       );
+
+      if (claimPromoOffer) {
+        promoClaimResult = await claimPromoCreditAtomic({
+          customerId: custId,
+          phone: cleanPhone,
+          countryCode: cleanCountryCode,
+          ipAddress: getClientIp(req),
+          deviceFingerprint,
+          source: promoSource || 'register',
+          session,
+        });
+      }
 
       // Sales verification queue entry
       await PendingVerification.updateOne(
@@ -1475,7 +1574,12 @@ app.post('/api/auth/register', async (req, res) => {
     }
     const token = issueCustomerSession(res, customer);
 
-    res.status(201).json({ ok: true, token, customer });
+    res.status(201).json({
+      ok: true,
+      token,
+      customer,
+      ...(promoClaimResult ? { promo: promoClaimResult } : {}),
+    });
   } catch (err) {
     console.error('[POST /api/auth/register]', err);
     const msg = String(err.message || '');
@@ -2898,9 +3002,40 @@ const handleUpdateCustomerRecord = async (req, res) => {
     const nextVerified = evalProf.isComplete;
     const nextCompletedAt = evalProf.isComplete ? (cust.completedAt || new Date()) : null;
     const rawSubmittedPassword = (updates.password || updates.passwordPlain || updates.passwordHash || '').trim();
-    const nextPassword = rawSubmittedPassword
-      ? await hashPassword(rawSubmittedPassword)
-      : cust.passwordHash;
+    let nextPassword = cust.passwordHash;
+    let passwordChanged = false;
+    if (rawSubmittedPassword) {
+      // SEC-09: Customers MUST prove currentPassword (unless setting a password for the first time on a passwordless OTP account)
+      if (!isStaffActor) {
+        if (rawSubmittedPassword.length < 8) {
+          return res.status(400).json({
+            ok: false,
+            code: 'WEAK_PASSWORD',
+            error: 'Password must be at least 8 characters long.',
+          });
+        }
+        if (cust.hasPassword !== false) {
+          const suppliedCurrent = String(updates.currentPassword || '').trim();
+          if (!suppliedCurrent) {
+            return res.status(400).json({
+              ok: false,
+              code: 'CURRENT_PASSWORD_REQUIRED',
+              error: 'Please enter your current password to change it, or use WhatsApp OTP reset.',
+            });
+          }
+          const pwdCheck = await verifyPassword(suppliedCurrent, cust.passwordHash);
+          if (!pwdCheck.valid) {
+            return res.status(401).json({
+              ok: false,
+              code: 'INVALID_CURRENT_PASSWORD',
+              error: 'Current password is incorrect.',
+            });
+          }
+        }
+      }
+      nextPassword = await hashPassword(rawSubmittedPassword);
+      passwordChanged = true;
+    }
 
     await applyCustomerRecordUpdate(cust._id, {
       company: nextCompany,
@@ -2921,6 +3056,14 @@ const handleUpdateCustomerRecord = async (req, res) => {
       completedAt: nextCompletedAt,
       password: nextPassword,
     });
+
+    if (passwordChanged) {
+      await Customer.updateOne(
+        { _id: cust._id },
+        { $set: { hasPassword: true }, $inc: { tokenVersion: 1 } }
+      );
+      invalidateAuthTokenCache('customer', cust._id);
+    }
 
     let spotBookedTransactions = [];
     if (
@@ -3017,8 +3160,9 @@ const handleUpdateCustomerRecord = async (req, res) => {
             ? rawIncomingIso
             : rawIncomingIso.filter((iso) => iso > kTodayIso || bookedDatesSet.has(iso));
 
-          // Identify newly selected dates (strictly > Today IST for customers; >= Today IST for staff)
-          if (updates.spotBook !== false && nextBal === undefined) {
+          // SEC-03 REMEDIATED: Customers can NEVER pass `spotBook: false` to bypass atomic spot wallet deductions!
+          const staffSkipSpotBook = isStaffActor && updates.spotBook === false;
+          if (!staffSkipSpotBook && nextBal === undefined) {
             newlyBookedDates = Array.from(new Set(incomingIso))
               .filter((iso) => (isStaffActor ? iso >= kTodayIso : iso > kTodayIso) && !bookedDatesSet.has(iso))
               .sort();
@@ -3027,24 +3171,53 @@ const handleUpdateCustomerRecord = async (req, res) => {
           if (newlyBookedDates.length > 0) {
             const requiredSpotAmount = newlyBookedDates.length * nextDaily;
             await withMongoTransaction(async (session) => {
+              const now = new Date();
               const freshWallet = await Wallet.findById(w._id).session(session).lean();
-              const curBal = Number(freshWallet?.availableBalance || 0);
-              if (curBal < requiredSpotAmount) {
+              const curCashBal = Number(freshWallet?.availableBalance || 0);
+              const curPromoBal = getActivePromoBalance(freshWallet, now);
+              const totalSpendable = curCashBal + curPromoBal;
+
+              if (totalSpendable < requiredSpotAmount) {
                 const err = new Error(
-                  `Insufficient wallet balance (${currencySym}${curBal}) to book ${newlyBookedDates.length} scheduled day(s) (${currencySym}${requiredSpotAmount} required). Please top up wallet first.`
+                  `Insufficient wallet balance (${currencySym}${totalSpendable}) to book ${newlyBookedDates.length} scheduled day(s) (${currencySym}${requiredSpotAmount} required). Please top up wallet first.`
                 );
                 err.statusCode = 400;
                 throw err;
               }
 
-              const now = new Date();
+              // Consume promotional credit FIRST, then cash wallet balance
+              const promoUse = Math.min(curPromoBal, requiredSpotAmount);
+              const cashUse = Math.round((requiredSpotAmount - promoUse + Number.EPSILON) * 100) / 100;
+
+              // Anti-abuse gate: Require 100% Business Profile completion before spending Free ₹300 Promo Credit
+              if (promoUse > 0 && !isStaffActor && nextProfile !== 'complete') {
+                const err = new Error(
+                  'Complete your 100% Business Profile (Company Name, Business Email, Category, City & State) before booking Tomorrow with your free ₹300 promotional credit.'
+                );
+                err.statusCode = 400;
+                err.code = 'PROFILE_INCOMPLETE_FOR_PROMO';
+                throw err;
+              }
+
               const includesToday = newlyBookedDates.includes(kTodayIso);
               if (includesToday) nextActive = true;
 
+              const atomicCond = {
+                _id: w._id,
+                ...(cashUse > 0 ? { availableBalance: { $gte: cashUse } } : {}),
+                ...(promoUse > 0 ? { promoBalance: { $gte: promoUse } } : {}),
+              };
+              const atomicInc = { totalAdSpent: requiredSpotAmount };
+              if (cashUse > 0) atomicInc.availableBalance = -cashUse;
+              if (promoUse > 0) {
+                atomicInc.promoBalance = -promoUse;
+                atomicInc.promoTotalUsed = promoUse;
+              }
+
               const updatedWal = await Wallet.findOneAndUpdate(
-                { _id: w._id, availableBalance: { $gte: requiredSpotAmount } },
+                atomicCond,
                 {
-                  $inc: { availableBalance: -requiredSpotAmount, totalAdSpent: requiredSpotAmount },
+                  $inc: atomicInc,
                   $set: {
                     dailyAdSpend: nextDaily,
                     adCampaignActive: nextActive,
@@ -3066,9 +3239,18 @@ const handleUpdateCustomerRecord = async (req, res) => {
                 throw err;
               }
 
-              let runningBal = curBal;
+              let runningBal = totalSpendable;
+              let remainingPromoToTag = promoUse;
               const txDocsToInsert = newlyBookedDates.map((dIso) => {
+                const usedPromoForSlot = Math.min(remainingPromoToTag, nextDaily);
+                remainingPromoToTag = Math.max(0, remainingPromoToTag - usedPromoForSlot);
                 runningBal = Math.round((runningBal - nextDaily + Number.EPSILON) * 100) / 100;
+                const methodLabel =
+                  usedPromoForSlot >= nextDaily
+                    ? 'Promotional Credit Booking'
+                    : usedPromoForSlot > 0
+                      ? 'Promo + Wallet Slot Booking'
+                      : 'Scheduled Slot Booking';
                 return {
                   _id: `tx_bk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                   customerId: cust._id,
@@ -3079,9 +3261,9 @@ const handleUpdateCustomerRecord = async (req, res) => {
                   referenceUtr: `BOOK-${cust._id}-${dIso}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
                   description:
                     dIso === kTodayIso
-                      ? `Booked Today's Lead Delivery Slot (${dIso}) (-${currencySym}${nextDaily})`
-                      : `Pre-Booked Scheduled Lead Delivery Slot (${dIso}) (-${currencySym}${nextDaily})`,
-                  paymentMethod: 'Scheduled Slot Booking',
+                      ? `Booked Today's Lead Delivery Slot (${dIso}) (-${currencySym}${nextDaily}${usedPromoForSlot > 0 ? ', Promo Credit' : ''})`
+                      : `Pre-Booked Scheduled Lead Delivery Slot (${dIso}) (-${currencySym}${nextDaily}${usedPromoForSlot > 0 ? ', Promo Credit' : ''})`,
+                  paymentMethod: methodLabel,
                   status: 'Settled ✓',
                   currency: walletCurrency,
                   createdAt: now,
@@ -3895,7 +4077,11 @@ app.get('/api/payments/razorpay/config', (req, res) => {
   });
 });
 
-app.post('/api/payments/razorpay/payment-link', paymentOrderLimiter, async (req, res) => {
+app.post(
+  '/api/payments/razorpay/payment-link',
+  paymentOrderLimiter,
+  requireCustomerSelfOrStaff((req) => req.body?.customerId || req.body?.phone || req.body?.username),
+  async (req, res) => {
   try {
     if (!razorpayKeyId || !razorpayKeySecret) {
       return res.status(503).json({ ok: false, error: 'Razorpay is not configured on the server.' });
@@ -3989,6 +4175,22 @@ app.post('/api/payments/razorpay/payment-link', paymentOrderLimiter, async (req,
         error: plink.error?.description || 'Could not generate Razorpay payment link. Please try again.',
       });
     }
+
+    // SEC-05: Persist Payment Link into RazorpayOrder so background reconciliation recovers dropped mobile links
+    await upsertRazorpayOrder({
+      orderId: plink.order_id || plink.id,
+      paymentLinkId: plink.id,
+      customerId: cust.id,
+      phone: phoneDigits || cust.phone || '',
+      username: cust.username || '',
+      companyName: cust.company_name || '',
+      contactPerson: cust.contact_person || '',
+      amount,
+      amountPaise: amount * 100,
+      currency: plink.currency || 'INR',
+      receipt: plink.reference_id || plink.id,
+      source: 'payment_link',
+    }).catch((e) => console.warn('[Razorpay PaymentLink persist warning]', e.message));
 
     res.status(201).json({
       ok: true,
@@ -4471,8 +4673,8 @@ app.all('/api/payments/razorpay/callback', async (req, res) => {
   }
 });
 
-// Cryptographically Signed Payment Verification (Never fails with 401 if Mobile WebView stripped Bearer header!)
-app.post('/api/payments/razorpay/verify', async (req, res) => {
+// Cryptographically Signed Payment Verification (Rate-limited; works even if Mobile WebView stripped Bearer header)
+app.post('/api/payments/razorpay/verify', paymentVerifyLimiter, async (req, res) => {
   try {
     if (!razorpayKeySecret) {
       return res.status(503).json({ ok: false, error: 'Razorpay is not configured on the server.' });
@@ -4653,6 +4855,187 @@ function verifyRazorpayWebhookSignature(rawPayload, signature, primarySecret, fa
   return false;
 }
 
+async function processRazorpayWebhookEventBody(body) {
+  const event = body?.event;
+  if (event === 'payment.captured' || event === 'payment.authorized') {
+    let payment = body?.payload?.payment?.entity;
+    const paymentId = payment?.id;
+    let customerId = payment?.notes?.customer_id;
+    let cleanPhone = String(payment?.contact || payment?.notes?.customer_phone || '').replace(/\D/g, '').slice(-10);
+
+    payment = await captureRazorpayPaymentIfNeeded(payment);
+    const amount = Number(payment?.amount || 0) / 100;
+
+    if (!customerId && !cleanPhone && payment?.email) {
+      try {
+        const custByEmail = await findCustomerByEmailExact(payment.email);
+        if (custByEmail) {
+          customerId = custByEmail._id;
+          cleanPhone = custByEmail.phone;
+        }
+      } catch (lookupErr) {
+        console.warn('[Razorpay Webhook] Email lookup error:', lookupErr.message);
+      }
+    }
+
+    if (payment?.order_id && (!customerId || !cleanPhone)) {
+      try {
+        const custByOrder = await findPaymentCustomerByOrder(payment.order_id);
+        if (custByOrder?.customerId) {
+          customerId = customerId || custByOrder.customerId;
+          cleanPhone = cleanPhone || String(custByOrder.phone || '').replace(/\D/g, '').slice(-10);
+        }
+      } catch {}
+    }
+
+    if (payment?.status === 'captured' && (customerId || cleanPhone) && amount >= 300) {
+      await creditCustomerWallet({
+        customerId,
+        phone: cleanPhone,
+        username: payment?.notes?.customer_username,
+        amount,
+        referenceUtr: paymentId,
+        gatewayOrderId: payment?.order_id || undefined,
+        paymentMethod: payment.method ? `Razorpay ${String(payment.method).toUpperCase()}` : 'Razorpay Secure (UPI/Card)',
+        description: `Ad Mafia wallet top-up (₹${amount.toLocaleString('en-IN')})`,
+      });
+      console.log(`[Razorpay Webhook] Successfully credited ₹${amount} for payment ${paymentId} (Customer: ${customerId || cleanPhone}).`);
+    } else {
+      console.warn(`[Razorpay Webhook] Skipped credit: status=${payment?.status}, amount=${amount}, customerId=${customerId}, phone=${cleanPhone}`);
+    }
+  } else if (event === 'order.paid') {
+    const order = body?.payload?.order?.entity;
+    const orderId = order?.id;
+    if (orderId) {
+      const rec = await reconcileAndCaptureRazorpayOrder({
+        orderId,
+        customerId: order?.notes?.customer_id,
+        phone: order?.notes?.customer_phone,
+        username: order?.notes?.customer_username,
+      });
+      if (rec.ok && rec.status === 'paid') {
+        console.log(`[Razorpay Webhook] Successfully credited order ${orderId} (Payment: ${rec.paymentId}).`);
+      }
+    }
+  } else if (event === 'refund.processed' || event === 'refund.created') {
+    const refund = body?.payload?.refund?.entity;
+    const payment = body?.payload?.payment?.entity;
+    const refundId = refund?.id;
+    const paymentId = refund?.payment_id || payment?.id;
+    const refundAmt = Number(refund?.amount || 0) / 100;
+
+    if (refundId && refundAmt > 0) {
+      const refundOutcome = await processRazorpayRefund({
+        refund,
+        payment,
+        refundId,
+        paymentId,
+        refundAmt,
+      });
+      if (refundOutcome.status === 'already') {
+        console.log(`[Razorpay Webhook] Refund ${refundId} already recorded.`);
+      } else if (refundOutcome.status === 'refunded') {
+        console.log(`[Razorpay Webhook] Refund ${refundId} completed successfully for customer ${refundOutcome.customerId}.`);
+      }
+    }
+  } else if (event === 'payment.failed') {
+    const payment = body?.payload?.payment?.entity;
+    let customerId = payment?.notes?.customer_id;
+    const cleanPhone = String(payment?.contact || '').replace(/\D/g, '').slice(-10);
+
+    if (!customerId && payment?.order_id) {
+      const ordLookup = await findPaymentCustomerByOrder(payment.order_id).catch(() => null);
+      if (ordLookup?.customerId) customerId = ordLookup.customerId;
+    }
+    if (!customerId && cleanPhone) {
+      const custLookup = await findCustomerByPhoneDigits(cleanPhone);
+      if (custLookup) customerId = custLookup._id;
+    }
+    if (!customerId && payment?.email) {
+      const emailLookup = await findCustomerByEmailCi(payment.email);
+      if (emailLookup) customerId = emailLookup._id;
+    }
+
+    const failReason = payment?.error_description || payment?.error_reason || 'Payment declined by bank';
+    if (payment?.order_id) {
+      await markRazorpayOrderStatus(payment.order_id, {
+        status: 'failed',
+        paymentId: payment.id || null,
+        paymentMethod: payment.method || '',
+        failureReason: failReason,
+      }).catch(() => {});
+    }
+
+    if (customerId && payment?.id) {
+      const failAmount = Number(payment.amount || 0) / 100;
+      const walDoc = await Wallet.findOne({ customerId }, { _id: 1, availableBalance: 1 }).lean();
+      const walletId = walDoc?._id || `wal_${customerId}`;
+      const currentBal = Number(walDoc?.availableBalance || 0);
+
+      await upsertDeclinedTransaction({
+        customerId,
+        walletId,
+        amount: failAmount > 0 ? failAmount : 300,
+        balanceAfter: currentBal,
+        referenceUtr: payment.id,
+        description: `Online recharge failed: ${failReason}`,
+        paymentMethod: payment.method ? `Razorpay ${String(payment.method).toUpperCase()}` : 'Razorpay Gateway',
+      }).catch((err) => console.error('[Razorpay Webhook payment.failed]', err.message));
+    }
+  }
+}
+
+async function processWebhookInboxRecord(inboxId) {
+  const claimed = await WebhookInbox.findOneAndUpdate(
+    {
+      _id: inboxId,
+      status: { $in: ['pending', 'failed'] },
+      retryCount: { $lt: 6 },
+    },
+    { $set: { status: 'processing', claimedAt: new Date() } },
+    { new: true }
+  ).lean();
+  if (!claimed) return false;
+  try {
+    await processRazorpayWebhookEventBody(claimed.payload);
+    await WebhookInbox.updateOne(
+      { _id: inboxId },
+      { $set: { status: 'processed', processedAt: new Date(), lastError: null } }
+    );
+    return true;
+  } catch (err) {
+    await WebhookInbox.updateOne(
+      { _id: inboxId },
+      { $set: { status: 'failed', lastError: err.message }, $inc: { retryCount: 1 } }
+    );
+    console.error(`[WebhookInbox ${inboxId}] Processing error:`, err.message);
+    return false;
+  }
+}
+
+async function sweepPendingWebhookInbox() {
+  const staleBefore = new Date(Date.now() - 3 * 60 * 1000);
+  const pending = await WebhookInbox.find({
+    provider: 'razorpay',
+    retryCount: { $lt: 6 },
+    $or: [
+      { status: { $in: ['pending', 'failed'] } },
+      { status: 'processing', claimedAt: { $lt: staleBefore } },
+    ],
+  })
+    .sort({ receivedAt: 1 })
+    .limit(20)
+    .select('_id')
+    .lean();
+
+  let processed = 0;
+  for (const row of pending) {
+    const ok = await processWebhookInboxRecord(row._id);
+    if (ok) processed += 1;
+  }
+  return { checked: pending.length, processed };
+}
+
 app.post('/api/payments/razorpay/webhook', async (req, res) => {
   try {
     const signature = req.headers['x-razorpay-signature'];
@@ -4665,150 +5048,51 @@ app.post('/api/payments/razorpay/webhook', async (req, res) => {
     const isValid = verifyRazorpayWebhookSignature(rawPayload, signature, razorpayWebhookSecret, razorpayKeySecret);
 
     if (!isValid) {
+      SecurityEventLog.create({
+        category: 'WEBHOOK_FORGERY',
+        ipAddress: getClientIp(req),
+        path: '/api/payments/razorpay/webhook',
+        method: 'POST',
+        detail: 'Rejected Razorpay webhook: cryptographic HMAC signature mismatch',
+      }).catch(() => {});
       console.error('[Razorpay Webhook] Cryptographic signature mismatch. Check RAZORPAY_WEBHOOK_SECRET.');
       return res.status(400).json({ ok: false, error: 'Invalid webhook signature.' });
     }
 
-    // CRITICAL: Acknowledge HTTP 200 OK immediately (< 10ms) to Razorpay!
-    // Razorpay strictly enforces a 5-second timeout. Responding immediately guarantees 0 timeouts & 0 drop rate.
-    res.status(200).json({ ok: true, status: 'received' });
+    // SEC-04 REMEDIATED: Persist verified webhook durably into MongoDB `webhook_inbox` BEFORE returning HTTP 200 OK!
+    // Even if the container restarts 5ms later, the durable inbox worker replays & credits the wallet with 0 drops.
+    const event = String(req.body?.event || 'unknown');
+    const headerEvtId = String(req.headers['x-razorpay-event-id'] || '').trim();
+    const payEntity = req.body?.payload?.payment?.entity;
+    const ordEntity = req.body?.payload?.order?.entity;
+    const inboxId = headerEvtId
+      ? `rzp_evt_${headerEvtId}`
+      : `rzp_hash_${createHash('sha256').update(rawPayload).digest('hex').slice(0, 32)}`;
 
-    // Execute wallet credit & database reconciliation asynchronously in background
-    const event = req.body?.event;
-    console.log(`[Razorpay Webhook] Signature verified. Queued event for async processing: ${event}`);
+    await WebhookInbox.updateOne(
+      { _id: inboxId },
+      {
+        $setOnInsert: {
+          provider: 'razorpay',
+          eventType: event,
+          paymentId: payEntity?.id || null,
+          orderId: payEntity?.order_id || ordEntity?.id || null,
+          payload: req.body,
+          status: 'pending',
+          retryCount: 0,
+          receivedAt: new Date(),
+        },
+      },
+      { upsert: true }
+    );
 
-    setImmediate(async () => {
-      try {
-        if (event === 'payment.captured' || event === 'payment.authorized') {
-          let payment = req.body?.payload?.payment?.entity;
-          const paymentId = payment?.id;
-          let customerId = payment?.notes?.customer_id;
-          let cleanPhone = String(payment?.contact || payment?.notes?.customer_phone || '').replace(/\D/g, '').slice(-10);
+    // Acknowledge HTTP 200 OK immediately after durable write (< 25ms)
+    res.status(200).json({ ok: true, status: 'persisted', inboxId });
 
-          payment = await captureRazorpayPaymentIfNeeded(payment);
-          const amount = Number(payment?.amount || 0) / 100;
-
-          if (!customerId && !cleanPhone && payment?.email) {
-            try {
-              const custByEmail = await findCustomerByEmailExact(payment.email);
-              if (custByEmail) {
-                customerId = custByEmail._id;
-                cleanPhone = custByEmail.phone;
-              }
-            } catch (lookupErr) {
-              console.warn('[Razorpay Webhook] Email lookup error:', lookupErr.message);
-            }
-          }
-
-          if (payment?.order_id && (!customerId || !cleanPhone)) {
-            try {
-              const custByOrder = await findPaymentCustomerByOrder(payment.order_id);
-              if (custByOrder?.customerId) {
-                customerId = customerId || custByOrder.customerId;
-                cleanPhone = cleanPhone || String(custByOrder.phone || '').replace(/\D/g, '').slice(-10);
-              }
-            } catch { }
-          }
-
-          if (payment?.status === 'captured' && (customerId || cleanPhone) && amount >= 300) {
-            await creditCustomerWallet({
-              customerId,
-              phone: cleanPhone,
-              username: payment?.notes?.customer_username,
-              amount,
-              referenceUtr: paymentId,
-              gatewayOrderId: payment?.order_id || undefined,
-              paymentMethod: payment.method ? `Razorpay ${String(payment.method).toUpperCase()}` : 'Razorpay Secure (UPI/Card)',
-              description: `Ad Mafia wallet top-up (₹${amount.toLocaleString('en-IN')})`,
-            });
-            console.log(`[Razorpay Webhook] Successfully credited ₹${amount} for payment ${paymentId} (Customer: ${customerId || cleanPhone}).`);
-          } else {
-            console.warn(`[Razorpay Webhook] Skipped credit: status=${payment?.status}, amount=${amount}, customerId=${customerId}, phone=${cleanPhone}`);
-          }
-        } else if (event === 'order.paid') {
-          const order = req.body?.payload?.order?.entity;
-          const orderId = order?.id;
-          if (orderId) {
-            const rec = await reconcileAndCaptureRazorpayOrder({
-              orderId,
-              customerId: order?.notes?.customer_id,
-              phone: order?.notes?.customer_phone,
-              username: order?.notes?.customer_username,
-            });
-            if (rec.ok && rec.status === 'paid') {
-              console.log(`[Razorpay Webhook] Successfully credited order ${orderId} (Payment: ${rec.paymentId}).`);
-            }
-          }
-        } else if (event === 'refund.processed' || event === 'refund.created') {
-          const refund = req.body?.payload?.refund?.entity;
-          const payment = req.body?.payload?.payment?.entity;
-          const refundId = refund?.id;
-          const paymentId = refund?.payment_id || payment?.id;
-          const refundAmt = Number(refund?.amount || 0) / 100;
-
-          if (refundId && refundAmt > 0) {
-            console.log(`[Razorpay Webhook] Processing refund: ${refundId} for payment: ${paymentId}, amount: ₹${refundAmt}`);
-            const refundOutcome = await processRazorpayRefund({
-              refund,
-              payment,
-              refundId,
-              paymentId,
-              refundAmt,
-            });
-            if (refundOutcome.status === 'already') {
-              console.log(`[Razorpay Webhook] Refund ${refundId} already recorded.`);
-            } else if (refundOutcome.status === 'refunded') {
-              console.log(`[Razorpay Webhook] Refund ${refundId} completed successfully for customer ${refundOutcome.customerId}.`);
-            }
-          }
-        } else if (event === 'payment.failed') {
-          const payment = req.body?.payload?.payment?.entity;
-          let customerId = payment?.notes?.customer_id;
-          const cleanPhone = String(payment?.contact || '').replace(/\D/g, '').slice(-10);
-
-          if (!customerId && payment?.order_id) {
-            const ordLookup = await findPaymentCustomerByOrder(payment.order_id).catch(() => null);
-            if (ordLookup?.customerId) customerId = ordLookup.customerId;
-          }
-          if (!customerId && cleanPhone) {
-            const custLookup = await findCustomerByPhoneDigits(cleanPhone);
-            if (custLookup) customerId = custLookup._id;
-          }
-          if (!customerId && payment?.email) {
-            const emailLookup = await findCustomerByEmailCi(payment.email);
-            if (emailLookup) customerId = emailLookup._id;
-          }
-
-          const failReason = payment?.error_description || payment?.error_reason || 'Payment declined by bank';
-          if (payment?.order_id) {
-            await markRazorpayOrderStatus(payment.order_id, {
-              status: 'failed',
-              paymentId: payment.id || null,
-              paymentMethod: payment.method || '',
-              failureReason: failReason,
-            }).catch(() => {});
-          }
-
-          if (customerId && payment?.id) {
-            const failAmount = Number(payment.amount || 0) / 100;
-            const walDoc = await Wallet.findOne({ customerId }, { _id: 1, availableBalance: 1 }).lean();
-            const walletId = walDoc?._id || `wal_${customerId}`;
-            const currentBal = Number(walDoc?.availableBalance || 0);
-
-            await upsertDeclinedTransaction({
-              customerId,
-              walletId,
-              amount: failAmount > 0 ? failAmount : 300,
-              balanceAfter: currentBal,
-              referenceUtr: payment.id,
-              description: `Online recharge failed: ${failReason}`,
-              paymentMethod: payment.method ? `Razorpay ${String(payment.method).toUpperCase()}` : 'Razorpay Gateway',
-            }).catch((err) => console.error('[Razorpay Webhook payment.failed]', err.message));
-          }
-        }
-      } catch (bgErr) {
-        console.error('[Razorpay Webhook Background Processing Error]:', bgErr);
-      }
+    setImmediate(() => {
+      processWebhookInboxRecord(inboxId).catch((bgErr) =>
+        console.error('[Razorpay Webhook Durable Dispatch Error]:', bgErr.message)
+      );
     });
   } catch (err) {
     console.error('[POST /api/payments/razorpay/webhook] Synchronous Handler Error:', err);
@@ -4829,10 +5113,20 @@ app.post('/api/wallets/topup', async (req, res) => {
   }
 });
 
-// Record failed / declined payment attempts into customer wallet transaction ledger
+// SEC-07 REMEDIATED: Strictly scope failed-transaction writes to the owning customer (or staff)
 app.post('/api/wallets/failed-transaction', requireAuth, async (req, res) => {
   try {
-    const txDoc = await recordFailedTransaction(req.body || {});
+    const rawBody = req.body || {};
+    const scopedBody =
+      req.auth.actorType === 'customer'
+        ? {
+            ...rawBody,
+            customerId: String(req.auth.customerId || req.auth.sub),
+            phone: String(req.auth.phone || ''),
+            username: String(req.auth.username || ''),
+          }
+        : rawBody;
+    const txDoc = await recordFailedTransaction(scopedBody);
     res.json({
       ok: true,
       transaction: txDoc ? mapWalletTxRow(walletTxToRow(txDoc)) : null,
@@ -4925,12 +5219,10 @@ app.get('/api/leads', requireAuth, async (req, res) => {
   }
 });
 
-app.post('/api/leads', requireAuth, async (req, res) => {
+// SEC-08 REMEDIATED: Only authenticated internal staff (Sales / Marketing / Super Admin) may dispatch or inject leads
+app.post('/api/leads', requireStaff(['sales', 'super admin', 'marketing']), async (req, res) => {
   try {
-    const scopedBody =
-      req.auth.actorType === 'customer'
-        ? { ...req.body, customerId: req.auth.customerId || req.auth.sub, customerPhone: req.auth.phone }
-        : req.body || {};
+    const scopedBody = req.body || {};
 
     // Support Bulk Phone Dispatch (`phones` array or newline/comma-delimited mobile list)
     if (scopedBody.phones !== undefined) {
@@ -5532,9 +5824,10 @@ app.use('/api/superadmin', requireSuperAdmin, superadminRouter);
 app.use('/api/public', countryPricingRouter);
 
 // =============================================================================
-// 6F. SUPER ADMIN COUNTRY PRICING CONFIGURATION ROUTER (/api/superadmin/country-pricing)
+// 6F. SUPER ADMIN COUNTRY PRICING & LAUNCH OFFER CONFIGURATION ROUTERS
 // =============================================================================
 app.use('/api/superadmin/country-pricing', requireSuperAdmin, superadminCountryPricingRouter);
+app.use('/api/superadmin/launch-offer', requireSuperAdmin, superadminPromoRouter);
 
 // =============================================================================
 // 7. PRODUCTION STATIC FRONTEND SERVING (When frontend/dist is built on VPS)
@@ -5622,6 +5915,15 @@ app.listen(PORT, () => {
         })
         .catch((err) => console.warn('[Mongo Bootstrap Warning]', err.message));
 
+      // Seed default Launch 200 (Free ₹300) Promotional Offer Campaign (idempotent)
+      ensureDefaultPromoCampaign()
+        .then((camp) => {
+          if (camp) {
+            console.log(`[Launch Offer] Active campaign "${camp.slug}" verified (${camp.claimedCount}/${camp.maxClaims} claimed, status=${camp.status}).`);
+          }
+        })
+        .catch((err) => console.warn('[Launch Offer Bootstrap Warning]', err.message));
+
       // Non-destructive startup repair for legacy self-registered accounts with fake 'Maharashtra' / 100% completion
       repairIncompleteCustomerProfiles()
         .then((repaired) => {
@@ -5682,9 +5984,30 @@ app.listen(PORT, () => {
           .catch((err) => console.warn('[Daily Ad Spend Pacing] Auto-run warning:', err.message));
       }, 30 * 60 * 1000);
 
+      // Durable Razorpay Webhook Inbox Retry Sweep (Recovers any webhook persisted right before a container restart)
+      setInterval(() => {
+        withDistributedCronLock('razorpay_webhook_inbox', 25 * 1000, async () => {
+          const res = await sweepPendingWebhookInbox();
+          await CronHeartbeat.updateOne(
+            { _id: 'razorpay_webhook_inbox' },
+            { $set: { lastRunAt: new Date(), lastSuccessAt: new Date(), lastError: null, lastSummary: res }, $inc: { runsCount: 1 } },
+            { upsert: true }
+          ).catch(() => {});
+          return res;
+        }).catch((err) => console.warn('[Webhook Inbox Sweep Warning]', err.message));
+      }, 30 * 1000);
+
       // Background Razorpay Pending Order Reconciliation Sweep (12s after boot, then every 2 minutes)
       setTimeout(() => {
-        withDistributedCronLock('razorpay_order_reconcile', 90 * 1000, () => sweepPendingRazorpayOrders()).catch((err) =>
+        withDistributedCronLock('razorpay_order_reconcile', 90 * 1000, async () => {
+          const res = await sweepPendingRazorpayOrders();
+          await CronHeartbeat.updateOne(
+            { _id: 'razorpay_order_reconcile' },
+            { $set: { lastRunAt: new Date(), lastSuccessAt: new Date(), lastError: null, lastSummary: res }, $inc: { runsCount: 1 } },
+            { upsert: true }
+          ).catch(() => {});
+          return res;
+        }).catch((err) =>
           console.warn('[Razorpay Order Sweep] Initial run warning:', err.message)
         );
       }, 12000);

@@ -11,7 +11,9 @@
     "test:mongo": "node scripts/verify-mongo-e2e.mjs",
     "test:otp-fcm": "node scripts/test-whatsapp-otp-fcm.mjs",
     "test:pentest": "node scripts/pentest-suite.mjs",
-    "test:all": "node scripts/verify-mongo-e2e.mjs && node scripts/test-whatsapp-otp-fcm.mjs && node scripts/pentest-suite.mjs",
+    "test:whitebox": "node scripts/whitebox-security-and-promo-suite.mjs",
+    "test:load": "node scripts/load-stress-promo-spike.mjs",
+    "test:all": "node scripts/verify-mongo-e2e.mjs && node scripts/test-whatsapp-otp-fcm.mjs && node scripts/pentest-suite.mjs && node scripts/whitebox-security-and-promo-suite.mjs",
     "setup:firebase": "node scripts/setup-firebase.mjs",
     "test:flow": "node test-comprehensive-daywise-flow.js"
   },

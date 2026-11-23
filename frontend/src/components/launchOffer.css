@@ -1,0 +1,1072 @@
+/* ============================================================================
+   AD MAFIA — FOUNDER 200 VAULT TICKET × RUNNING LUMINOUS BORDER × SCOREBOARD
+   Show-stopping minimal flagship offer centerpiece + native WhatsApp modal.
+   ============================================================================ */
+
+@property --am-beam-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes amBeamOrbit {
+  0% { --am-beam-angle: 0deg; }
+  100% { --am-beam-angle: 360deg; }
+}
+
+@keyframes amBeamSpinFallback {
+  0% { transform: translate(-50%, -50%) rotate(0deg); }
+  100% { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@keyframes amShimmerSweep {
+  0% { transform: translateX(-140%) skewX(-18deg); }
+  40%, 100% { transform: translateX(260%) skewX(-18deg); }
+}
+
+@keyframes amPulseDot {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.35); transform: scale(1); }
+  50% { box-shadow: 0 0 0 7px rgba(74, 222, 128, 0.04); transform: scale(1.1); }
+}
+
+@keyframes amOfferFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes amOfferScaleUp {
+  from { opacity: 0; transform: translateY(14px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes amOfferSheetUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+/* ============================================================================
+   CONTINUOUSLY RUNNING LUMINOUS BORDER BEAM WRAPPER
+   Works across Chrome/Edge/Safari/Firefox via spinning oversized conic layer.
+   ============================================================================ */
+.am-beam-frame {
+  position: relative;
+  border-radius: 26px;
+  padding: 2.5px;
+  overflow: hidden;
+  isolation: isolate;
+  background: #0b1120;
+  box-shadow:
+    0 24px 70px rgba(4, 9, 24, 0.48),
+    0 0 42px rgba(34, 197, 94, 0.16),
+    0 0 72px rgba(99, 102, 241, 0.14);
+}
+
+/* Continuously orbiting dual-comet light beam around the entire border */
+.am-beam-frame::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 220%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 20deg,
+    #22c55e 65deg,
+    #fde047 105deg,
+    #38bdf8 140deg,
+    transparent 175deg,
+    transparent 205deg,
+    #4ade80 250deg,
+    #facc15 290deg,
+    #818cf8 325deg,
+    transparent 355deg
+  );
+  animation: amBeamSpinFallback 4.2s linear infinite;
+  z-index: -2;
+  pointer-events: none;
+}
+
+/* Subtle static luminous edge so non-comet segments stay defined */
+.am-beam-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Ambient halo behind the Home Page Vault Card */
+.am-vault-glow-wrap {
+  position: relative;
+}
+
+.am-vault-glow-wrap::before {
+  content: '';
+  position: absolute;
+  inset: -6px 14px -10px;
+  border-radius: 30px;
+  background: linear-gradient(90deg, rgba(34, 197, 94, 0.28), rgba(250, 204, 21, 0.24), rgba(99, 102, 241, 0.28));
+  filter: blur(22px);
+  opacity: 0.72;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.am-vault-glow-wrap > .am-beam-frame {
+  position: relative;
+  z-index: 1;
+}
+
+/* ============================================================================
+   HOME PAGE FLAGSHIP: FOUNDER 200 VAULT TICKET
+   ============================================================================ */
+.am-home-offer-section {
+  padding: 26px 0 22px;
+  background: linear-gradient(180deg, #0d0a2c 0%, #120e3a 52%, #ffffff 52.5%, #ffffff 100%);
+}
+
+.am-vault-ticket {
+  position: relative;
+  border-radius: 23.5px;
+  background:
+    radial-gradient(circle at 18% 12%, rgba(34, 197, 94, 0.16), transparent 46%),
+    radial-gradient(circle at 86% 88%, rgba(250, 204, 21, 0.11), transparent 44%),
+    linear-gradient(135deg, #070c18 0%, #0d162a 52%, #0a1020 100%);
+  color: #ffffff;
+  display: grid;
+  grid-template-columns: 1.18fr 1fr;
+  overflow: hidden;
+  font-family: 'Figtree', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+/* Architectural micro-grid texture */
+.am-vault-ticket::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-size: 20px 20px;
+  mask-image: linear-gradient(120deg, rgba(0, 0, 0, 0.65), transparent 72%);
+  pointer-events: none;
+}
+
+/* Left Hero Stage: The 200 Scoreboard Vault */
+.am-vault-left {
+  position: relative;
+  padding: 26px 30px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.am-vault-topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.am-live-drop-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(74, 222, 128, 0.4);
+  color: #86efac;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.am-timer-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.am-timer-inline strong {
+  font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fde047;
+  font-variant-numeric: tabular-nums;
+  background: rgba(250, 204, 21, 0.1);
+  border: 1px solid rgba(250, 204, 21, 0.25);
+  padding: 3px 9px;
+  border-radius: 7px;
+}
+
+/* Giant Highlighted 200 Scoreboard Hero Block */
+.am-vault-hero-board {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.am-vault-board-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.am-vault-of-200 {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #facc15;
+}
+
+.am-vault-spots-label {
+  font-size: 20px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.am-vault-sub-caption {
+  font-size: 12px;
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+/* Vault Capacity Progress Bar */
+.am-vault-meter-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.am-vault-meter-track {
+  position: relative;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.am-vault-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #22c55e 0%, #4ade80 65%, #facc15 100%);
+  box-shadow: 0 0 16px rgba(74, 222, 128, 0.65);
+  transition: width 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.am-vault-meter-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.am-vault-meter-labels strong {
+  color: #86efac;
+  font-weight: 700;
+}
+
+/* Right Action Stage: Perforated Ticket Stub — Minimal ₹300 Claim */
+.am-vault-right {
+  position: relative;
+  padding: 26px 30px;
+  border-left: 1.5px dashed rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.025);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+}
+
+/* Physical Ticket Punch Notches on Divider */
+.am-vault-right::before,
+.am-vault-right::after {
+  content: '';
+  position: absolute;
+  left: -11px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #0b1120;
+  border: 1.5px solid rgba(74, 222, 128, 0.35);
+  z-index: 2;
+}
+
+.am-vault-right::before { top: -11px; }
+.am-vault-right::after { bottom: -11px; }
+
+.am-vault-price-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.am-vault-price {
+  font-family: 'Bricolage Grotesque', 'Plus Jakarta Sans', sans-serif;
+  font-size: 46px;
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: -0.04em;
+  background: linear-gradient(180deg, #ffffff 15%, #fde68a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.am-vault-free-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(250, 204, 21, 0.14);
+  border: 1px solid rgba(250, 204, 21, 0.36);
+  color: #fde047;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.am-vault-tagline {
+  font-size: 15px;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin: 0;
+  line-height: 1.35;
+}
+
+/* Dark Glass WhatsApp Quick Input on Vault Card */
+.am-vault-form {
+  display: flex;
+  gap: 9px;
+}
+
+.am-vault-input-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  height: 48px;
+  border-radius: 13px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1.5px solid rgba(148, 163, 184, 0.28);
+  overflow: hidden;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.am-vault-input-wrap:focus-within {
+  border-color: #4ade80;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.18);
+}
+
+.am-vault-cc {
+  height: 100%;
+  padding: 0 13px;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 800;
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.05);
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.am-vault-input {
+  flex: 1;
+  width: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 0 13px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.am-vault-input::placeholder {
+  color: #64748b;
+  font-weight: 500;
+}
+
+.am-vault-cta {
+  position: relative;
+  overflow: hidden;
+  height: 48px;
+  padding: 0 22px;
+  border-radius: 13px;
+  border: none;
+  background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  box-shadow: 0 10px 26px rgba(34, 197, 94, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.am-vault-cta::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+  animation: amShimmerSweep 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.am-vault-cta:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.am-vault-cta:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.am-vault-micro {
+  font-size: 11.5px;
+  color: #94a3b8;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+/* ============================================================================
+   MECHANICAL 3D SPLIT-FLAP SCOREBOARD (sm | md | lg | xl)
+   ============================================================================ */
+.am-scoreboard-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(9, 14, 28, 0.72);
+  border: 1px solid rgba(74, 222, 128, 0.36);
+  padding: 4px 10px 4px 8px;
+  border-radius: 10px;
+}
+
+.am-scoreboard-pill.is-hero {
+  background: transparent;
+  border: none;
+  padding: 0;
+  gap: 10px;
+}
+
+.am-sb-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.25);
+  animation: amPulseDot 1.8s infinite;
+  flex-shrink: 0;
+}
+
+.am-sb-digits {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.am-scoreboard-pill.is-hero .am-sb-digits {
+  gap: 6px;
+}
+
+.am-sb-tile {
+  position: relative;
+  display: inline-block;
+  width: 16px;
+  height: 22px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #1e293b 0%, #090e1c 49%, #162033 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 3px 6px rgba(0, 0, 0, 0.45);
+}
+
+.am-sb-tile.is-md {
+  width: 34px;
+  height: 46px;
+  border-radius: 10px;
+  border: 1px solid rgba(74, 222, 128, 0.38);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 8px 20px rgba(0, 0, 0, 0.55),
+    0 0 18px rgba(34, 197, 94, 0.18);
+}
+
+.am-sb-tile.is-lg {
+  width: 26px;
+  height: 36px;
+  border-radius: 7px;
+}
+
+.am-sb-tile.is-xl {
+  width: 48px;
+  height: 66px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #1e293b 0%, #080d1a 49%, #111b30 100%);
+  border: 1.5px solid rgba(74, 222, 128, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 12px 28px rgba(0, 0, 0, 0.65),
+    0 0 24px rgba(34, 197, 94, 0.22);
+}
+
+/* Split-flap mechanical horizontal center hinge */
+.am-sb-tile::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1.5px;
+  background: rgba(0, 0, 0, 0.68);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.am-sb-reel {
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.am-sb-num {
+  height: 22px;
+  line-height: 22px;
+  text-align: center;
+  font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
+  font-size: 13px;
+  font-weight: 800;
+  color: #86efac;
+  font-variant-numeric: tabular-nums;
+}
+
+.am-sb-tile.is-md .am-sb-num {
+  height: 46px;
+  line-height: 46px;
+  font-size: 27px;
+  color: #ffffff;
+  text-shadow: 0 0 14px rgba(74, 222, 128, 0.35);
+}
+
+.am-sb-tile.is-lg .am-sb-num {
+  height: 36px;
+  line-height: 36px;
+  font-size: 21px;
+  color: #ffffff;
+}
+
+.am-sb-tile.is-xl .am-sb-num {
+  height: 66px;
+  line-height: 66px;
+  font-size: 38px;
+  color: #ffffff;
+  text-shadow: 0 0 18px rgba(74, 222, 128, 0.45);
+}
+
+.am-sb-tile.is-flash {
+  border-color: #fde047;
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.7);
+}
+
+.am-sb-denom {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.am-sb-denom.is-lg {
+  font-size: 13px;
+  color: #94a3b8;
+  margin-left: 4px;
+}
+
+/* ============================================================================
+   WHATSAPP CLICK MODAL & MOBILE SHEET (WITH RUNNING BORDER BEAM!)
+   ============================================================================ */
+.am-offer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20000;
+  background: rgba(5, 9, 20, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  animation: amOfferFadeIn 0.2s ease-out;
+}
+
+.am-modal-beam-wrap {
+  width: 100%;
+  max-width: 430px;
+  animation: amOfferScaleUp 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.am-pass-modal {
+  position: relative;
+  width: 100%;
+  background: linear-gradient(160deg, #090e1c 0%, #0f172a 100%);
+  color: #ffffff;
+  border-radius: 23.5px;
+  padding: 20px 22px 22px;
+  font-family: 'Figtree', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.am-sheet-handle {
+  display: none;
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  margin: 0 auto 14px;
+}
+
+.am-pm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.am-pm-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.am-pm-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  flex-shrink: 0;
+}
+
+.am-pm-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.am-pm-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1.2;
+}
+
+.am-pm-verified {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #22c55e;
+  color: #052e16;
+  font-size: 9.5px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.am-pm-sub {
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.am-pm-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.am-pm-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+/* Modal Spotlight 200 Vault Panel */
+.am-modal-vault-box {
+  border-radius: 18px;
+  padding: 16px 18px 15px;
+  margin-bottom: 16px;
+  background:
+    radial-gradient(circle at 85% 10%, rgba(34, 197, 94, 0.18), transparent 55%),
+    rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.am-modal-vault-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.am-modal-amount {
+  font-family: 'Bricolage Grotesque', 'Plus Jakarta Sans', sans-serif;
+  font-size: 31px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  background: linear-gradient(180deg, #ffffff 15%, #fde68a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.am-modal-amount-sub {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.am-modal-clock {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.am-modal-clock-lbl {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  margin-bottom: 4px;
+}
+
+.am-modal-clock-val {
+  font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fde047;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: rgba(250, 204, 21, 0.1);
+  border: 1px solid rgba(250, 204, 21, 0.24);
+  padding: 3px 8px;
+  border-radius: 7px;
+  display: inline-block;
+}
+
+.am-modal-board-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: rgba(6, 10, 22, 0.72);
+  border: 1px solid rgba(74, 222, 128, 0.25);
+  margin-bottom: 10px;
+}
+
+.am-modal-board-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.am-modal-board-copy strong {
+  font-size: 12px;
+  font-weight: 800;
+  color: #86efac;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.am-modal-board-copy span {
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.am-pm-prompt {
+  font-size: 13px;
+  color: #cbd5e1;
+  margin: 0 0 12px;
+  line-height: 1.45;
+}
+
+.am-pm-prompt strong {
+  color: #ffffff;
+}
+
+.am-pm-error {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  color: #fecaca;
+  border-radius: 11px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 12px;
+  line-height: 1.4;
+}
+
+.am-pm-btn {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  height: 48px;
+  border-radius: 13px;
+  border: none;
+  background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  margin-top: 10px;
+  margin-bottom: 11px;
+  box-shadow: 0 10px 24px rgba(34, 197, 94, 0.3);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.am-pm-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  animation: amShimmerSweep 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.am-pm-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.am-pm-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.am-pm-btn-outline {
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: none;
+}
+
+.am-pm-btn-outline::after { display: none; }
+
+.am-pm-btn-outline:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.am-pm-skip-btn {
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 0;
+  margin-bottom: 6px;
+}
+
+.am-pm-skip-btn:hover {
+  color: #ffffff;
+}
+
+.am-pm-note {
+  text-align: center;
+  font-size: 11px;
+  color: #64748b;
+}
+
+/* 6-Digit OTP Input Boxes (Dark Vault Style) */
+.am-otp-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+  margin: 12px 0 12px;
+}
+
+.am-otp-box {
+  height: 48px;
+  width: 100%;
+  border-radius: 12px;
+  border: 1.5px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.85);
+  text-align: center;
+  font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
+  font-size: 20px;
+  font-weight: 800;
+  color: #ffffff;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.am-otp-box:focus {
+  border-color: #4ade80;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.18);
+}
+
+/* Success Celebration State */
+.am-pm-success-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+  border: 1px solid rgba(74, 222, 128, 0.4);
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+
+.am-pm-success-title {
+  font-size: 21px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -0.02em;
+  margin-bottom: 6px;
+}
+
+.am-pm-success-sub {
+  font-size: 13px;
+  color: #94a3b8;
+  line-height: 1.5;
+  margin-bottom: 14px;
+}
+
+/* Floating WhatsApp Subtle Micro-Tag */
+.wa-offer-chip {
+  position: absolute;
+  top: -11px;
+  right: -6px;
+  background: #070c18;
+  color: #86efac;
+  border: 1.5px solid #22c55e;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+   MOBILE RESPONSIVE
+   ============================================================================ */
+@media (max-width: 860px) {
+  .am-vault-ticket {
+    grid-template-columns: 1fr;
+  }
+  .am-vault-left {
+    padding: 20px 18px 18px;
+    gap: 14px;
+  }
+  .am-vault-right {
+    padding: 18px 18px 20px;
+    border-left: none;
+    border-top: 1.5px dashed rgba(255, 255, 255, 0.16);
+  }
+  .am-vault-right::before,
+  .am-vault-right::after {
+    top: -11px;
+    bottom: auto;
+  }
+  .am-vault-right::before { left: -11px; }
+  .am-vault-right::after { left: auto; right: -11px; }
+  .am-vault-form {
+    flex-direction: column;
+  }
+  .am-vault-cta {
+    width: 100%;
+  }
+  .am-sb-tile.is-xl {
+    width: 40px;
+    height: 54px;
+  }
+  .am-sb-tile.is-xl .am-sb-num {
+    height: 54px;
+    line-height: 54px;
+    font-size: 30px;
+  }
+  .am-vault-price {
+    font-size: 38px;
+  }
+}
+
+@media (max-width: 768px) {
+  .am-offer-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .am-modal-beam-wrap {
+    max-width: 100%;
+    animation: amOfferSheetUp 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .am-modal-beam-wrap .am-beam-frame {
+    border-radius: 26px 26px 0 0;
+    padding: 2.5px 2.5px 0;
+  }
+  .am-pass-modal {
+    border-radius: 23.5px 23.5px 0 0;
+    padding: 12px 18px 24px;
+  }
+  .am-sheet-handle {
+    display: block;
+  }
+}

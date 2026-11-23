@@ -106,8 +106,19 @@ export default function LeadHubOverview({
   const currentTodayItem = daysList.find((d) => d.isToday) || daysList[0];
   const todayCode = currentTodayItem?.code || 'MON';
 
-  // Compute how many UNBOOKED days are funded by the current wallet balance
-  const fundedRunwayDays = dailySpend > 0 ? Math.floor(walletBalance / dailySpend) : 0;
+  // Separate Promotional Credit Bucket (`promoBalance`, strictly non-refundable) + Cash Wallet
+  const promoBalance = Number(customer?.promoBalance || 0);
+  const spendableBalance = Number(walletBalance || 0) + promoBalance;
+  const promoExpiresLabel = customer?.promoExpiresAt
+    ? new Date(customer.promoExpiresAt).toLocaleDateString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+      })
+    : null;
+
+  // Compute how many UNBOOKED days are funded by the spendable wallet (Promo + Cash)
+  const fundedRunwayDays = dailySpend > 0 ? Math.floor(spendableBalance / dailySpend) : 0;
 
   // Authoritative set of dates ALREADY PAID & DEBITED in MongoDB (consumes 0 from current walletBalance)
   const paidDatesSet = useMemo(() => {
@@ -1059,7 +1070,7 @@ export default function LeadHubOverview({
                 >
                   🎯 Strategy &amp; Creative Prep in Progress
                 </span>
-              ) : !customer.adCampaignActive && walletBalance < dailySpend ? (
+              ) : !customer.adCampaignActive && spendableBalance < dailySpend ? (
                 <span
                   style={{ fontSize: '0.70rem', color: '#e11d48', fontWeight: 800, marginTop: 2, cursor: 'pointer', textDecoration: 'underline' }}
                   onClick={(e) => {
@@ -1192,25 +1203,46 @@ export default function LeadHubOverview({
               </button>
             </div>
 
-            <div className="pacing-card-main-val-row">
+            <div className="pacing-card-main-val-row" style={{ flexWrap: 'wrap', gap: 8 }}>
               <strong className="pacing-big-amount">{currencySymbol}{walletBalance.toFixed(0)}</strong>
+              {promoBalance > 0 && (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    background: 'rgba(22, 163, 74, 0.14)',
+                    border: '1px solid rgba(34, 197, 94, 0.45)',
+                    color: '#15803d',
+                    fontSize: '0.76rem',
+                    fontWeight: 800,
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                  }}
+                  title="Promotional lead credit (non-withdrawable cash). Consumed automatically when booking Tomorrow."
+                >
+                  + {currencySymbol}{promoBalance.toFixed(0)} Free Trial Pass{promoExpiresLabel ? ` (Exp ${promoExpiresLabel})` : ''}
+                </span>
+              )}
             </div>
 
             <div className="pacing-card-footer-between">
               <span>
                 Extra Runway:{' '}
-                <strong className={!isTodayBooked && walletBalance < dailySpend ? 'text-red-alert' : ''}>
+                <strong className={!isTodayBooked && spendableBalance < dailySpend ? 'text-red-alert' : ''}>
                   {fundedRunwayDays} {fundedRunwayDays === 1 ? 'day' : 'days'} funded
                 </strong>
               </span>
-              {isTodayBooked && walletBalance < dailySpend ? (
+              {promoBalance >= dailySpend ? (
+                <span style={{ color: '#059669', fontWeight: 800 }}>● Free Trial Credit Ready — Book Tomorrow</span>
+              ) : isTodayBooked && spendableBalance < dailySpend ? (
                 <span style={{ color: '#047857', fontWeight: 800 }}>✓ Today Paid • Top Up for Future Days</span>
-              ) : walletBalance < dailySpend ? (
+              ) : spendableBalance < dailySpend ? (
                 <span className="text-red-alert" style={{ fontWeight: 800 }}>● Balance is Low (Needs Top Up)</span>
               ) : customer.adCampaignActive ? (
                 <span style={{ color: '#047857', fontWeight: 800 }}>● {fundedRunwayDays}d Extra Funded</span>
               ) : (
-                <span style={{ color: '#0284c7', fontWeight: 800 }}>● Ready to Activate (Click Start)</span>
+                <span style={{ color: '#0284c7', fontWeight: 800 }}>● Ready to Book Tomorrow</span>
               )}
             </div>
           </div>

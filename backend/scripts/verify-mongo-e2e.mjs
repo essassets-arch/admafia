@@ -127,8 +127,8 @@ async function main() {
     await new Promise((r) => setTimeout(r, 1200));
 
     check(
-      'Health endpoint reports MongoDB connected',
-      health.ok === true && health.db?.connected === true && health.db?.database === TEST_DB_NAME,
+      'Health endpoint reports MongoDB connected (minimal public payload per SEC-15)',
+      health.ok === true && health.db?.connected === true && health.counts === undefined,
       JSON.stringify(health)
     );
     check(
@@ -148,6 +148,13 @@ async function main() {
       JSON.stringify(loginSuperAdmin.json)
     );
     staffBearerToken = loginSuperAdmin.json.token;
+
+    const staffHealth = await req('GET', '/api/health');
+    check(
+      'Authenticated staff /api/health reports isolated test DB name',
+      staffHealth.status === 200 && staffHealth.json.db?.database === TEST_DB_NAME,
+      JSON.stringify(staffHealth.json)
+    );
 
     const cpDetect = await req('GET', '/api/public/country-detection');
     check(

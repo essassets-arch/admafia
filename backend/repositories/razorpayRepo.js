@@ -13,6 +13,7 @@ import {
 import { withMongoTransaction, genId } from './tx.js';
 import { recordMongoOutboxEvent } from '../services/mongoOutbox.js';
 import { ciExact, escapeRegex } from './salesViewRepo.js';
+import { getActivePromoBalance } from '../services/promoService.js';
 
 /**
  * Razorpay / wallet-credit / wallet-deduct data access (server.js slice C).
@@ -129,6 +130,7 @@ export async function findPaymentCustomerByOrder(orderId) {
 
 export async function upsertRazorpayOrder({
   orderId,
+  paymentLinkId = null,
   customerId,
   phone = '',
   username = '',
@@ -148,6 +150,7 @@ export async function upsertRazorpayOrder({
     {
       $setOnInsert: {
         customerId: scalar(customerId),
+        paymentLinkId: paymentLinkId ? scalar(paymentLinkId).trim() : null,
         phone: scalar(phone).replace(/\D/g, '').slice(-10),
         username: scalar(username),
         companyName: scalar(companyName),
@@ -871,26 +874,53 @@ export async function deductWalletForDay({ cust, amount, activeDays, force, manu
       return { result: await settleIdempotent(wallet) };
     }
 
-    const insufficient = (w) =>
-      new HttpError(
+    const insufficient = (w) => {
+      const avail = Number(w.availableBalance || 0) + getActivePromoBalance(w, now);
+      return new HttpError(
         400,
-        `Insufficient wallet balance (${currencySymbol}${Number(w.availableBalance || 0)}) for ${currencySymbol}${spendAmt} daily delivery budget.`
+        `Insufficient wallet balance (${currencySymbol}${avail}) for ${currencySymbol}${spendAmt} daily delivery budget.`
       );
+    };
 
-    if (Number(wallet.availableBalance || 0) < spendAmt) throw insufficient(wallet);
+    const activePromo = getActivePromoBalance(wallet, now);
+    const cashBal = Number(wallet.availableBalance || 0);
+    const spendableTotal = cashBal + activePromo;
+    if (spendableTotal < spendAmt) throw insufficient(wallet);
 
-    // Atomic conditional deduction: sufficient balance AND (unless forced) not yet settled or pre-booked for today's IST day
-    const filter = { _id: wallet._id, availableBalance: { $gte: spendAmt } };
+    // Consume promotional credit FIRST, then cash availableBalance
+    const promoUse = Math.min(activePromo, spendAmt);
+    const cashUse = round2(spendAmt - promoUse);
+
+    if (promoUse > 0 && !skipDailyGuard && cust.profileStatus !== 'complete') {
+      throw new HttpError(
+        400,
+        'Complete your Business Profile (Company, Category, City & State) before activating leads with your free ₹300 promo credit.'
+      );
+    }
+
+    // Atomic conditional deduction: sufficient promo + cash balance AND not yet settled for today's IST day
+    const filter = {
+      _id: wallet._id,
+      ...(cashUse > 0 ? { availableBalance: { $gte: cashUse } } : {}),
+      ...(promoUse > 0 ? { promoBalance: { $gte: promoUse } } : {}),
+    };
     if (!skipDailyGuard) {
       filter.$and = [
         { $or: [{ lastDeductedAt: null }, { lastDeductedAt: { $lt: istDayStart(now) } }] },
         { bookedDates: { $ne: kolkataTodayStr } },
       ];
     }
+    const incPayload = { totalAdSpent: spendAmt };
+    if (cashUse > 0) incPayload.availableBalance = -cashUse;
+    if (promoUse > 0) {
+      incPayload.promoBalance = -promoUse;
+      incPayload.promoTotalUsed = promoUse;
+    }
+
     const updated = await Wallet.findOneAndUpdate(
       filter,
       {
-        $inc: { availableBalance: -spendAmt, totalAdSpent: spendAmt },
+        $inc: incPayload,
         $set: {
           dailyAdSpend: spendAmt,
           adCampaignActive: true,

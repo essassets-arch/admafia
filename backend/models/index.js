@@ -32,3 +32,9 @@ export { OtpVerification } from './OtpVerification.js';
 export { OtpDeliveryLog } from './OtpDeliveryLog.js';
 export { Notification, FcmToken } from './Notification.js';
 export { CronLock, SecurityEventLog } from './SecurityAndLocks.js';
+export {
+  PromoCampaign,
+  PromoClaimLog,
+  WebhookInbox,
+  CronHeartbeat,
+} from './PromoAndWebhook.js';

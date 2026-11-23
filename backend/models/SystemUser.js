@@ -36,6 +36,7 @@ const SystemUserSchema = new mongoose.Schema({
   createdBy: { type: String, default: '' },
   permissions: [{ type: String }],
   status: { type: String, enum: ['active', 'inactive', 'suspended'], default: 'active', index: true },
+  tokenVersion: { type: Number, default: 1, index: true },
   lastLoginAt: { type: Date, default: null },
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }

@@ -81,6 +81,11 @@ const CustomerSchema = new mongoose.Schema({
   followUpStatus: { type: String, enum: ['none', 'pending', 'done'], default: 'none', index: true },
 
   marketingCode: { type: String, default: null },
+  // Security & Passwordless Auth Fields
+  tokenVersion: { type: Number, default: 1, index: true },
+  hasPassword: { type: Boolean, default: true },
+  promoSource: { type: String, default: null },
+  promoSlotNumber: { type: Number, default: null },
 
   registeredAt: { type: Date, default: Date.now, index: true },
   completedAt: { type: Date, default: null },

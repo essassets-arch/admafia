@@ -13,7 +13,18 @@ const CronLockSchema = new mongoose.Schema({
 const SecurityEventLogSchema = new mongoose.Schema({
   category: {
     type: String,
-    enum: ['RATE_LIMIT', 'AUTH_FAILURE', 'OTP_LOCKOUT', 'NOSQL_SANITIZED', 'CORS_BLOCKED', 'UPLOAD_REJECTED', 'RBAC_DENIED'],
+    enum: [
+      'RATE_LIMIT',
+      'AUTH_FAILURE',
+      'OTP_LOCKOUT',
+      'NOSQL_SANITIZED',
+      'CORS_BLOCKED',
+      'UPLOAD_REJECTED',
+      'RBAC_DENIED',
+      'PROMO_ABUSE_BLOCKED',
+      'WEBHOOK_FORGERY',
+      'TOKEN_REVOKED',
+    ],
     required: true,
     index: true,
   },

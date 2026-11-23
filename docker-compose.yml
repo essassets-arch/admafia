@@ -83,11 +83,12 @@ services:
     networks:
       - admafia-net
 
-  # 5. Mongo Express — Live MongoDB Web Console (Bound strictly to 127.0.0.1:8081 behind Nginx /db-console/)
+  # 5. Mongo Express — Live MongoDB Web Console (SEC-01/02: Opt-in debug profile only, zero hardcoded fallback password)
   mongo-express:
     image: mongo-express:1.0.2-20-alpine3.19
     container_name: admafia-mongo-express
-    restart: always
+    profiles: ["debug"]
+    restart: unless-stopped
     env_file:
       - path: ./.env
         required: false
@@ -99,8 +100,8 @@ services:
       ME_CONFIG_MONGODB_URL: ${ME_MONGODB_URL:-mongodb://mongo:27017/?directConnection=true}
       ME_CONFIG_MONGODB_ENABLE_ADMIN: "true"
       ME_CONFIG_SITE_BASEURL: /db-console/
-      ME_CONFIG_BASICAUTH_USERNAME: ${ME_ADMIN_USER:-admafia_db_admin}
-      ME_CONFIG_BASICAUTH_PASSWORD: ${ME_ADMIN_PASS:-AdMafiaLiveDB@2026!}
+      ME_CONFIG_BASICAUTH_USERNAME: ${ME_ADMIN_USER:-}
+      ME_CONFIG_BASICAUTH_PASSWORD: ${ME_ADMIN_PASS:-}
     ports:
       - "127.0.0.1:8081:8081"
     networks:

@@ -217,6 +217,13 @@ export const superadminApi = {
     } catch (e) {}
     return `${BASE_URL}/superadmin/playbook-pdf${token ? `?token=${encodeURIComponent(token)}` : ''}`;
   },
+  // 12. Launch Offer Manager (Next 200 Users Free ₹300 Business Trial Pass)
+  getLaunchOffer: (slug = 'LAUNCH200') => request(`/superadmin/launch-offer?slug=${encodeURIComponent(slug)}`),
+  updateLaunchOffer: (data) =>
+    request('/superadmin/launch-offer', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
 };
 
 export default superadminApi;

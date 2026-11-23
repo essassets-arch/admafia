@@ -21,6 +21,8 @@ import {
   requireSuperAdmin,
   requireCustomerSelfOrStaff,
 } from '../middleware/authMiddleware.js';
+import { createRateLimiter } from '../middleware/securityMiddleware.js';
+import { getActivePromoBalance } from '../services/promoService.js';
 import { withMongoTransaction, genId } from '../repositories/tx.js';
 import { releaseSpecificHeldLeads } from '../repositories/leadsAndOpsRepo.js';
 import { recordOutboxEvent } from '../services/outboxWorker.js';
@@ -144,7 +146,9 @@ function computeCustomerEffectiveDates(wallet, todayIso) {
 
   const currency = String(wallet?.currency || 'INR').toUpperCase();
   const dailyBudget = Math.max(1, Number(wallet?.dailyAdSpend || (currency === 'INR' ? 300 : 10)));
-  const balance = Math.max(0, Number(wallet?.availableBalance || 0));
+  const cashBalance = Math.max(0, Number(wallet?.availableBalance || 0));
+  const promoBalance = getActivePromoBalance(wallet);
+  const balance = cashBalance + promoBalance;
   const fundedRunwayDays = Math.floor(balance / dailyBudget);
 
   const effectiveScheduledSet = new Set(bookedSet);
@@ -1919,7 +1923,9 @@ operationsCycleRouter.post(
   }
 );
 
-operationsCycleRouter.post('/webhooks/chatbot/lead', attachOptionalAuth, async (req, res) => {
+const chatbotWebhookLimiter = createRateLimiter({ name: 'chatbot_lead_webhook', maxRequests: 120, windowSeconds: 60 });
+
+operationsCycleRouter.post('/webhooks/chatbot/lead', chatbotWebhookLimiter, attachOptionalAuth, async (req, res) => {
   try {
     const body = req.body || {};
     const headerKey =

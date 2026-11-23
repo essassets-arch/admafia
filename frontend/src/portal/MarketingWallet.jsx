@@ -49,10 +49,12 @@ export default function MarketingWallet({
     return `${symbol}${num.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
   };
 
-  // Active recharge amount
+  // Separate Non-Refundable Promotional Credit Bucket + Cash Wallet
+  const promoBalance = Number(customer?.promoBalance || 0);
+  const spendableBalance = Number(walletBalance || 0) + promoBalance;
   const activeAmount = customAmount ? Number(customAmount) || 0 : (selectedPreset || minTopUp);
   const calculatedRuntimeDays = Math.max(1, Math.floor(activeAmount / (dailyAdSpend || minTopUp)));
-  const daysRunway = Math.floor(walletBalance / (dailyAdSpend || minTopUp));
+  const daysRunway = Math.floor(spendableBalance / (dailyAdSpend || minTopUp));
 
   const kolkataNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
   const todayIso = `${kolkataNow.getFullYear()}-${String(kolkataNow.getMonth() + 1).padStart(2, '0')}-${String(kolkataNow.getDate()).padStart(2, '0')}`;
@@ -550,9 +552,26 @@ export default function MarketingWallet({
               </svg>
             </div>
           </div>
-          <div className="kpi-card-value">{formatMoney(walletBalance)}</div>
+          <div className="kpi-card-value" style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
+            <span>{formatMoney(walletBalance)}</span>
+            {promoBalance > 0 && (
+              <span
+                style={{
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  background: '#dcfce7',
+                  color: '#15803d',
+                  border: '1px solid #86efac',
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                }}
+              >
+                + {formatMoney(promoBalance)} Free Pass
+              </span>
+            )}
+          </div>
           <div className="kpi-card-subline">
-            <span>Total Paid: {formatMoney(totalPaidLifetime)}</span>
+            <span>{promoBalance > 0 ? 'Cash Wallet · Promo credit non-refundable' : `Total Paid: ${formatMoney(totalPaidLifetime)}`}</span>
             <span className="kpi-dot-divider">•</span>
             <button
               type="button"
@@ -621,7 +640,7 @@ export default function MarketingWallet({
       </div>
 
       {/* 3. Low Wallet Balance Warning Banner */}
-      {walletBalance < dailyAdSpend && (
+      {spendableBalance < dailyAdSpend && (
         <div className="wallet-low-balance-exact-alert">
           <div className="alert-text-group">
             <div className="alert-warning-icon">

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import MetaAdsCalculator from './components/MetaAdsCalculator';
 import WhatsAppWidget from './components/WhatsAppWidget';
+import HomepageLaunchOfferStrip from './components/HomepageLaunchOfferStrip';
 import countryService, { formatDailyRate, formatDailyBudget, formatMonthlySpend, formatCurrency } from './services/countryService';
 import AuthPage from './components/AuthPage';
 import PortalDashboard from './portal/PortalDashboard';
@@ -1275,6 +1276,14 @@ export default function App({ initialCountry = null } = {}) {
           </div>
         </section>
 
+        {/* Option 3 Minimal Launch Offer Business Trial Pass (200 Users × ₹300 Free + Scoreboard Counter) */}
+        <HomepageLaunchOfferStrip
+          isAuthenticated={Boolean(currentUser || currentAdmin)}
+          onOpenOfferModal={(detail) => {
+            window.dispatchEvent(new CustomEvent('admafia:open-launch-offer', { detail }));
+          }}
+        />
+
         {/* Section 2: Affordable Lead Generation Services Starting at Daily Minimum */}
         <section className="budget" id="pricing" aria-labelledby="h-budget">
           <div className="wrap">
@@ -1723,12 +1732,17 @@ export default function App({ initialCountry = null } = {}) {
                     href={currentUser || currentAdmin ? `https://wa.me/916359120081?text=${encodeURIComponent('Hi Ad Mafia Team, I want to start receiving verified business leads.')}` : '/register'} 
                     target={currentUser || currentAdmin ? '_blank' : undefined} 
                     rel={currentUser || currentAdmin ? 'noopener noreferrer' : undefined}
-                    onClick={(e) =>
+                    onClick={(e) => {
+                      if (!currentUser && !currentAdmin) {
+                        e.preventDefault();
+                        window.dispatchEvent(new CustomEvent('admafia:open-launch-offer', { detail: { source: 'whatsapp_click' } }));
+                        return;
+                      }
                       gateOrOpenWhatsApp(
                         `https://wa.me/916359120081?text=${encodeURIComponent('Hi Ad Mafia Team, I want to start receiving verified business leads.')}`,
                         e
-                      )
-                    }
+                      );
+                    }}
                     className="footer-contact-item"
                   >
                     <MessageCircle size={15} color="#22c55e" />
@@ -1746,7 +1760,16 @@ export default function App({ initialCountry = null } = {}) {
           </div>
         </div>
       </footer>
-      <WhatsAppWidget />
+      <WhatsAppWidget
+        onOfferAuthenticated={(cust) => {
+          setCurrentUser(cust);
+          try {
+            window.history.pushState({}, '', '/app/lead#app/dashboard');
+          } catch {}
+          window.location.hash = '#app/dashboard';
+          setCurrentView('portal');
+        }}
+      />
     </>
   );
 }

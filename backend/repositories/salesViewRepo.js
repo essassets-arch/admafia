@@ -14,6 +14,7 @@ import {
   SupportQuery,
   PendingVerification,
 } from '../models/index.js';
+import { getActivePromoBalance } from '../services/promoService.js';
 
 /**
  * Mongo read-side adapters for the CRM server.
@@ -55,6 +56,8 @@ export function buildCustomerViewRow(c, w, leadCount = 0, heldLeadCount = 0) {
   const currency = w?.currency || c.currency || 'INR';
   const dailyPacing = num(w?.dailyAdSpend, currency === 'INR' ? 300 : 10);
   const balance = num(w?.availableBalance, 0);
+  const promoBalance = getActivePromoBalance(w);
+  const spendableBalance = balance + promoBalance;
   return {
     id: c._id,
     username: c.username,
@@ -80,11 +83,21 @@ export function buildCustomerViewRow(c, w, leadCount = 0, heldLeadCount = 0) {
     verified: c.verified,
     phone_verified: Boolean(c.phoneVerified),
     phone_verified_at: c.phoneVerifiedAt ?? null,
+    has_password: c.hasPassword !== false,
+    token_version: Number(c.tokenVersion || 1),
+    promo_source: c.promoSource || null,
+    promo_slot_number: c.promoSlotNumber || null,
     registered_from: c.registeredFrom,
     registered_at: c.registeredAt,
     completed_at: c.completedAt ?? null,
     balance,
     wallet_balance: balance,
+    promo_balance: promoBalance,
+    promo_expires_at: w?.promoExpiresAt ?? null,
+    promo_code: w?.promoCode ?? null,
+    promo_total_issued: num(w?.promoTotalIssued, 0),
+    promo_total_used: num(w?.promoTotalUsed, 0),
+    spendable_balance: spendableBalance,
     daily_pacing: dailyPacing,
     amount_paid: num(w?.totalLifetimePaid, 0),
     total_ad_spent: num(w?.totalAdSpent, 0),
@@ -96,7 +109,7 @@ export function buildCustomerViewRow(c, w, leadCount = 0, heldLeadCount = 0) {
     last_deducted_at: w?.lastDeductedAt ?? null,
     booked_dates: joinList(w?.bookedDates),
     marketing_code: c.marketingCode || w?.marketingCode || null,
-    runway_days: Math.floor(balance / Math.max(dailyPacing, 1)),
+    runway_days: Math.floor(spendableBalance / Math.max(dailyPacing, 1)),
     total_leads_dispatched: leadCount,
     held_leads_count: heldLeadCount,
     sales_remarks: Array.isArray(c.salesRemarks) ? c.salesRemarks : [],

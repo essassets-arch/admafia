@@ -218,6 +218,28 @@ export const crmApi = {
     });
   },
 
+  async loginWithWhatsAppOtp(payload) {
+    const res = await apiRequest('/auth/otp/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (res?.token) this.saveCustomerToken(res.token);
+    return res;
+  },
+
+  async getLaunchOffer(slug = 'LAUNCH200') {
+    return apiRequest(`/public/launch-offer?slug=${encodeURIComponent(slug)}`);
+  },
+
+  async whatsappQuickClaim(payload) {
+    const res = await apiRequest('/auth/whatsapp-quick-claim', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (res?.token) this.saveCustomerToken(res.token);
+    return res;
+  },
+
   async checkUsernameAvailability(username) {
     return apiRequest(`/auth/check-username?username=${encodeURIComponent(String(username || '').trim())}`);
   },

@@ -1,15 +1,39 @@
 import { createHmac, timingSafeEqual } from 'crypto';
-import { SecurityEventLog } from '../models/index.js';
+import { Customer, SystemUser, SecurityEventLog } from '../models/index.js';
 
 const COOKIE_NAME = 'admafia_session';
 const DEFAULT_STAFF_TTL_SEC = 12 * 60 * 60; // 12 hours
 const DEFAULT_CUSTOMER_TTL_SEC = 7 * 24 * 60 * 60; // 7 days
+const DEV_FALLBACK_JWT_SECRET = 'admafia_default_dev_jwt_secret_change_in_prod_2026';
+
+// Short-lived in-process token-version cache (10s TTL) + instant invalidation on logout/block/password-change
+const tokenStateCache = new Map();
+const TOKEN_CACHE_TTL_MS = 10_000;
+
+export function invalidateAuthTokenCache(actorType, id) {
+  if (!id) return;
+  tokenStateCache.delete(`${actorType}:${String(id)}`);
+}
+
+export function assertProductionSecretsConfigured() {
+  if (process.env.NODE_ENV !== 'production') return;
+  const jwtSecret = String(process.env.JWT_SECRET || '').trim();
+  if (!jwtSecret || jwtSecret === DEV_FALLBACK_JWT_SECRET || jwtSecret.length < 32) {
+    throw new Error(
+      '[FATAL SECURITY] JWT_SECRET must be set to a cryptographically strong secret (>= 32 chars) in production.'
+    );
+  }
+}
 
 function getJwtSecret() {
-  return (
-    process.env.JWT_SECRET ||
-    'admafia_default_dev_jwt_secret_change_in_prod_2026'
-  ).trim();
+  const configured = String(process.env.JWT_SECRET || '').trim();
+  if (process.env.NODE_ENV === 'production') {
+    if (!configured || configured === DEV_FALLBACK_JWT_SECRET || configured.length < 32) {
+      throw new Error('JWT_SECRET is missing or weak in production.');
+    }
+    return configured;
+  }
+  return configured || DEV_FALLBACK_JWT_SECRET;
 }
 
 function base64UrlEncode(input) {
@@ -57,9 +81,14 @@ export function verifyAuthToken(rawToken) {
 
   const [encodedHeader, encodedPayload, encodedSig] = parts;
   const signingInput = `${encodedHeader}.${encodedPayload}`;
-  const expectedSig = base64UrlEncode(
-    createHmac('sha256', getJwtSecret()).update(signingInput).digest()
-  );
+  let expectedSig;
+  try {
+    expectedSig = base64UrlEncode(
+      createHmac('sha256', getJwtSecret()).update(signingInput).digest()
+    );
+  } catch {
+    return null;
+  }
 
   const a = Buffer.from(encodedSig, 'utf8');
   const b = Buffer.from(expectedSig, 'utf8');
@@ -131,6 +160,7 @@ export function issueCustomerSession(res, customer) {
       username: String(customer.username || '').trim().toLowerCase(),
       role: 'Customer',
       department: 'Customer Portal',
+      tv: Number(customer.tokenVersion ?? customer.token_version ?? 1),
     },
     DEFAULT_CUSTOMER_TTL_SEC
   );
@@ -148,6 +178,7 @@ export function issueStaffSession(res, staffUser) {
       username: String(staffUser.username || '').trim().toLowerCase(),
       email: String(staffUser.email || '').trim().toLowerCase(),
       customerId: staffUser.customerId || staffUser.customer_id || null,
+      tv: Number(staffUser.tokenVersion ?? staffUser.token_version ?? 1),
     },
     DEFAULT_STAFF_TTL_SEC
   );
@@ -155,33 +186,92 @@ export function issueStaffSession(res, staffUser) {
   return token;
 }
 
+/**
+ * SEC-10B: Query-string `?token=` is STRICTLY restricted to SSE EventSource streams
+ * (`/api/notifications/stream`) so tokens never leak into logs/history on general API routes.
+ */
 export function extractTokenFromRequest(req) {
   const authHeader = String(req.headers?.authorization || '');
   if (authHeader.toLowerCase().startsWith('bearer ')) {
     const bearer = authHeader.slice(7).trim();
     if (bearer) return bearer;
   }
-  // Check explicit query token BEFORE shared browser cookie so multi-tab sessions
-  // (e.g. Sales in Tab 1 + Customer in Tab 2 using EventSource ?token=...) never collide!
-  if (req.query?.token && typeof req.query.token === 'string') {
+
+  const reqPath = String(req.originalUrl || req.path || '').split('?')[0];
+  const isSseRoute = reqPath === '/api/notifications/stream' || reqPath.endsWith('/notifications/stream');
+  if (isSseRoute && req.query?.token && typeof req.query.token === 'string') {
     const queryTok = req.query.token.trim();
     if (queryTok) return queryTok;
   }
+
   const cookies = parseCookies(req.headers?.cookie);
   if (cookies[COOKIE_NAME]) return cookies[COOKIE_NAME];
   return null;
 }
 
-export function attachOptionalAuth(req, _res, next) {
+/**
+ * SEC-10: Verifies active account status and `tokenVersion` revocation (cached 10s in memory).
+ */
+async function validateLiveActorState(auth) {
+  if (!auth || !auth.sub || !auth.actorType) return null;
+  const cacheKey = `${auth.actorType}:${String(auth.sub)}`;
+  const now = Date.now();
+  const cached = tokenStateCache.get(cacheKey);
+  let live = cached && cached.expiresAt > now ? cached.state : null;
+
+  if (!live) {
+    try {
+      if (auth.actorType === 'customer') {
+        const doc = await Customer.findById(String(auth.customerId || auth.sub))
+          .select('_id status tokenVersion')
+          .lean();
+        live = doc
+          ? { exists: true, status: doc.status || 'active', tokenVersion: Number(doc.tokenVersion || 1) }
+          : { exists: false, status: 'deleted', tokenVersion: -1 };
+      } else if (auth.actorType === 'staff') {
+        const doc = await SystemUser.findById(String(auth.sub))
+          .select('_id status tokenVersion')
+          .lean();
+        live = doc
+          ? { exists: true, status: doc.status || 'active', tokenVersion: Number(doc.tokenVersion || 1) }
+          : { exists: false, status: 'deleted', tokenVersion: -1 };
+      } else {
+        return null;
+      }
+      tokenStateCache.set(cacheKey, { state: live, expiresAt: now + TOKEN_CACHE_TTL_MS });
+      if (tokenStateCache.size > 5000) {
+        for (const [k, v] of tokenStateCache.entries()) {
+          if (v.expiresAt <= now) tokenStateCache.delete(k);
+        }
+      }
+    } catch {
+      // Allow token if DB check fails transiently during startup
+      return auth;
+    }
+  }
+
+  if (!live.exists || live.status === 'suspended' || live.status === 'inactive') {
+    return null;
+  }
+  const tokenVer = Number(auth.tv ?? 1);
+  if (tokenVer < live.tokenVersion) {
+    return null;
+  }
+  return auth;
+}
+
+export async function attachOptionalAuth(req, _res, next) {
   const raw = extractTokenFromRequest(req);
-  req.auth = raw ? verifyAuthToken(raw) : null;
+  const decoded = raw ? verifyAuthToken(raw) : null;
+  req.auth = decoded ? await validateLiveActorState(decoded) : null;
   next();
 }
 
-export function requireAuth(req, res, next) {
+export async function requireAuth(req, res, next) {
   if (!req.auth) {
     const raw = extractTokenFromRequest(req);
-    req.auth = raw ? verifyAuthToken(raw) : null;
+    const decoded = raw ? verifyAuthToken(raw) : null;
+    req.auth = decoded ? await validateLiveActorState(decoded) : null;
   }
   if (!req.auth) {
     return res.status(401).json({
@@ -193,25 +283,30 @@ export function requireAuth(req, res, next) {
   return next();
 }
 
-function isSuperAdminAuth(auth) {
+/**
+ * SEC-12: Strict Principle of Least Privilege — ONLY actual Super Admin role/department
+ * receives `requireSuperAdmin` access (never 'operations manager' or 'finance auditor').
+ */
+export function isSuperAdminAuth(auth) {
   if (!auth || auth.actorType !== 'staff') return false;
-  const dept = String(auth.department || '').toLowerCase();
-  const role = String(auth.role || '').toLowerCase();
+  const dept = String(auth.department || '').trim().toLowerCase();
+  const role = String(auth.role || '').trim().toLowerCase();
   return (
     dept === 'super admin' ||
     dept === 'superadmin' ||
-    role.includes('super admin') ||
-    role === 'operations manager' ||
-    role === 'finance auditor'
+    role === 'super admin' ||
+    role === 'superadmin' ||
+    role.startsWith('super admin')
   );
 }
 
 export function requireStaff(allowedDepartments = []) {
   const normalizedAllowed = allowedDepartments.map((d) => d.toLowerCase());
-  return (req, res, next) => {
+  return async (req, res, next) => {
     if (!req.auth) {
       const raw = extractTokenFromRequest(req);
-      req.auth = raw ? verifyAuthToken(raw) : null;
+      const decoded = raw ? verifyAuthToken(raw) : null;
+      req.auth = decoded ? await validateLiveActorState(decoded) : null;
     }
     if (!req.auth) {
       return res.status(401).json({
@@ -265,17 +360,47 @@ export function requireStaff(allowedDepartments = []) {
   };
 }
 
-export const requireSuperAdmin = requireStaff(['super admin']);
+export const requireSuperAdmin = async (req, res, next) => {
+  if (!req.auth) {
+    const raw = extractTokenFromRequest(req);
+    const decoded = raw ? verifyAuthToken(raw) : null;
+    req.auth = decoded ? await validateLiveActorState(decoded) : null;
+  }
+  if (!req.auth) {
+    return res.status(401).json({
+      ok: false,
+      code: 'STAFF_AUTH_REQUIRED',
+      error: 'Super Admin authentication is required.',
+    });
+  }
+  if (!isSuperAdminAuth(req.auth)) {
+    SecurityEventLog.create({
+      category: 'RBAC_DENIED',
+      ipAddress: req.ip || '',
+      path: req.originalUrl || req.path,
+      method: req.method,
+      actorId: req.auth.sub,
+      detail: `Non-SuperAdmin (${req.auth.actorType}/${req.auth.role}) denied Super Admin route`,
+    }).catch(() => {});
+    return res.status(403).json({
+      ok: false,
+      code: 'FORBIDDEN_SUPERADMIN',
+      error: 'Access denied: Super Admin privileges required.',
+    });
+  }
+  return next();
+};
 
 /**
  * Enforces strict tenant isolation: allows verified staff OR the exact owning customer.
  * Blocks horizontal IDOR (Customer A reading/modifying Customer B's workspace, leads, or wallet).
  */
 export function requireCustomerSelfOrStaff(extractTargetFn) {
-  return (req, res, next) => {
+  return async (req, res, next) => {
     if (!req.auth) {
       const raw = extractTokenFromRequest(req);
-      req.auth = raw ? verifyAuthToken(raw) : null;
+      const decoded = raw ? verifyAuthToken(raw) : null;
+      req.auth = decoded ? await validateLiveActorState(decoded) : null;
     }
     if (!req.auth) {
       return res.status(401).json({
@@ -327,4 +452,3 @@ export function requireCustomerSelfOrStaff(extractTargetFn) {
     return next();
   };
 }
-

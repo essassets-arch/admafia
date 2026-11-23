@@ -203,9 +203,10 @@ export function CustomerRegisterPage({ onRegistered, onSwitchToLogin, onBackToWe
   });
   const [usernameManuallyEdited, setUsernameManuallyEdited] = useState(false);
 
-  // Step 3 Password Visibility
+  // Step 3 Password Visibility & Passwordless Skip Option
   const [showPwd, setShowPwd] = useState(false);
   const [showConfirmPwd, setShowConfirmPwd] = useState(false);
+  const [skipPassword, setSkipPassword] = useState(true);
 
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -282,8 +283,9 @@ export function CustomerRegisterPage({ onRegistered, onSwitchToLogin, onBackToWe
   const emailCheck = validateOptionalEmail(formData.email);
   const pwdStrength = computePasswordStrength(formData.password);
   const confirmTyped = formData.confirmPassword.length > 0;
-  const passwordsMatch =
-    formData.password.length >= 6 && formData.password === formData.confirmPassword;
+  const passwordsMatch = skipPassword
+    ? true
+    : formData.password.length >= 8 && formData.password === formData.confirmPassword;
 
   // Step 1A: Send WhatsApp OTP
   const handleSendOtp = async (e) => {
@@ -476,11 +478,11 @@ export function CustomerRegisterPage({ onRegistered, onSwitchToLogin, onBackToWe
       setStep(2);
       return;
     }
-    if (formData.password.length < 6) {
-      setError('Password must be at least 6 characters long.');
+    if (!skipPassword && formData.password.length < 8) {
+      setError('Password must be at least 8 characters long, or choose "Skip password" to sign in anytime with WhatsApp OTP.');
       return;
     }
-    if (formData.password !== formData.confirmPassword) {
+    if (!skipPassword && formData.password !== formData.confirmPassword) {
       setError('Passwords do not match. Please re-enter the exact same password in both fields.');
       return;
     }
@@ -548,7 +550,10 @@ export function CustomerRegisterPage({ onRegistered, onSwitchToLogin, onBackToWe
         username: cleanUser,
         phone: verifiedMobile,
         email: cleanEmail,
-        password: formData.password,
+        password: skipPassword ? '' : formData.password,
+        skipPassword,
+        claimPromoOffer: isIndia,
+        promoSource: 'register',
         companyName: cleanCompany,
         contactPerson: cleanContact,
         country: selectedCountry.country_name,
@@ -1282,14 +1287,46 @@ export function CustomerRegisterPage({ onRegistered, onSwitchToLogin, onBackToWe
                   </button>
                 </div>
 
+                <div
+                  style={{
+                    background: skipPassword ? '#f0fdf4' : '#f8fafc',
+                    border: `1.5px solid ${skipPassword ? '#86efac' : '#e2e8f0'}`,
+                    borderRadius: 14,
+                    padding: '13px 15px',
+                    marginBottom: 16,
+                  }}
+                >
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={skipPassword}
+                      onChange={(e) => {
+                        setError('');
+                        setSkipPassword(e.target.checked);
+                      }}
+                      style={{ marginTop: 3 }}
+                    />
+                    <div>
+                      <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a' }}>
+                        Skip password — Sign in anytime with WhatsApp OTP (Recommended)
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 2 }}>
+                        No password to remember. You can always set a password later inside Account Settings.
+                      </div>
+                    </div>
+                  </label>
+                </div>
+
+                {!skipPassword && (
+                <>
                 <div className="auth-input-group">
                   <label htmlFor="regPwd">
-                    <span>Create Password</span>
+                    <span>Create Password (Optional)</span>
                     <span className="req-star">*</span>
                   </label>
                   <div
                     className={`clean-input-box auth-pwd-box ${
-                      formData.password.length >= 6 ? 'input-box-valid' : ''
+                      formData.password.length >= 8 ? 'input-box-valid' : ''
                     }`}
                   >
                     <div className="input-prefix-icon">
@@ -1300,7 +1337,7 @@ export function CustomerRegisterPage({ onRegistered, onSwitchToLogin, onBackToWe
                       type={showPwd ? 'text' : 'password'}
                       autoComplete="new-password"
                       autoFocus
-                      placeholder="Minimum 6 characters"
+                      placeholder="Minimum 8 characters"
                       value={formData.password}
                       onChange={(e) => {
                         setError('');
@@ -1388,6 +1425,8 @@ export function CustomerRegisterPage({ onRegistered, onSwitchToLogin, onBackToWe
                     </div>
                   )}
                 </div>
+                </>
+                )}
 
                 <div className="auth-terms-row">
                   <label className="checkbox-wrap">
@@ -1473,6 +1512,9 @@ export function CustomerLoginPage({ onLoggedIn, onSwitchToRegister, onBackToWebs
   const [forgotPhone, setForgotPhone] = useState('');
   const [sendingResetOtp, setSendingResetOtp] = useState(false);
   const [pendingWhatsApp, setPendingWhatsApp] = useState(false);
+  const [loginMode, setLoginMode] = useState('whatsapp_otp'); // 'whatsapp_otp' | 'password'
+  const [otpLoginPhone, setOtpLoginPhone] = useState('');
+  const [sendingOtpLogin, setSendingOtpLogin] = useState(false);
 
   // Unified OTP modal for either 'password_reset' or 'verify_phone' (first-login gate)
   const [otpFlow, setOtpFlow] = useState({
@@ -1654,7 +1696,53 @@ export function CustomerLoginPage({ onLoggedIn, onSwitchToRegister, onBackToWebs
     }
   };
 
+  const handleSendOtpLogin = async (e) => {
+    e.preventDefault();
+    const cleanTarget = otpLoginPhone.replace(/\D/g, '').slice(-10);
+    if (!/^[6-9]\d{9}$/.test(cleanTarget) && cleanTarget.length < 7) {
+      setLoginError('Please enter your registered 10-digit WhatsApp mobile number.');
+      return;
+    }
+    setSendingOtpLogin(true);
+    setLoginError('');
+    setSuspensionError('');
+    try {
+      const otpRes = await crmApi.sendWhatsAppOtp({
+        phone: cleanTarget,
+        countryCode: selectedCountry?.country_code || 'IN',
+        purpose: 'login',
+      });
+      setOtpFlow({
+        open: true,
+        purpose: 'login',
+        phone: cleanTarget,
+        countryCode: selectedCountry?.country_code || 'IN',
+        maskedPhone: otpRes.maskedPhone || cleanTarget,
+        cooldown: otpRes.resendCooldownSeconds || otpRes.resendAfterSeconds || 60,
+        sandboxHint: otpRes.mode === 'sandbox' ? '123456' : '',
+        pendingCustomer: null,
+      });
+    } catch (err) {
+      setLoginError(err.message || 'Could not send WhatsApp login code. Make sure this number is registered.');
+    } finally {
+      setSendingOtpLogin(false);
+    }
+  };
+
   const handleOtpModalVerified = async ({ otpVerificationToken, newPassword }) => {
+    if (otpFlow.purpose === 'login') {
+      const loginRes = await crmApi.loginWithWhatsAppOtp({
+        phone: otpFlow.phone,
+        countryCode: otpFlow.countryCode,
+        otpVerificationToken,
+      });
+      setOtpFlow((prev) => ({ ...prev, open: false }));
+      if (loginRes?.customer) {
+        finalizePortalEntry(loginRes.customer);
+      }
+      return;
+    }
+
     if (otpFlow.purpose === 'password_reset') {
       await crmApi.resetPasswordWithOtp({
         phone: otpFlow.phone,
@@ -1856,230 +1944,289 @@ export function CustomerLoginPage({ onLoggedIn, onSwitchToRegister, onBackToWebs
 
   const loginFormContent = (
     <>
-      {!embedded && (
-        <div className="am-auth-glider-tabs" role="tablist">
-          <div className="am-auth-glider-pill is-login" />
-          <button type="button" className="am-auth-glider-btn" onClick={onSwitchToRegister}>
-            Create Business Account
-          </button>
-          <button type="button" className="am-auth-glider-btn active">
-            Sign In to Workspace
+      {pendingWhatsApp && (
+        <div className="am-wa-gate-banner" role="status" style={{ padding: '10px 12px', marginBottom: 14 }}>
+          <span className="am-wa-gate-dot" />
+          <div>
+            <strong>Sign in to open WhatsApp</strong>
+          </div>
+        </div>
+      )}
+
+      <div className="auth-card-top" style={{ marginBottom: 18 }}>
+        <h2 style={{ fontSize: '1.45rem', marginBottom: 4 }}>Sign in</h2>
+        <p style={{ fontSize: '0.88rem', color: '#64748b', margin: 0 }}>
+          {loginMode === 'whatsapp_otp'
+            ? 'Instant login via WhatsApp OTP.'
+            : 'Use your username, phone, or email.'}
+        </p>
+      </div>
+
+      {loginError && (
+        <div className="auth-error-banner">
+          <span className="error-icon">⚠️</span>
+          <span>{loginError}</span>
+        </div>
+      )}
+
+      {resetNotice && (
+        <div
+          style={{
+            background: '#ecfdf5',
+            border: '1px solid #a7f3d0',
+            color: '#065f46',
+            padding: '10px 14px',
+            borderRadius: '11px',
+            fontSize: '0.84rem',
+            fontWeight: 600,
+            marginBottom: '14px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <span>✓ {resetNotice}</span>
+          <button
+            type="button"
+            onClick={() => setResetNotice('')}
+            style={{ background: 'none', border: 'none', color: '#047857', cursor: 'pointer', fontWeight: 800 }}
+          >
+            ✕
           </button>
         </div>
       )}
 
-            {pendingWhatsApp && (
-              <div className="am-wa-gate-banner" role="status">
-                <span className="am-wa-gate-dot" />
-                <div>
-                  <strong>Sign in to continue to WhatsApp Support</strong>
-                  <span>
-                    Sign in to your registered workspace — WhatsApp chat with Ad Mafia Growth Support opens automatically right after login.
-                  </span>
-                </div>
-              </div>
-            )}
+      {suspensionError && (
+        <div className="auth-suspension-banner">
+          <div className="suspension-header">
+            <span>⛔ Account Suspended</span>
+          </div>
+          <p>{suspensionError}</p>
+          <small>Support: +91 6359 120 081</small>
+        </div>
+      )}
 
-            <div className="auth-card-top">
-              <h2>Sign In to Workspace</h2>
-              <p>Enter your credentials to sign in to your client lead workspace.</p>
+      {forgotBoxOpen && (
+        <form
+          onSubmit={handleSendPasswordResetOtp}
+          style={{
+            background: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            borderRadius: '12px',
+            padding: '14px',
+            marginBottom: '16px',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+            <strong style={{ fontSize: '0.86rem', color: '#0f172a' }}>Reset via WhatsApp OTP</strong>
+            <button
+              type="button"
+              onClick={() => setForgotBoxOpen(false)}
+              style={{ background: 'none', border: 'none', color: '#64748b', fontWeight: 600, cursor: 'pointer', fontSize: '0.8rem' }}
+            >
+              Cancel
+            </button>
+          </div>
+          <div className="forgot-otp-input-row" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <input
+              type="tel"
+              required
+              value={forgotPhone}
+              onChange={(e) => setForgotPhone(e.target.value.replace(/\D/g, ''))}
+              placeholder="10-digit WhatsApp number"
+              style={{
+                flex: '1 1 150px',
+                minWidth: 0,
+                padding: '9px 12px',
+                borderRadius: '9px',
+                border: '1px solid #cbd5e1',
+                fontSize: '0.88rem',
+                outline: 'none',
+              }}
+            />
+            <button
+              type="submit"
+              disabled={sendingResetOtp}
+              style={{
+                padding: '9px 14px',
+                borderRadius: '9px',
+                border: 'none',
+                background: '#0f172a',
+                color: '#fff',
+                fontWeight: 700,
+                fontSize: '0.82rem',
+                cursor: sendingResetOtp ? 'not-allowed' : 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {sendingResetOtp ? 'Sending...' : 'Send OTP'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {loginMode === 'whatsapp_otp' ? (
+        <form onSubmit={handleSendOtpLogin} noValidate className="auth-fullpage-form">
+          <div className="auth-input-group">
+            <label htmlFor="logOtpPhone">
+              <span>WhatsApp number</span>
+            </label>
+            <div className="clean-input-box">
+              <div className="input-prefix-icon" style={{ fontWeight: 700, fontSize: '0.88rem', color: '#0f172a', padding: '0 12px', borderRight: '1px solid #e2e8f0' }}>
+                +91
+              </div>
+              <input
+                id="logOtpPhone"
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                placeholder="10-digit number"
+                value={otpLoginPhone}
+                onChange={(e) => {
+                  setLoginError('');
+                  setOtpLoginPhone(e.target.value.replace(/\D/g, '').slice(0, 10));
+                }}
+                className="clean-input"
+              />
             </div>
+          </div>
 
-            {loginError && (
-              <div className="auth-error-banner">
-                <span className="error-icon">⚠️</span>
-                <span>{loginError}</span>
+          <button
+            type="submit"
+            className="btn-portal-primary"
+            style={{
+              marginTop: '8px',
+              background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)',
+              boxShadow: '0 8px 20px rgba(22, 163, 74, 0.28)',
+            }}
+            disabled={sendingOtpLogin || otpLoginPhone.length < 7}
+          >
+            <span>{sendingOtpLogin ? 'Sending OTP...' : 'Continue with WhatsApp'}</span>
+            <ArrowRight size={17} className="btn-arrow-icon" />
+          </button>
+
+          <div style={{ textAlign: 'center', marginTop: 14 }}>
+            <button
+              type="button"
+              onClick={() => { setLoginMode('password'); setLoginError(''); }}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: '#64748b',
+                fontSize: '0.83rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                padding: '4px 6px',
+              }}
+            >
+              Use password or staff login instead
+            </button>
+          </div>
+        </form>
+      ) : (
+        <form onSubmit={handleLogin} noValidate className="auth-fullpage-form">
+          <div className="auth-input-group">
+            <label htmlFor="logUser">
+              <span>Phone, email, or username</span>
+            </label>
+            <div className="clean-input-box">
+              <div className="input-prefix-icon">
+                <User size={16} />
               </div>
-            )}
+              <input
+                id="logUser"
+                ref={loginUserRef}
+                name="username"
+                autoComplete="username"
+                type="text"
+                required
+                placeholder="Enter username or phone"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="clean-input"
+              />
+            </div>
+          </div>
 
-            {resetNotice && (
-              <div
-                style={{
-                  background: '#ecfdf5',
-                  border: '1px solid #a7f3d0',
-                  color: '#065f46',
-                  padding: '12px 16px',
-                  borderRadius: '12px',
-                  fontSize: '0.86rem',
-                  fontWeight: 600,
-                  marginBottom: '18px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
+          <div className="auth-input-group">
+            <div className="auth-pwd-header-row">
+              <label htmlFor="logPwd" style={{ margin: 0 }}>
+                <span>Password</span>
+              </label>
+              <button
+                type="button"
+                className="link-button-subtle"
+                onClick={() => {
+                  setForgotBoxOpen(true);
+                  if (/^\d{7,15}$/.test(username.trim())) {
+                    setForgotPhone(username.trim());
+                  }
                 }}
               >
-                <span>✓ {resetNotice}</span>
-                <button
-                  type="button"
-                  onClick={() => setResetNotice('')}
-                  style={{ background: 'none', border: 'none', color: '#047857', cursor: 'pointer', fontWeight: 800 }}
-                >
-                  ✕
-                </button>
-              </div>
-            )}
-
-            {suspensionError && (
-              <div className="auth-suspension-banner">
-                <div className="suspension-header">
-                  <span>⛔ Account Suspended (Compliance Hold)</span>
-                </div>
-                <p>{suspensionError}</p>
-                <small>Contact Support Desk: +91 6359 120 081 or info@admafia.marketing</small>
-              </div>
-            )}
-
-            {forgotBoxOpen && (
-              <form
-                onSubmit={handleSendPasswordResetOtp}
-                style={{
-                  background: '#f0fdf4',
-                  border: '1px solid #bbf7d0',
-                  borderRadius: '14px',
-                  padding: '16px',
-                  marginBottom: '18px',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <strong style={{ fontSize: '0.9rem', color: '#14532d' }}>Reset Password via WhatsApp OTP</strong>
-                  <button
-                    type="button"
-                    onClick={() => setForgotBoxOpen(false)}
-                    style={{ background: 'none', border: 'none', color: '#15803d', fontWeight: 700, cursor: 'pointer', fontSize: '0.8rem' }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-                <p style={{ margin: '0 0 10px', fontSize: '0.8rem', color: '#166534' }}>
-                  Enter your registered WhatsApp mobile number to receive a 6-digit password reset code.
-                </p>
-                <div className="forgot-otp-input-row" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  <input
-                    type="tel"
-                    required
-                    value={forgotPhone}
-                    onChange={(e) => setForgotPhone(e.target.value.replace(/\D/g, ''))}
-                    placeholder="e.g. 9724916167"
-                    style={{
-                      flex: '1 1 160px',
-                      minWidth: 0,
-                      padding: '10px 12px',
-                      borderRadius: '9px',
-                      border: '1px solid #86efac',
-                      fontSize: '0.88rem',
-                      outline: 'none',
-                    }}
-                  />
-                  <button
-                    type="submit"
-                    disabled={sendingResetOtp}
-                    style={{
-                      padding: '10px 14px',
-                      borderRadius: '9px',
-                      border: 'none',
-                      background: '#16a34a',
-                      color: '#fff',
-                      fontWeight: 700,
-                      fontSize: '0.84rem',
-                      cursor: sendingResetOtp ? 'not-allowed' : 'pointer',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {sendingResetOtp ? 'Sending...' : 'Send OTP →'}
-                  </button>
-                </div>
-              </form>
-            )}
-
-            <form onSubmit={handleLogin} noValidate className="auth-fullpage-form">
-              <div className="auth-input-group">
-                <label htmlFor="logUser">
-                  <span>Username, WhatsApp Mobile Number, or Business Email</span>
-                  <span className="req-star">*</span>
-                </label>
-                <div className="clean-input-box">
-                  <div className="input-prefix-icon">
-                    <User size={17} />
-                  </div>
-                  <input
-                    id="logUser"
-                    ref={loginUserRef}
-                    name="username"
-                    autoComplete="username"
-                    type="text"
-                    required
-                    placeholder="e.g. vikram_malhotra or 9724916167"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    className="clean-input"
-                  />
-                </div>
-              </div>
-
-              <div className="auth-input-group">
-                <div className="auth-pwd-header-row">
-                  <label htmlFor="logPwd" style={{ margin: 0 }}>
-                    <span>Password</span>
-                    <span className="req-star">*</span>
-                  </label>
-                  <button
-                    type="button"
-                    className="link-button-subtle"
-                    onClick={() => {
-                      setForgotBoxOpen(true);
-                      if (/^\d{7,15}$/.test(username.trim())) {
-                        setForgotPhone(username.trim());
-                      }
-                    }}
-                  >
-                    Forgot password? (WhatsApp OTP)
-                  </button>
-                </div>
-                <div className="clean-input-box auth-pwd-box">
-                  <div className="input-prefix-icon">
-                    <Lock size={17} />
-                  </div>
-                  <input
-                    id="logPwd"
-                    ref={loginPwdRef}
-                    name="password"
-                    autoComplete="current-password"
-                    type={showPwd ? 'text' : 'password'}
-                    required
-                    placeholder="••••••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="clean-input clean-input-pwd"
-                  />
-                  <button
-                    type="button"
-                    className="pwd-toggle-btn"
-                    onClick={() => setShowPwd(!showPwd)}
-                    title={showPwd ? 'Hide password' : 'Show password'}
-                    aria-label={showPwd ? 'Hide password' : 'Show password'}
-                  >
-                    {showPwd ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
-                </div>
-              </div>
-
-              <button type="submit" className="btn-portal-primary" style={{ marginTop: '12px' }} disabled={isSubmitting}>
-                <span>{isSubmitting ? 'Authenticating...' : 'Sign In to Workspace'}</span>
-                <ArrowRight size={18} className="btn-arrow-icon" />
-              </button>
-            </form>
-
-            <div className="auth-switch-link">
-              Don&apos;t have a business account?{' '}
-              <button type="button" onClick={onSwitchToRegister} className="link-button-bold">
-                Create Business Account
+                Forgot?
               </button>
             </div>
+            <div className="clean-input-box auth-pwd-box">
+              <div className="input-prefix-icon">
+                <Lock size={16} />
+              </div>
+              <input
+                id="logPwd"
+                ref={loginPwdRef}
+                name="password"
+                autoComplete="current-password"
+                type={showPwd ? 'text' : 'password'}
+                required
+                placeholder="••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="clean-input clean-input-pwd"
+              />
+              <button
+                type="button"
+                className="pwd-toggle-btn"
+                onClick={() => setShowPwd(!showPwd)}
+                title={showPwd ? 'Hide password' : 'Show password'}
+                aria-label={showPwd ? 'Hide password' : 'Show password'}
+              >
+                {showPwd ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </div>
+          </div>
 
-      <div className="auth-mobile-trust-bar">
-        <ShieldCheck size={14} color="#10b981" />
-        <span>Official 256-bit Encrypted Ad Mafia Client Portal</span>
-      </div>
+          <button type="submit" className="btn-portal-primary" style={{ marginTop: '8px' }} disabled={isSubmitting}>
+            <span>{isSubmitting ? 'Signing in...' : 'Sign in'}</span>
+            <ArrowRight size={17} className="btn-arrow-icon" />
+          </button>
+
+          <div style={{ textAlign: 'center', marginTop: 14 }}>
+            <button
+              type="button"
+              onClick={() => { setLoginMode('whatsapp_otp'); setLoginError(''); }}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: '#16a34a',
+                fontSize: '0.83rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                padding: '4px 6px',
+              }}
+            >
+              ← Sign in with WhatsApp OTP (no password)
+            </button>
+          </div>
+        </form>
+      )}
+
+      {!embedded && (
+        <div className="auth-switch-link" style={{ marginTop: 18 }}>
+          New here?{' '}
+          <button type="button" onClick={onSwitchToRegister} className="link-button-bold">
+            Create account
+          </button>
+        </div>
+      )}
 
       <WhatsAppOtpModal
         isOpen={otpFlow.open}
@@ -2090,12 +2237,12 @@ export function CustomerLoginPage({ onLoggedIn, onSwitchToRegister, onBackToWebs
         purpose={otpFlow.purpose}
         title={
           otpFlow.purpose === 'password_reset'
-            ? 'Reset Password via WhatsApp OTP'
-            : 'Verify Your WhatsApp Number to Continue'
+            ? 'Reset Password'
+            : 'Verify WhatsApp'
         }
         subtitle={
           otpFlow.purpose === 'verify_phone'
-            ? `For security compliance, every Ad Mafia account must verify its WhatsApp number once. Enter the 6-digit code sent to ${otpFlow.maskedPhone}.`
+            ? `Enter the 6-digit code sent to ${otpFlow.maskedPhone}.`
             : ''
         }
         initialCooldown={otpFlow.cooldown}
@@ -2149,18 +2296,8 @@ export function CustomerAuthShell({
             <img src="/AdMafia-Logo.png" alt="Ad Mafia Marketing" className="auth-topbar-logo" />
           </div>
           <div className="auth-fullpage-topbar-actions">
-            <span className="auth-topbar-Question">
-              {isLogin ? 'Need a business workspace?' : 'Already have an account?'}
-            </span>
-            <button
-              type="button"
-              className="auth-topbar-switch-btn"
-              onClick={() => onSwitchMode && onSwitchMode(isLogin ? 'register' : 'login')}
-            >
-              {isLogin ? 'Create Business Account' : 'Sign In to Workspace'}
-            </button>
             <button type="button" className="auth-topbar-back-btn" onClick={onBackToWebsite}>
-              ← Back to Website
+              ← Home
             </button>
           </div>
         </div>
@@ -2280,7 +2417,7 @@ export function CustomerAuthShell({
                 className={`am-auth-glider-btn ${!isLogin ? 'active' : ''}`}
                 onClick={() => onSwitchMode && onSwitchMode('register')}
               >
-                Create Business Account
+                Create Account
               </button>
               <button
                 type="button"
@@ -2289,7 +2426,7 @@ export function CustomerAuthShell({
                 className={`am-auth-glider-btn ${isLogin ? 'active' : ''}`}
                 onClick={() => onSwitchMode && onSwitchMode('login')}
               >
-                Sign In to Workspace
+                Sign In
               </button>
             </div>
 

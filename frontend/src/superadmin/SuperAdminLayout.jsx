@@ -19,6 +19,7 @@ import {
 
 import SuperAdminDashboardDesk from './SuperAdminDashboardDesk';
 import SuperAdminGrowthAnalyticsDesk from './SuperAdminGrowthAnalyticsDesk';
+import SuperAdminLaunchOfferDesk from './SuperAdminLaunchOfferDesk';
 import SuperAdminDatabaseDesk from './SuperAdminDatabaseDesk';
 import SuperAdminQueriesDesk from './SuperAdminQueriesDesk';
 import SuperAdminFinanceDesk from './SuperAdminFinanceDesk';
@@ -39,6 +40,7 @@ import './superadmin.css';
 const DESK_TO_HUB = {
   dashboard: 'command_center',
   growth_analytics: 'command_center',
+  launch_offer: 'command_center',
   unit_finance: 'finance_hub',
   topups: 'finance_hub',
   refunds: 'finance_hub',
@@ -80,6 +82,7 @@ function resolveDeskFromUrl() {
     const h = (window.location.hash || '').toLowerCase();
     const combined = `${p} ${h}`;
 
+    if (combined.includes('launch-offer') || combined.includes('launch_offer') || combined.includes('promo')) return 'launch_offer';
     if (combined.includes('growth-analytics') || combined.includes('growth_analytics')) return 'growth_analytics';
     if (combined.includes('database-backups') || combined.includes('database_backups') || combined.includes('/database')) return 'database_backups';
     if (combined.includes('country-pricing') || combined.includes('country_pricing')) return 'country_pricing';
@@ -247,6 +250,7 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite }) {
   const hubSubTabs = {
     command_center: [
       { id: 'dashboard', label: 'Executive Overview' },
+      { id: 'launch_offer', label: '🎁 Launch Offer (200)' },
       { id: 'growth_analytics', label: 'Growth & Churn Funnel' },
     ],
     finance_hub: [
@@ -552,6 +556,10 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite }) {
 
           {activeDesk === 'growth_analytics' && (
             <SuperAdminGrowthAnalyticsDesk />
+          )}
+
+          {activeDesk === 'launch_offer' && (
+            <SuperAdminLaunchOfferDesk />
           )}
 
           {activeDesk === 'database_backups' && (

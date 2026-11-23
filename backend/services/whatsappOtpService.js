@@ -7,11 +7,11 @@ const VERIFICATION_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes to complete mult
 const MAX_OTP_ATTEMPTS = 5;
 
 function getOtpHmacSecret() {
-  return (
-    process.env.OTP_HMAC_SECRET ||
-    process.env.JWT_SECRET ||
-    'admafia_otp_fallback_hmac_secret_2026'
-  ).trim();
+  const secret = String(process.env.OTP_HMAC_SECRET || process.env.JWT_SECRET || '').trim();
+  if (process.env.NODE_ENV === 'production' && (!secret || secret.length < 24)) {
+    throw new Error('OTP_HMAC_SECRET or JWT_SECRET must be set in production.');
+  }
+  return secret || 'admafia_otp_fallback_hmac_secret_2026';
 }
 
 export function getWhatsAppConfig() {

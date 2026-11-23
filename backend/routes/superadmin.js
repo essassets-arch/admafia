@@ -50,6 +50,8 @@ import {
   deleteSystemUserCascade,
 } from '../repositories/salesLedgerRepo.js';
 import { hashPassword } from '../utils/passwordCrypto.js';
+import { sanitizeCsvCell, getClientIp } from '../middleware/securityMiddleware.js';
+import { invalidateAuthTokenCache } from '../middleware/authMiddleware.js';
 
 export const superadminRouter = express.Router();
 
@@ -855,7 +857,7 @@ superadminRouter.get('/finance/export', async (req, res) => {
         description: t.description,
         created_at: t.createdAt,
       };
-      csv += `"${r.id}","${(r.company_name || '').replace(/"/g, '""')}","${r.customer_id}","${r.tx_type}","${r.amount}","${r.balance_after}","${r.reference_utr || ''}","${r.payment_method}","${r.status}","${(r.description || '').replace(/"/g, '""')}","${r.created_at}"\n`;
+      csv += `"${sanitizeCsvCell(r.id)}","${sanitizeCsvCell(r.company_name || '')}","${sanitizeCsvCell(r.customer_id)}","${sanitizeCsvCell(r.tx_type)}","${sanitizeCsvCell(r.amount)}","${sanitizeCsvCell(r.balance_after)}","${sanitizeCsvCell(r.reference_utr || '')}","${sanitizeCsvCell(r.payment_method)}","${sanitizeCsvCell(r.status)}","${sanitizeCsvCell(r.description || '')}","${sanitizeCsvCell(r.created_at)}"\n`;
     });
 
     res.setHeader('Content-Type', 'text/csv');
@@ -1087,9 +1089,10 @@ superadminRouter.post('/refunds', async (req, res) => {
       reason,
       supportingInfo = '',
       originalTxRef = '',
-      adminName = 'Super Admin',
-      adminId = 'superadmin',
     } = req.body || {};
+    // SEC-13: Always derive actor identity strictly from verified JWT req.auth (never req.body!)
+    const adminName = req.auth?.username || req.auth?.email || 'Super Admin';
+    const adminId = req.auth?.sub || 'superadmin';
 
     const refundAmount = parseFloat(amount);
     if (!customerId) return res.status(400).json({ ok: false, error: 'Customer ID is required.' });
@@ -1125,15 +1128,20 @@ superadminRouter.post('/refunds', async (req, res) => {
       });
     }
 
-    // Safeguard 2: Refund cannot exceed actual deposited money minus already refunded minus pending claims
-    if (totalLifetimePaid > 0) {
-      const eligibleBankRefundable = Math.max(0, totalLifetimePaid - totalPreviouslyRefunded - totalPendingRefunds);
-      if (refundAmount > eligibleBankRefundable) {
-        return res.status(400).json({
-          ok: false,
-          error: `Requested refund (₹${refundAmount.toFixed(2)}) exceeds eligible bank-refundable cap (₹${eligibleBankRefundable.toFixed(2)}). Total lifetime deposited: ₹${totalLifetimePaid.toFixed(2)}, Already refunded: ₹${totalPreviouslyRefunded.toFixed(2)}, Pending requests: ₹${totalPendingRefunds.toFixed(2)}.`,
-        });
-      }
+    // Safeguard 2: Refund cannot exceed actual CASH deposited money minus already refunded minus pending claims
+    // Promotional free credits (`promoBalance`) are strictly non-refundable!
+    if (totalLifetimePaid <= 0) {
+      return res.status(400).json({
+        ok: false,
+        error: 'This account has ₹0 verified cash deposits. Promotional launch credits are non-refundable.',
+      });
+    }
+    const eligibleBankRefundable = Math.max(0, totalLifetimePaid - totalPreviouslyRefunded - totalPendingRefunds);
+    if (refundAmount > eligibleBankRefundable) {
+      return res.status(400).json({
+        ok: false,
+        error: `Requested refund (₹${refundAmount.toFixed(2)}) exceeds eligible bank-refundable cap (₹${eligibleBankRefundable.toFixed(2)}). Total lifetime deposited: ₹${totalLifetimePaid.toFixed(2)}, Already refunded: ₹${totalPreviouslyRefunded.toFixed(2)}, Pending requests: ₹${totalPendingRefunds.toFixed(2)}.`,
+      });
     }
 
     const refundId = genId('ref');
@@ -1176,9 +1184,10 @@ superadminRouter.patch('/refunds/:id/review', async (req, res) => {
       status, // alias for decision
       reason,
       reviewNotes = '',
-      adminName = 'Super Admin',
-      adminId = 'superadmin',
     } = req.body || {};
+    // SEC-13: Always derive reviewer identity strictly from verified JWT req.auth!
+    const adminName = req.auth?.username || req.auth?.email || 'Super Admin';
+    const adminId = req.auth?.sub || 'superadmin';
 
     const finalDecision = decision || status;
     if (!['Approved', 'Rejected'].includes(finalDecision)) {
@@ -2021,9 +2030,10 @@ superadminRouter.patch('/accounts/:id/status', async (req, res) => {
       accountType = 'business', // 'business' or 'user'
       status, // 'active' or 'suspended'
       reason,
-      adminName = 'Super Admin',
-      adminId = 'superadmin',
     } = req.body || {};
+    // SEC-13: Always derive actor strictly from verified JWT req.auth!
+    const adminName = req.auth?.username || req.auth?.email || 'Super Admin';
+    const adminId = req.auth?.sub || 'superadmin';
 
     if (!['active', 'suspended', 'inactive'].includes(status)) {
       return res.status(400).json({ ok: false, error: 'Status must be active, suspended, or inactive.' });
@@ -2054,7 +2064,14 @@ superadminRouter.patch('/accounts/:id/status', async (req, res) => {
         }
       }
 
-      await SystemUser.updateOne({ _id: id }, { $set: { status, updatedAt: new Date() } });
+      await SystemUser.updateOne(
+        { _id: id },
+        {
+          $set: { status, updatedAt: new Date() },
+          ...(status !== 'active' ? { $inc: { tokenVersion: 1 } } : {}),
+        }
+      );
+      invalidateAuthTokenCache('staff', id);
 
       await logSuperAdminAudit({
         actorId: adminId,
@@ -2080,11 +2097,12 @@ superadminRouter.patch('/accounts/:id/status', async (req, res) => {
     await withMongoTransaction(async (session) => {
       const now = new Date();
 
-      // 1 + 2. Update customer status and record it in the status history
+      // 1 + 2. Update customer status, revoke live JWT tokens on suspend, and record status history
       await Customer.updateOne(
         { _id: id },
         {
           $set: { status, updatedAt: now },
+          ...(status !== 'active' ? { $inc: { tokenVersion: 1 } } : {}),
           $push: {
             statusHistory: {
               oldStatus: previousStatus,
@@ -2126,7 +2144,9 @@ superadminRouter.patch('/accounts/:id/status', async (req, res) => {
       targetId: id,
       reason: reason.trim(),
       details: { previousStatus, newStatus: status, companyName: customer.companyName },
+      ipAddress: getClientIp(req),
     });
+    invalidateAuthTokenCache('customer', id);
 
     res.json({
       ok: true,
