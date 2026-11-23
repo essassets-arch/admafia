@@ -1,4 +1,4 @@
-import{j as e}from"./vendor-react-CxL5iAmU.js";import{f as r,a as s}from"./index-DzFNa6QQ.js";import"./vendor-swal-0Z_61IYw.js";import"./vendor-icons-B2XLxLyD.js";function h({country:t,onBackToWebsite:a,onBackToLogin:n}){const i=r(t),o=s(t);return e.jsxs("main",{className:"country-pricing-unavailable checkout-page-main",children:[e.jsx("style",{children:`
+import{j as e}from"./vendor-react-CxL5iAmU.js";import{f as r,a as s}from"./index-DXgcAaG0.js";import"./vendor-swal-0Z_61IYw.js";import"./vendor-icons-B2XLxLyD.js";function h({country:t,onBackToWebsite:a,onBackToLogin:n}){const i=r(t),o=s(t);return e.jsxs("main",{className:"country-pricing-unavailable checkout-page-main",children:[e.jsx("style",{children:`
         .checkout-page-main {
           max-width: 760px;
           margin: 64px auto;

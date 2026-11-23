@@ -95,7 +95,26 @@ function userHasAccessToDept(user, targetDept) {
   return dept === target;
 }
 
+function getSafeSessionStorage() {
+  try {
+    if (typeof window === 'undefined' || window.__ADMAFIA_IS_SERVER_RENDER__) return null;
+    return typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function getSafeLocalStorage() {
+  try {
+    if (typeof window === 'undefined' || window.__ADMAFIA_IS_SERVER_RENDER__) return null;
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
 function readSlot(storage, userKey, tokenKey) {
+  if (!storage) return null;
   try {
     const raw = storage.getItem(userKey);
     const token = storage.getItem(tokenKey) || '';
@@ -115,13 +134,14 @@ function readSlot(storage, userKey, tokenKey) {
 }
 
 function readDeptSlot(deptKey) {
-  if (!deptKey) return null;
+  const ls = getSafeLocalStorage();
+  if (!deptKey || !ls) return null;
   try {
-    const raw = localStorage.getItem(`${DEPT_SLOT_PREFIX}${deptKey}`);
+    const raw = ls.getItem(`${DEPT_SLOT_PREFIX}${deptKey}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed?.user || !isTokenStructurallyValid(parsed.token)) {
-      localStorage.removeItem(`${DEPT_SLOT_PREFIX}${deptKey}`);
+      ls.removeItem(`${DEPT_SLOT_PREFIX}${deptKey}`);
       return null;
     }
     return { user: parsed.user, token: parsed.token };
@@ -131,11 +151,13 @@ function readDeptSlot(deptKey) {
 }
 
 function resolveSessionForDept(targetDept = '') {
-  if (typeof window === 'undefined') return null;
+  const ss = getSafeSessionStorage();
+  const ls = getSafeLocalStorage();
+  if (!ss && !ls) return null;
   const effectiveDept = normalizeDeptKey(targetDept) || getDeptKeyFromUrl();
 
   // 1. Pinned per-tab sessionStorage ALWAYS wins if it is authorized for this department
-  const tabSession = readSlot(sessionStorage, TAB_USER_KEY, TAB_TOKEN_KEY);
+  const tabSession = readSlot(ss, TAB_USER_KEY, TAB_TOKEN_KEY);
   if (tabSession && (!effectiveDept || userHasAccessToDept(tabSession.user, effectiveDept))) {
     return tabSession;
   }
@@ -146,8 +168,8 @@ function resolveSessionForDept(targetDept = '') {
     if (deptSession && userHasAccessToDept(deptSession.user, effectiveDept)) {
       // Pin into this tab's sessionStorage so subsequent clicks stay 100% isolated
       try {
-        sessionStorage.setItem(TAB_USER_KEY, JSON.stringify(deptSession.user));
-        sessionStorage.setItem(TAB_TOKEN_KEY, deptSession.token);
+        ss?.setItem(TAB_USER_KEY, JSON.stringify(deptSession.user));
+        ss?.setItem(TAB_TOKEN_KEY, deptSession.token);
       } catch {}
       return deptSession;
     }
@@ -156,15 +178,15 @@ function resolveSessionForDept(targetDept = '') {
     const superSession = readDeptSlot('superadmin');
     if (superSession && userHasAccessToDept(superSession.user, effectiveDept)) {
       try {
-        sessionStorage.setItem(TAB_USER_KEY, JSON.stringify(superSession.user));
-        sessionStorage.setItem(TAB_TOKEN_KEY, superSession.token);
+        ss?.setItem(TAB_USER_KEY, JSON.stringify(superSession.user));
+        ss?.setItem(TAB_TOKEN_KEY, superSession.token);
       } catch {}
       return superSession;
     }
   }
 
   // 4. Legacy global slot fallback
-  const globalSession = readSlot(localStorage, STORAGE_KEY, TOKEN_KEY);
+  const globalSession = readSlot(ls, STORAGE_KEY, TOKEN_KEY);
   if (globalSession && (!effectiveDept || userHasAccessToDept(globalSession.user, effectiveDept))) {
     return globalSession;
   }
