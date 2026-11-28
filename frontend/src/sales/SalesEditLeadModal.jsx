@@ -4,33 +4,12 @@ import {
   Edit3,
   Phone,
   Building2,
-  User,
-  MapPin,
-  FolderTree,
-  FileText,
   CheckCircle2,
   AlertTriangle,
   Search,
-  Send,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import crmApi from '../services/crmApi';
-
-const STANDARD_LEAD_CATEGORIES = [
-  'Real Estate & Infrastructure',
-  'Education & Coaching',
-  'Healthcare & Clinics',
-  'Interior & Architecture',
-  'Solar & Renewable Energy',
-  'Automobile & Dealerships',
-  'Salon, Spa & Wellness',
-  'B2B & Manufacturing',
-  'Financial & Legal Services',
-  'Events, Travel & Hospitality',
-  'E-Commerce & Retail',
-  'IT & Digital Services',
-  'Other',
-];
 
 function extract10Digits(raw) {
   const digits = String(raw || '').replace(/\D/g, '');
@@ -47,15 +26,8 @@ export default function SalesEditLeadModal({
   onSaved,
 }) {
   const [phone, setPhone] = useState('');
-  const [buyerName, setBuyerName] = useState('');
-  const [category, setCategory] = useState('');
-  const [city, setCity] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
-  const [priority, setPriority] = useState('Normal');
-  const [deliveryStatus, setDeliveryStatus] = useState('delivered');
-  const [isRead, setIsRead] = useState(false);
-  const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -71,23 +43,9 @@ export default function SalesEditLeadModal({
     lastLeadIdRef.current = String(lead.id);
 
     const cleanDigits = extract10Digits(lead.phone || lead.displayPhone || lead.name);
-    const rawName = String(lead.name || lead.buyerName || '').trim();
-    const hasCustomName = Boolean(rawName && /[a-zA-Z]/.test(rawName));
-
     setPhone(cleanDigits);
-    setBuyerName(hasCustomName ? rawName : '');
-    setCategory(String(lead.category || '').trim() || 'Real Estate & Infrastructure');
-    setCity(String(lead.city || '').trim());
     setCustomerId(String(lead.customerId || lead.customer_id || '').trim());
     setCustomerSearch('');
-    setPriority(lead.priority === 'Urgent' ? 'Urgent' : 'Normal');
-    setDeliveryStatus(
-      lead.isHeld || lead.deliveryStatus === 'held' || lead.delivery_status === 'held'
-        ? 'held'
-        : 'delivered'
-    );
-    setIsRead(Boolean(lead.read || lead.is_read || lead.status === 'read'));
-    setNotes(String(lead.notes || '').trim());
     setError('');
     setSaving(false);
 
@@ -120,18 +78,21 @@ export default function SalesEditLeadModal({
 
   const selectedCustomer = useMemo(() => {
     if (!customerId) return null;
-    return (customers || []).find(
-      (c) =>
-        String(c.id) === String(customerId) ||
-        String(c.phone) === String(customerId) ||
-        String(c.username || '').toLowerCase() === String(customerId).toLowerCase()
-    ) || null;
+    return (
+      (customers || []).find(
+        (c) =>
+          String(c.id) === String(customerId) ||
+          String(c.phone) === String(customerId) ||
+          String(c.username || '').toLowerCase() === String(customerId).toLowerCase()
+      ) || null
+    );
   }, [customers, customerId]);
 
   if (!isOpen || !lead) return null;
 
   const cleanPhoneDigits = phone.replace(/\D/g, '').slice(0, 10);
-  const isPhoneValid = cleanPhoneDigits.length === 10 && ['6', '7', '8', '9'].includes(cleanPhoneDigits[0]);
+  const isPhoneValid =
+    cleanPhoneDigits.length === 10 && ['6', '7', '8', '9'].includes(cleanPhoneDigits[0]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -144,29 +105,10 @@ export default function SalesEditLeadModal({
 
     setSaving(true);
     try {
-      const nextStatus = isRead
-        ? lead.status === 'new' || !lead.status
-          ? 'read'
-          : lead.status
-        : lead.status === 'read'
-          ? 'new'
-          : lead.status || 'new';
-
       const payload = {
         phone: cleanPhoneDigits,
-        name: buyerName.trim() ? buyerName.trim() : `+91 ${cleanPhoneDigits}`,
-        category: category.trim() || 'Other',
-        city: city.trim(),
-        priority,
-        deliveryStatus,
-        read: isRead,
-        is_read: isRead,
-        status: nextStatus,
-        notes: notes.trim(),
+        ...(customerId ? { customerId } : {}),
       };
-      if (customerId) {
-        payload.customerId = customerId;
-      }
 
       const updated = await crmApi.updateLead(lead.id, payload);
       const merged = {
@@ -174,18 +116,7 @@ export default function SalesEditLeadModal({
         ...(updated || {}),
         phone: updated?.phone || cleanPhoneDigits,
         displayPhone: updated?.displayPhone || `+91 ${cleanPhoneDigits}`,
-        name:
-          updated?.name ||
-          (buyerName.trim() ? buyerName.trim() : `+91 ${cleanPhoneDigits}`),
-        category: updated?.category || payload.category,
-        city: updated?.city ?? payload.city,
-        priority: updated?.priority || payload.priority,
-        deliveryStatus: updated?.deliveryStatus || payload.deliveryStatus,
-        isHeld: (updated?.deliveryStatus || payload.deliveryStatus) === 'held',
-        read: Boolean(updated?.read ?? isRead),
-        is_read: Boolean(updated?.is_read ?? isRead),
-        status: updated?.status || nextStatus,
-        notes: updated?.notes ?? payload.notes,
+        name: `+91 ${cleanPhoneDigits}`,
         unmasked: true,
       };
 
@@ -194,7 +125,9 @@ export default function SalesEditLeadModal({
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) {
-            const nextList = parsed.map((item) => (item.id === lead.id ? { ...item, ...merged } : item));
+            const nextList = parsed.map((item) =>
+              item.id === lead.id ? { ...item, ...merged } : item
+            );
             localStorage.setItem('growthline_all_leads', JSON.stringify(nextList));
           }
         }
@@ -249,7 +182,7 @@ export default function SalesEditLeadModal({
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: 580,
+          maxWidth: 480,
           maxHeight: '92dvh',
           overflowY: 'auto',
           background: 'var(--adm-bg-card, #ffffff)',
@@ -336,7 +269,10 @@ export default function SalesEditLeadModal({
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} style={{ padding: '18px 22px 22px', display: 'flex', flexDirection: 'column', gap: 15 }}>
+        <form
+          onSubmit={handleSubmit}
+          style={{ padding: '18px 22px 22px', display: 'flex', flexDirection: 'column', gap: 16 }}
+        >
           {error && (
             <div
               role="alert"
@@ -360,7 +296,14 @@ export default function SalesEditLeadModal({
 
           {/* 1. Buyer Mobile (+91) */}
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 6,
+              }}
+            >
               <label
                 style={{
                   fontSize: '0.8rem',
@@ -421,7 +364,7 @@ export default function SalesEditLeadModal({
                   outline: 'none',
                   background: 'transparent',
                   padding: '10px 13px',
-                  fontSize: '0.98rem',
+                  fontSize: '1rem',
                   fontWeight: 800,
                   fontFamily: 'monospace',
                   letterSpacing: '0.04em',
@@ -479,14 +422,7 @@ export default function SalesEditLeadModal({
               )}
               <select
                 value={selectedCustomer?.id || customerId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setCustomerId(nextId);
-                  const found = customers.find((c) => String(c.id) === String(nextId));
-                  if (found?.category) {
-                    setCategory(found.category);
-                  }
-                }}
+                onChange={(e) => setCustomerId(e.target.value)}
                 style={{
                   width: '100%',
                   padding: '10px 12px',
@@ -516,213 +452,6 @@ export default function SalesEditLeadModal({
               </select>
             </div>
           )}
-
-          {/* 3. Category */}
-          <div>
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                fontSize: '0.8rem',
-                fontWeight: 800,
-                color: 'var(--adm-text-primary, #0f172a)',
-                marginBottom: 6,
-              }}
-            >
-              <FolderTree size={13} color="#6366f1" /> Lead Category
-            </label>
-            <input
-              type="text"
-              list="sales-edit-lead-categories"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              placeholder="e.g. Real Estate & Infrastructure"
-              style={{
-                width: '100%',
-                padding: '9px 12px',
-                borderRadius: 10,
-                border: '1px solid var(--adm-border, #cbd5e1)',
-                background: 'var(--adm-bg-input, var(--adm-bg-card, #ffffff))',
-                color: 'var(--adm-text-primary, #0f172a)',
-                fontSize: '0.86rem',
-                fontWeight: 600,
-              }}
-            />
-            <datalist id="sales-edit-lead-categories">
-              {STANDARD_LEAD_CATEGORIES.map((cat) => (
-                <option key={cat} value={cat} />
-              ))}
-            </datalist>
-          </div>
-
-          {/* 4. Buyer Name & Target City (Optional 2-col) */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
-            <div>
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  color: 'var(--adm-text-body, #334155)',
-                  marginBottom: 5,
-                }}
-              >
-                <User size={13} /> Buyer Name (Optional)
-              </label>
-              <input
-                type="text"
-                value={buyerName}
-                onChange={(e) => setBuyerName(e.target.value)}
-                placeholder="Defaults to +91 mobile"
-                style={{
-                  width: '100%',
-                  padding: '9px 11px',
-                  borderRadius: 10,
-                  border: '1px solid var(--adm-border, #cbd5e1)',
-                  background: 'var(--adm-bg-input, var(--adm-bg-card, #ffffff))',
-                  color: 'var(--adm-text-primary, #0f172a)',
-                  fontSize: '0.85rem',
-                }}
-              />
-            </div>
-            <div>
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  color: 'var(--adm-text-body, #334155)',
-                  marginBottom: 5,
-                }}
-              >
-                <MapPin size={13} /> City / Area (Optional)
-              </label>
-              <input
-                type="text"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                placeholder="e.g. Mumbai, Ahmedabad"
-                style={{
-                  width: '100%',
-                  padding: '9px 11px',
-                  borderRadius: 10,
-                  border: '1px solid var(--adm-border, #cbd5e1)',
-                  background: 'var(--adm-bg-input, var(--adm-bg-card, #ffffff))',
-                  color: 'var(--adm-text-primary, #0f172a)',
-                  fontSize: '0.85rem',
-                }}
-              />
-            </div>
-          </div>
-
-          {/* 5. Delivery Mode, Priority & Client Read Status */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, color: 'var(--adm-text-body, #334155)', marginBottom: 5 }}>
-                Delivery Visibility
-              </label>
-              <select
-                value={deliveryStatus}
-                onChange={(e) => setDeliveryStatus(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  borderRadius: 9,
-                  border: '1px solid var(--adm-border, #cbd5e1)',
-                  background: 'var(--adm-bg-input, var(--adm-bg-card, #ffffff))',
-                  color: 'var(--adm-text-primary, #0f172a)',
-                  fontSize: '0.82rem',
-                  fontWeight: 700,
-                }}
-              >
-                <option value="delivered">🚀 Live in Client Inbox</option>
-                <option value="held">📦 Held in Line-Up</option>
-              </select>
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, color: 'var(--adm-text-body, #334155)', marginBottom: 5 }}>
-                Client Read Status
-              </label>
-              <select
-                value={isRead ? 'read' : 'unread'}
-                onChange={(e) => setIsRead(e.target.value === 'read')}
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  borderRadius: 9,
-                  border: '1px solid var(--adm-border, #cbd5e1)',
-                  background: 'var(--adm-bg-input, var(--adm-bg-card, #ffffff))',
-                  color: 'var(--adm-text-primary, #0f172a)',
-                  fontSize: '0.82rem',
-                  fontWeight: 700,
-                }}
-              >
-                <option value="unread">⏳ Unread by Client</option>
-                <option value="read">✓ Marked as Read</option>
-              </select>
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, color: 'var(--adm-text-body, #334155)', marginBottom: 5 }}>
-                SLA Priority
-              </label>
-              <select
-                value={priority}
-                onChange={(e) => setPriority(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  borderRadius: 9,
-                  border: '1px solid var(--adm-border, #cbd5e1)',
-                  background: 'var(--adm-bg-input, var(--adm-bg-card, #ffffff))',
-                  color: 'var(--adm-text-primary, #0f172a)',
-                  fontSize: '0.82rem',
-                  fontWeight: 700,
-                }}
-              >
-                <option value="Normal">Normal</option>
-                <option value="Urgent">Urgent SLA</option>
-              </select>
-            </div>
-          </div>
-
-          {/* 6. Notes */}
-          <div>
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                color: 'var(--adm-text-body, #334155)',
-                marginBottom: 5,
-              }}
-            >
-              <FileText size={13} /> Lead Note / Inquiry Context (Optional)
-            </label>
-            <textarea
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Optional note about buyer requirement..."
-              style={{
-                width: '100%',
-                padding: '9px 11px',
-                borderRadius: 10,
-                border: '1px solid var(--adm-border, #cbd5e1)',
-                background: 'var(--adm-bg-input, var(--adm-bg-card, #ffffff))',
-                color: 'var(--adm-text-primary, #0f172a)',
-                fontSize: '0.84rem',
-                resize: 'vertical',
-                fontFamily: 'inherit',
-              }}
-            />
-          </div>
 
           {/* Footer Buttons */}
           <div
@@ -754,7 +483,10 @@ export default function SalesEditLeadModal({
                 padding: '9px 20px',
                 borderRadius: 10,
                 border: '1px solid #4f46e5',
-                background: saving || !isPhoneValid ? '#94a3b8' : 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
+                background:
+                  saving || !isPhoneValid
+                    ? '#94a3b8'
+                    : 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
                 color: '#ffffff',
                 fontSize: '0.85rem',
                 fontWeight: 800,
