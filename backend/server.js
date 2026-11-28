@@ -5291,7 +5291,8 @@ app.post('/api/leads', requireStaff(['sales', 'super admin', 'marketing']), asyn
 
 app.patch('/api/leads/:id', requireAuth, async (req, res) => {
   try {
-    if (req.auth.actorType === 'customer') {
+    const isCustomerActor = req.auth.actorType === 'customer';
+    if (isCustomerActor) {
       const targetLead = await Lead.findById(req.params.id)
         .select('customerId customerPhone deliveryStatus')
         .lean();
@@ -5309,13 +5310,25 @@ app.patch('/api/leads/:id', requireAuth, async (req, res) => {
         }
       }
     }
-    const updatedRow = await updateLeadAndSyncAssignment(req.params.id, req.body || {});
+    const rawBody = req.body || {};
+    const safePayload = isCustomerActor
+      ? {
+          ...(rawBody.status !== undefined ? { status: rawBody.status } : {}),
+          ...(rawBody.read !== undefined ? { read: rawBody.read } : {}),
+          ...(rawBody.is_read !== undefined ? { is_read: rawBody.is_read } : {}),
+          ...(rawBody.notes !== undefined ? { notes: rawBody.notes } : {}),
+        }
+      : rawBody;
+    const updatedRow = await updateLeadAndSyncAssignment(req.params.id, safePayload, {
+      isStaff: !isCustomerActor,
+    });
     if (!updatedRow) {
       return res.status(404).json({ ok: false, error: 'Lead not found' });
     }
     res.json({ ok: true, lead: mapLeadRow(updatedRow) });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    const code = Number(err.statusCode) || 500;
+    res.status(code).json({ ok: false, error: err.message });
   }
 });
 

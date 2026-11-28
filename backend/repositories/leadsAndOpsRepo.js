@@ -603,7 +603,7 @@ export async function releaseSpecificHeldLeads({ customerId = '', leadIds = [] }
   };
 }
 
-export async function updateLeadAndSyncAssignment(leadId, body = {}) {
+export async function updateLeadAndSyncAssignment(leadId, body = {}, { isStaff = false } = {}) {
   const id = scalar(leadId).trim();
   let existing = id ? await Lead.findById(id).lean() : null;
   if (!existing) {
@@ -621,9 +621,127 @@ export async function updateLeadAndSyncAssignment(leadId, body = {}) {
   const nextNotes = notes !== undefined ? scalar(notes) : existing.notes;
   const now = new Date();
 
+  const $set = {
+    status: nextStatus,
+    isRead: nextRead,
+    notes: nextNotes,
+    updatedAt: now,
+  };
+
+  let targetCustDoc = null;
+  let nextCustomerId = existing.customerId;
+  let nextPhone = existing.phone;
+  let unlockedFromHold = false;
+
+  if (isStaff) {
+    // 1. Optional Client Account Reassignment
+    if (body.customerId !== undefined && scalar(body.customerId).trim()) {
+      const requestedCustRaw = scalar(body.customerId).trim();
+      if (requestedCustRaw !== String(existing.customerId || '')) {
+        const cleanReqPhone = requestedCustRaw.replace(/\D/g, '').slice(-10);
+        const custOr = [{ _id: requestedCustRaw }, { username: ciExact(requestedCustRaw) }];
+        if (cleanReqPhone.length === 10) custOr.push({ phone: cleanReqPhone });
+        const foundCust = await Customer.findOne({ $or: custOr }).lean();
+        if (!foundCust) {
+          const err = new Error('Selected client account was not found.');
+          err.statusCode = 404;
+          throw err;
+        }
+        targetCustDoc = foundCust;
+        nextCustomerId = foundCust._id;
+        $set.customerId = foundCust._id;
+        $set.customerPhone = foundCust.phone || '';
+        $set.customerUsername = foundCust.username || '';
+        $set.companyName = foundCust.companyName || '';
+        if (body.category === undefined && foundCust.category) {
+          $set.category = foundCust.category;
+        }
+      }
+    }
+
+    // 2. Buyer Mobile Number Edit (+91 10-digit validation)
+    const rawPhoneInput = body.phone !== undefined ? body.phone : body.buyerPhone;
+    if (rawPhoneInput !== undefined) {
+      let digits = String(rawPhoneInput || '').replace(/\D/g, '');
+      if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+      else if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+      if (digits.length !== 10 || !['6', '7', '8', '9'].includes(digits[0])) {
+        const err = new Error('Please enter a valid 10-digit Indian buyer mobile number (starting with 6–9).');
+        err.statusCode = 400;
+        throw err;
+      }
+      nextPhone = digits;
+      $set.phone = digits;
+      $set.displayPhone = `+91 ${digits}`;
+    }
+
+    // 3. Duplicate Phone Guard on Target Client Account
+    if (nextPhone !== existing.phone || String(nextCustomerId) !== String(existing.customerId)) {
+      const dup = await Lead.findOne({
+        _id: { $ne: existing._id },
+        customerId: nextCustomerId,
+        phone: nextPhone,
+      })
+        .select('_id')
+        .lean();
+      if (dup) {
+        const err = new Error(`Buyer mobile +91 ${nextPhone} is already assigned to this client account.`);
+        err.statusCode = 409;
+        throw err;
+      }
+    }
+
+    // 4. Buyer Name / Display Name
+    const rawNameInput =
+      body.name !== undefined ? body.name : body.buyerName !== undefined ? body.buyerName : body.fullName;
+    const effectiveDisplayPhone = $set.displayPhone || existing.displayPhone || `+91 ${nextPhone}`;
+    if (rawNameInput !== undefined) {
+      const cleanName = scalar(rawNameInput).trim();
+      const oldPhoneDigits = String(existing.phone || '').replace(/\D/g, '').slice(-10);
+      const isJustOldPhone =
+        !cleanName ||
+        (oldPhoneDigits && cleanName.replace(/\D/g, '').slice(-10) === oldPhoneDigits && !/[a-zA-Z]/.test(cleanName));
+      $set.fullName = isJustOldPhone ? effectiveDisplayPhone : cleanName;
+    } else if ($set.displayPhone) {
+      const existingName = String(existing.fullName || '').trim();
+      if (!existingName || !/[a-zA-Z]/.test(existingName)) {
+        $set.fullName = $set.displayPhone;
+      }
+    }
+
+    // 5. Category, City, Requirement, Priority & Delivery Status
+    if (body.category !== undefined) {
+      $set.category = scalar(body.category).trim() || 'Other';
+    }
+    if (body.city !== undefined) {
+      $set.city = scalar(body.city).trim();
+    }
+    if (body.requirement !== undefined) {
+      $set.requirement = scalar(body.requirement).trim();
+    }
+    if (body.budget !== undefined) {
+      $set.budget = scalar(body.budget).trim();
+    }
+    if (body.priority !== undefined) {
+      $set.priority = scalar(body.priority).trim() || 'Normal';
+    }
+    const rawDelStatus = body.deliveryStatus !== undefined ? body.deliveryStatus : body.delivery_status;
+    if (rawDelStatus !== undefined) {
+      const normalizedDel = scalar(rawDelStatus).trim().toLowerCase() === 'held' ? 'held' : 'delivered';
+      $set.deliveryStatus = normalizedDel;
+      if (normalizedDel === 'delivered' && existing.deliveryStatus === 'held') {
+        $set.releasedAt = now;
+        $set.assignedAt = now;
+        unlockedFromHold = true;
+      } else if (normalizedDel === 'held') {
+        $set.heldReason = scalar(body.heldReason || existing.heldReason || 'Queued in Line-Up Archive').trim();
+      }
+    }
+  }
+
   const updated = await Lead.findOneAndUpdate(
     { _id: existing._id },
-    { $set: { status: nextStatus, isRead: nextRead, notes: nextNotes, updatedAt: now } },
+    { $set },
     { new: true }
   ).lean();
 
@@ -642,19 +760,36 @@ export async function updateLeadAndSyncAssignment(leadId, body = {}) {
     if (cleanMasterId && existing.customerId) {
       or.push({ masterLeadId: cleanMasterId, customerId: existing.customerId });
     }
-    const $set = {
+    const assignSet = {
+      customerId: nextCustomerId,
       status: nextStatus,
       isRead: nextRead,
       responseNotes: nextNotes,
       respondedAt: now,
     };
-    if (interest !== null) $set.responseStatus = interest;
-    await LeadAssignment.updateMany({ $or: or }, { $set });
+    if (interest !== null) assignSet.responseStatus = interest;
+    await LeadAssignment.updateMany({ $or: or }, { $set: assignSet });
   } catch (assignErr) {
     console.warn('[lead_assignments sync warning]', assignErr.message);
   }
 
-  const cust = updated?.customerId ? await Customer.findById(updated.customerId).lean() : null;
+  const cust =
+    targetCustDoc || (updated?.customerId ? await Customer.findById(updated.customerId).lean() : null);
+
+  if (unlockedFromHold && updated?.customerId) {
+    recordOutboxEvent(null, {
+      aggregateType: 'lead',
+      aggregateId: updated.customerId,
+      eventType: 'HELD_LEADS_UNLOCKED',
+      payload: {
+        customerId: updated.customerId,
+        companyName: cust?.companyName || '',
+        releasedCount: 1,
+        trigger: 'sales_edit_lead',
+      },
+    }).catch(() => {});
+  }
+
   return leadToRow(updated, cust);
 }
 

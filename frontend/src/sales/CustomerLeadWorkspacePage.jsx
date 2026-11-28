@@ -17,10 +17,12 @@ import {
   User,
   Wallet,
   AlertTriangle,
+  Edit3,
 } from 'lucide-react';
 import crmApi from '../services/crmApi';
 import { SmartTable } from '../components/SmartTabulator';
 import { formatIndianDateTime } from './OperationalDesksViews';
+import SalesEditLeadModal from './SalesEditLeadModal';
 import {
   extractCustomerKey,
   buildCustomerLeadHref,
@@ -176,6 +178,11 @@ export default function CustomerLeadWorkspacePage({ customers: propsCustomers = 
   // Assigned Leads History Filter State
   const [historyFilter, setHistoryFilter] = useState('all');
   const [historySearch, setHistorySearch] = useState('');
+  const [editingLead, setEditingLead] = useState(null);
+  const editingLeadRef = useRef(false);
+  useEffect(() => {
+    editingLeadRef.current = Boolean(editingLead);
+  }, [editingLead]);
 
   const phoneInputRef = useRef(null);
 
@@ -237,11 +244,12 @@ export default function CustomerLeadWorkspacePage({ customers: propsCustomers = 
 
   const normalizeLeadItem = useCallback((item) => {
     const rawDigits = String(item.phone || item.name || '').replace(/\D/g, '').slice(-10);
+    const hasCustomName = Boolean(item.name && /[a-zA-Z]/.test(String(item.name)));
     return {
       ...item,
       phone: rawDigits || item.phone || '',
       displayPhone: rawDigits ? `+91 ${rawDigits}` : item.displayPhone || item.phone || '',
-      name: rawDigits ? `+91 ${rawDigits}` : item.name || '—',
+      name: hasCustomName ? item.name : (rawDigits ? `+91 ${rawDigits}` : item.name || '—'),
       read: Boolean(item.read || item.is_read || item.status === 'read'),
       is_read: Boolean(item.read || item.is_read || item.status === 'read'),
     };
@@ -300,7 +308,11 @@ export default function CustomerLeadWorkspacePage({ customers: propsCustomers = 
 
   useEffect(() => {
     fetchCustomerLeads(true);
-    const poll = setInterval(() => fetchCustomerLeads(false), 6000);
+    const poll = setInterval(() => {
+      if (editingLeadRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchCustomerLeads(false);
+    }, 6000);
     return () => clearInterval(poll);
   }, [fetchCustomerLeads]);
 
@@ -624,9 +636,16 @@ export default function CustomerLeadWorkspacePage({ customers: propsCustomers = 
                       >
                         {phoneFormatted}
                       </div>
+                      {lead.name && /[a-zA-Z]/.test(String(lead.name)) && (
+                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--adm-text-body, #334155)', marginTop: 2 }}>
+                          👤 {lead.name}
+                        </div>
+                      )}
                       {lead.id && (
                         <div style={{ fontSize: '0.7rem', color: 'var(--adm-text-muted, #64748b)', fontFamily: 'monospace', marginTop: 2 }}>
                           {lead.id}
+                          {lead.category ? ` • ${lead.category}` : ''}
+                          {lead.city ? ` • 📍 ${lead.city}` : ''}
                         </div>
                       )}
                     </td>
@@ -699,6 +718,26 @@ export default function CustomerLeadWorkspacePage({ customers: propsCustomers = 
                             <Send size={13} /> {releasingId === lead.id ? 'Releasing...' : 'Release Now'}
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => setEditingLead(lead)}
+                          className="desk-action-btn"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '6px 11px',
+                            fontSize: '0.77rem',
+                            fontWeight: 800,
+                            background: 'var(--adm-soft-amber-bg, #fffbeb)',
+                            color: 'var(--adm-soft-amber-text, #b45309)',
+                            borderColor: 'var(--adm-soft-amber-border, #fde68a)',
+                            cursor: 'pointer',
+                          }}
+                          title={`Edit lead ${phoneFormatted} (${lead.id})`}
+                        >
+                          <Edit3 size={13} /> Edit Lead
+                        </button>
                         <a
                           href={callHref}
                           className="desk-action-btn"
@@ -1750,6 +1789,16 @@ export default function CustomerLeadWorkspacePage({ customers: propsCustomers = 
           {renderAssignedLeadsTable(filteredHistory, `All Assigned Leads — ${companyTitle}`, 15)}
         </>
       )}
+
+      <SalesEditLeadModal
+        isOpen={Boolean(editingLead)}
+        lead={editingLead}
+        customers={allCustomers}
+        onClose={() => setEditingLead(null)}
+        onSaved={() => {
+          fetchCustomerLeads(false);
+        }}
+      />
     </div>
   );
 }

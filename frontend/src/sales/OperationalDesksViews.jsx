@@ -35,6 +35,7 @@ import {
   Copy,
   Trash2,
   RotateCcw,
+  Edit3,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import crmApi from '../services/crmApi';
@@ -42,6 +43,7 @@ import adminAuthApi from '../services/adminAuthApi';
 import { SmartTable } from '../components/SmartTabulator';
 import SalesAddMoneyModal from './SalesAddMoneyModal';
 import SalesRegisterCustomerModal from './SalesRegisterCustomerModal';
+import SalesEditLeadModal from './SalesEditLeadModal';
 import SalesCustomerRemarkModal, {
   SalesRemarkInlineBadge,
   getCustomerFollowUpState,
@@ -2395,10 +2397,11 @@ export function PendingVerificationDesk({ verifications: propsVerifications = []
 export const DEFAULT_DESK_LEADS = [];
 
 export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
-  // Add Lead Modal State
+  // Add & Edit Lead Modal State
   const [isAddLeadModalOpen, setIsAddLeadModalOpen] = useState(false);
   const [addLeadInitialKey, setAddLeadInitialKey] = useState('');
   const [leadSuccessToast, setLeadSuccessToast] = useState(null);
+  const [editingLead, setEditingLead] = useState(null);
 
   const [deskCustomers, setDeskCustomers] = useState(() => {
     if (Array.isArray(propsCustomers) && propsCustomers.length > 0) return propsCustomers.filter((c) => !isTestUser(c));
@@ -2430,10 +2433,11 @@ export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
             .filter((item) => !isTestUser(item))
             .map((item) => {
             const rawDigits = (item.phone || item.name || '').replace(/\D/g, '').slice(-10);
+            const hasCustomBuyerName = Boolean(item.name && /[a-zA-Z]/.test(String(item.name)));
             return {
               ...item,
               phone: rawDigits || item.phone,
-              name: rawDigits ? `+91 ${rawDigits}` : item.name,
+              name: hasCustomBuyerName ? item.name : (rawDigits ? `+91 ${rawDigits}` : item.name),
               read: Boolean(item.read || item.is_read || item.status === 'read'),
               is_read: Boolean(item.read || item.is_read || item.status === 'read'),
               unmasked: true,
@@ -2447,8 +2451,8 @@ export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
 
   const isAddLeadModalOpenRef = useRef(false);
   useEffect(() => {
-    isAddLeadModalOpenRef.current = isAddLeadModalOpen;
-  }, [isAddLeadModalOpen]);
+    isAddLeadModalOpenRef.current = Boolean(isAddLeadModalOpen || editingLead);
+  }, [isAddLeadModalOpen, editingLead]);
 
   useEffect(() => {
     fetchAuthoritativeDeskData();
@@ -4035,7 +4039,12 @@ export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
                         <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)', fontFamily: 'monospace' }}>
                           {cleanPhone}
                         </div>
-                        {(lead.id || lead.category) && (
+                        {lead.name && /[a-zA-Z]/.test(String(lead.name)) && (
+                          <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--adm-text-body, #334155)', marginTop: 2 }}>
+                            👤 {lead.name}
+                          </div>
+                        )}
+                        {(lead.id || lead.category || lead.city) && (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, flexWrap: 'wrap' }}>
                             {lead.id && (
                               <span style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)', fontFamily: 'monospace' }}>
@@ -4054,6 +4063,17 @@ export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
                                 }}
                               >
                                 {lead.category}
+                              </span>
+                            )}
+                            {lead.city && (
+                              <span
+                                style={{
+                                  fontSize: '0.70rem',
+                                  fontWeight: 600,
+                                  color: 'var(--adm-text-muted, #64748b)',
+                                }}
+                              >
+                                📍 {lead.city}
                               </span>
                             )}
                           </div>
@@ -4183,6 +4203,26 @@ export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
                               <Send size={12} /> {releasingKey === lead.id ? 'Releasing...' : 'Release Now'}
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => setEditingLead(lead)}
+                            className="desk-action-btn"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              padding: '6px 11px',
+                              fontSize: '0.76rem',
+                              fontWeight: 800,
+                              background: 'var(--adm-soft-amber-bg, #fffbeb)',
+                              color: 'var(--adm-soft-amber-text, #b45309)',
+                              borderColor: 'var(--adm-soft-amber-border, #fde68a)',
+                              cursor: 'pointer',
+                            }}
+                            title={`Edit lead ${cleanPhone} (${lead.id})`}
+                          >
+                            <Edit3 size={13} /> Edit Lead
+                          </button>
                           <a
                             href={buildCustomerLeadHref(matchedCust, 'add', 'leads')}
                             onClick={(e) => navigateToCustomerLeadPage(matchedCust, 'add', 'leads', e)}
@@ -4283,6 +4323,18 @@ export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
             setLeads((prev) => [...summary.leads, ...prev.filter((l) => !addedIds.has(l.id))]);
           }
           setLeadSuccessToast(summary);
+        }}
+      />
+
+      {/* EDIT LEAD MODAL IN LEAD MANAGEMENT DESK */}
+      <SalesEditLeadModal
+        isOpen={Boolean(editingLead)}
+        lead={editingLead}
+        customers={deskCustomers}
+        onClose={() => setEditingLead(null)}
+        onSaved={(updatedLead) => {
+          setLeads((prev) => prev.map((l) => (l.id === updatedLead.id ? { ...l, ...updatedLead } : l)));
+          fetchAuthoritativeDeskData();
         }}
       />
     </div>
