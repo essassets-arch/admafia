@@ -2075,17 +2075,18 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
                 className="portal-subheader-wallet-btn"
                 onClick={() => handleSwitchTab('wallet')}
                 style={{
-                  background: '#f8fafc',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '9px',
+                  background: 'var(--adm-bg-subtle, #f8fafc)',
+                  border: '1px solid var(--adm-border, #e2e8f0)',
+                  borderRadius: '8px',
                   padding: '6px 12px',
                   fontSize: '0.8rem',
                   fontWeight: 700,
-                  color: '#0f172a',
+                  color: 'var(--adm-text-primary, #0f172a)',
                   cursor: 'pointer',
+                  fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                Growth Wallet: {currencySymbol}{walletBalance.toFixed(0)}
+                Wallet: {currencySymbol}{walletBalance.toFixed(0)}
               </button>
               <AdminThemeToggle />
               <NotificationBell

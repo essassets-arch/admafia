@@ -745,71 +745,69 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
         </div>
 
         <nav className="sales-sidebar-menu">
-          <div className="sales-nav-group-title">SALES WORKSPACES</div>
+          <div className="sales-nav-group-title">DAILY WORK</div>
 
-          {/* 1. Overview */}
           <button
             type="button"
             className={`sales-nav-btn ${activeTab === 'overview' ? 'active' : ''}`}
             onClick={() => navigateToDesk('overview', '#dashboard')}
           >
-            <LayoutDashboard size={18} strokeWidth={2.2} style={{ flexShrink: 0 }} />
+            <LayoutDashboard size={18} strokeWidth={2} style={{ flexShrink: 0 }} />
             <span>Overview</span>
           </button>
 
-          {/* 1B. Active Delivery Schedule (Today / Tomorrow / Upcoming Clients & Budgets) */}
           <button
             type="button"
             className={`sales-nav-btn ${activeTab === 'active_schedule' ? 'active' : ''}`}
             onClick={() => navigateToDesk('active_schedule', '#active-schedule')}
           >
-            <Calendar size={18} strokeWidth={2.2} style={{ flexShrink: 0 }} />
+            <Calendar size={18} strokeWidth={2} style={{ flexShrink: 0 }} />
             <span>Active Schedule</span>
           </button>
 
-          {/* 2. Customers & Wallets */}
-          <button
-            type="button"
-            className={`sales-nav-btn ${activeTab === 'customers' ? 'active' : ''}`}
-            onClick={() => navigateToDesk('customers', '#customers')}
-          >
-            <Users size={18} strokeWidth={2.2} style={{ flexShrink: 0 }} />
-            <span>Customers &amp; Wallets</span>
-            {customers.length > 0 && (
-              <span
-                className="sales-nav-badge"
-                style={{
-                  background: activeTab === 'customers' ? 'rgba(255,255,255,0.22)' : 'rgba(99, 102, 241, 0.2)',
-                  color: activeTab === 'customers' ? '#ffffff' : '#c7d2fe',
-                  borderColor: activeTab === 'customers' ? 'rgba(255,255,255,0.34)' : 'rgba(129, 140, 248, 0.35)',
-                  borderWidth: 1,
-                  borderStyle: 'solid',
-                  fontWeight: 800,
-                }}
-              >
-                {customers.length}
-              </span>
-            )}
-          </button>
-
-          {/* 3. Leads & Distribution */}
           <button
             type="button"
             className={`sales-nav-btn ${activeTab === 'leads' ? 'active' : ''}`}
             onClick={() => navigateToDesk('leads', '#leads')}
           >
-            <Layers size={18} strokeWidth={2.2} style={{ flexShrink: 0 }} />
-            <span>Leads &amp; Distribution</span>
+            <Layers size={18} strokeWidth={2} style={{ flexShrink: 0 }} />
+            <span>Send Leads</span>
           </button>
 
-          {/* 4. Transactions & Recovery (Red alert badge when failedTxCount > 0) */}
+          <div className="sales-nav-group-title" style={{ marginTop: 14 }}>CLIENTS &amp; MONEY</div>
+
+          <button
+            type="button"
+            className={`sales-nav-btn ${activeTab === 'customers' ? 'active' : ''}`}
+            onClick={() => navigateToDesk('customers', '#customers')}
+          >
+            <Users size={18} strokeWidth={2} style={{ flexShrink: 0 }} />
+            <span>Clients &amp; Wallets</span>
+            {lowWalletsCount > 0 && (
+              <span
+                className="sales-nav-badge"
+                title={`${lowWalletsCount} clients with low wallet balance`}
+                style={{
+                  background: activeTab === 'customers' ? 'rgba(255,255,255,0.22)' : 'rgba(245, 158, 11, 0.22)',
+                  color: activeTab === 'customers' ? '#ffffff' : '#fcd34d',
+                  borderColor: activeTab === 'customers' ? 'rgba(255,255,255,0.34)' : 'rgba(245, 158, 11, 0.4)',
+                  borderWidth: 1,
+                  borderStyle: 'solid',
+                  fontWeight: 700,
+                }}
+              >
+                {lowWalletsCount}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             className={`sales-nav-btn ${activeTab === 'transactions' ? 'active' : ''}`}
             onClick={() => navigateToDesk('transactions', '#transactions')}
           >
-            <Receipt size={18} strokeWidth={2.2} style={{ flexShrink: 0 }} />
-            <span>Transactions &amp; Recovery</span>
+            <Receipt size={18} strokeWidth={2} style={{ flexShrink: 0 }} />
+            <span>Payments</span>
             {failedTxCount > 0 && (
               <span
                 className="sales-nav-badge"
@@ -820,7 +818,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                   borderColor: activeTab === 'transactions' ? 'rgba(255,255,255,0.38)' : 'rgba(251, 113, 133, 0.45)',
                   borderWidth: 1,
                   borderStyle: 'solid',
-                  fontWeight: 800,
+                  fontWeight: 700,
                 }}
               >
                 {failedTxCount}
@@ -828,14 +826,13 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
             )}
           </button>
 
-          {/* 5. Support Tickets */}
           <button
             type="button"
             className={`sales-nav-btn ${activeTab === 'queries' ? 'active' : ''}`}
             onClick={() => navigateToDesk('queries', '#queries')}
           >
-            <Headphones size={18} strokeWidth={2.2} style={{ flexShrink: 0 }} />
-            <span>Support Tickets</span>
+            <Headphones size={18} strokeWidth={2} style={{ flexShrink: 0 }} />
+            <span>Support</span>
             {openTicketsCount > 0 && (
               <span
                 className="sales-nav-badge"
@@ -845,7 +842,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                   borderColor: activeTab === 'queries' ? 'rgba(255,255,255,0.34)' : 'rgba(251, 113, 133, 0.38)',
                   borderWidth: 1,
                   borderStyle: 'solid',
-                  fontWeight: 800,
+                  fontWeight: 700,
                 }}
               >
                 {openTicketsCount}
@@ -901,21 +898,18 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
             className="sales-topbar-meta-left"
             style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flexWrap: 'nowrap' }}
           >
-            <span className="sales-status-badge" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
-              <span className="sales-pulse-dot" />
-              Active Operations Desk
-            </span>
-            <span
-              className="sales-topbar-engine-meta"
-              style={{
-                fontSize: '0.8rem',
-                color: 'var(--adm-text-muted, #64748b)',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              Ad Mafia Engine: <b>₹300/day</b> • <b>{customers.length} Billing Accounts</b>
+            <span style={{ fontSize: '0.88rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)', whiteSpace: 'nowrap' }}>
+              {activeTab === 'overview'
+                ? 'Overview'
+                : activeTab === 'active_schedule'
+                  ? 'Active Schedule'
+                  : activeTab === 'customers'
+                    ? 'Clients & Wallets'
+                    : activeTab === 'leads'
+                      ? 'Send Leads'
+                      : activeTab === 'transactions'
+                        ? 'Payments'
+                        : 'Support'}
             </span>
           </div>
 
@@ -927,36 +921,25 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
               type="button"
               className="sales-btn-primary"
               onClick={() => setIsRegisterUserOpen(true)}
-              title="Directly register a client account from Sales (₹0 Top-Up Required)"
+              title="Register a new client account"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
-                padding: '6px 13px',
+                padding: '7px 13px',
                 fontSize: '0.79rem',
-                fontWeight: 800,
+                fontWeight: 700,
                 whiteSpace: 'nowrap',
-                boxShadow: '0 4px 12px rgba(79, 70, 229, 0.25)',
               }}
             >
-              <UserPlus size={14} /> + Add User / Register
+              <UserPlus size={14} /> + Add Client
             </button>
 
-            {/* Isolated 1-second Live Date & Time Clock (zero parent re-renders) */}
             <AdminLiveClock variant="sales" />
 
             <AdminThemeToggle />
 
             {!isMobileViewport && <NotificationBell variant="light" adminThemeAware />}
-
-            <button
-              type="button"
-              className="sales-btn-secondary"
-              onClick={onBackToWebsite}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}
-            >
-              Website <ExternalLink size={13} />
-            </button>
           </div>
         </header>
 
@@ -999,7 +982,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                     onClick={() => navigateToDesk('customers', '#customers')}
                   >
                     <Users size={15} />
-                    <span>All Customers</span>
+                    <span>All Clients</span>
                     <span className="sales-workspace-subtab-badge">{customers.length}</span>
                   </button>
                   <button
@@ -1010,7 +993,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                     onClick={() => navigateToDesk('customers', '#approved')}
                   >
                     <UserCheck size={15} />
-                    <span>Active &amp; Approved</span>
+                    <span>Active</span>
                     <span className="sales-workspace-subtab-badge">{approvedMembersBadge}</span>
                   </button>
                   <button
@@ -1021,7 +1004,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                     onClick={() => navigateToDesk('customers', '#wallets')}
                   >
                     <Wallet size={15} />
-                    <span>Wallets &amp; Top-Up</span>
+                    <span>Wallets</span>
                     <span className={`sales-workspace-subtab-badge ${lowWalletsCount > 0 ? 'badge-alert' : ''}`}>
                       {lowWalletsCount > 0 ? `${lowWalletsCount} Low` : customers.length}
                     </span>
@@ -1071,7 +1054,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                         className={`sales-workspace-subtab subtab-emerald ${leadsSubTab === 'client_leads' ? 'active' : ''}`}
                         onClick={() => navigateToDesk('leads', '#leads')}
                       >
-                        <span>📲 Client Leads (1-to-1)</span>
+                        <span>1-to-1 Leads</span>
                       </button>
                       <button
                         type="button"
@@ -1080,7 +1063,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                         className={`sales-workspace-subtab ${leadsSubTab === 'groups' ? 'active' : ''}`}
                         onClick={() => navigateToDesk('leads', '#groups')}
                       >
-                        <span>📡 Category Broadcasts (Groups)</span>
+                        <span>Group Broadcast</span>
                       </button>
                     </div>
                   </div>
@@ -1111,7 +1094,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                     onClick={() => navigateToDesk('transactions', '#transactions')}
                   >
                     <Receipt size={15} />
-                    <span>All Ledger</span>
+                    <span>All Payments</span>
                     <span className="sales-workspace-subtab-badge">
                       {allTransactions.length || invoices.length + failedTxCount}
                     </span>
@@ -1124,7 +1107,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                     onClick={() => navigateToDesk('transactions', '#failed-transactions')}
                   >
                     <AlertCircle size={15} />
-                    <span>Failed &amp; Unpaid Recovery</span>
+                    <span>Failed Recovery</span>
                     <span className={`sales-workspace-subtab-badge ${failedTxCount > 0 ? 'badge-alert' : ''}`}>
                       {failedTxCount}
                     </span>
@@ -1137,7 +1120,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                     onClick={() => navigateToDesk('transactions', '#payments')}
                   >
                     <CreditCard size={15} />
-                    <span>Settled Receipts</span>
+                    <span>Paid Receipts</span>
                     <span className="sales-workspace-subtab-badge">{invoices.length}</span>
                   </button>
                   <button
@@ -1148,7 +1131,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                     onClick={() => navigateToDesk('transactions', '#balance-logs')}
                   >
                     <Scale size={15} />
-                    <span>Balance Audit</span>
+                    <span>Wallet Logs</span>
                     <span className="sales-workspace-subtab-badge">{balanceLogsCount || 'Live'}</span>
                   </button>
                 </div>

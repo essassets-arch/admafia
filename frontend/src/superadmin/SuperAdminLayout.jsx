@@ -192,14 +192,14 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite, onSwitchD
   const pendingFinanceCount = (summary?.pendingTopups || 0) + (summary?.pendingRefunds || 0);
   const pendingQueriesCount = summary?.pendingQueries || 0;
 
-  // 5 Grouped Hubs under crisp section labels (OVERVIEW, OPERATIONS, SYSTEM)
+  // 5 Grouped Hubs under crisp plain-language labels (OVERVIEW, OPERATIONS, SYSTEM)
   const navSections = [
     {
       section: 'OVERVIEW',
       items: [
         {
           id: 'command_center',
-          label: 'Command Center',
+          label: 'Overview',
           icon: LayoutDashboard,
           badge: null,
         },
@@ -210,20 +210,20 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite, onSwitchD
       items: [
         {
           id: 'finance_hub',
-          label: 'Finance, Top-Ups & Refunds',
+          label: 'Finance & Approvals',
           icon: Wallet,
           badge: pendingFinanceCount,
           badgeType: (summary?.pendingRefunds || 0) > 0 ? 'danger' : 'info',
         },
         {
           id: 'accounts_hub',
-          label: 'Accounts & Team Roster',
+          label: 'Clients & Team',
           icon: Users,
           badge: null,
         },
         {
           id: 'queries',
-          label: 'Support Escalations',
+          label: 'Support',
           icon: HelpCircle,
           badge: pendingQueriesCount,
           badgeType: 'warning',
@@ -235,7 +235,7 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite, onSwitchD
       items: [
         {
           id: 'platform_system',
-          label: 'Platform & System',
+          label: 'Settings',
           icon: Settings,
           badge: null,
         },
@@ -243,36 +243,36 @@ export default function SuperAdminLayout({ onSignOut, onBackToWebsite, onSwitchD
     },
   ];
 
-  // Top Segmented Sub-Navigation per Hub
+  // Top Segmented Sub-Navigation per Hub (Clean, plain human labels)
   const hubSubTabs = {
     command_center: [
-      { id: 'dashboard', label: 'Executive Overview' },
-      { id: 'launch_offer', label: '🎁 Launch Offer (200)' },
-      { id: 'growth_analytics', label: 'Growth & Churn Funnel' },
+      { id: 'dashboard', label: 'Overview' },
+      { id: 'launch_offer', label: 'Launch Offer (200)' },
+      { id: 'growth_analytics', label: 'Growth & Churn' },
     ],
     finance_hub: [
-      { id: 'unit_finance', label: '💹 Unit Economics & Liability' },
+      { id: 'unit_finance', label: 'Profit & Spend' },
       {
         id: 'topups',
-        label: '💳 Account Top-Ups',
+        label: 'Top-Ups',
         badge: summary?.pendingTopups || 0,
         badgeTone: 'info',
       },
       {
         id: 'refunds',
-        label: '↩️ Refunds Queue',
+        label: 'Refunds',
         badge: summary?.pendingRefunds || 0,
         badgeTone: 'danger',
       },
-      { id: 'finance', label: '📊 Master Ledger' },
+      { id: 'finance', label: 'Master Ledger' },
     ],
     accounts_hub: [
-      { id: 'accounts', label: '🏢 Business & Client Accounts' },
-      { id: 'add_user', label: '👤 Add User / Staff Roster' },
+      { id: 'accounts', label: 'Client Accounts' },
+      { id: 'add_user', label: 'Team & Roles' },
     ],
     platform_system: [
-      { id: 'country_pricing', label: '🌍 Country Pricing & IP' },
-      { id: 'database_backups', label: '🗄️ Database & Backups' },
+      { id: 'country_pricing', label: 'Country Pricing' },
+      { id: 'database_backups', label: 'Database & Backups' },
     ],
   };
 

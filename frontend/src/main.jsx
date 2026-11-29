@@ -1,11 +1,11 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import 'tabulator-tables/dist/css/tabulator_simple.min.css'
 import './styles/master-tokens.css'
 import './index.css'
 import App from './App.jsx'
 import './components/smart-tabulator.css'
 import './admin/admin-theme.css'
+import './styles/clean-saas.css'
 import './responsive-fixes.css'
 
 // Unregister only stale legacy service workers while preserving Firebase FCM Push SW

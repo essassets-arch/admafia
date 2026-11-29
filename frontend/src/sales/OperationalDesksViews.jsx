@@ -41,6 +41,7 @@ import Swal from 'sweetalert2';
 import crmApi from '../services/crmApi';
 import adminAuthApi from '../services/adminAuthApi';
 import { SmartTable } from '../components/SmartTabulator';
+import CleanSlideDrawer from '../components/CleanSlideDrawer';
 import SalesAddMoneyModal from './SalesAddMoneyModal';
 import SalesRegisterCustomerModal from './SalesRegisterCustomerModal';
 import SalesEditLeadModal from './SalesEditLeadModal';
@@ -1344,52 +1345,19 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
 
   return (
     <div className="desk-page-container">
-      {/* Header */}
-      <div className="desk-header">
+      {/* Clean Stripe Header */}
+      <div className="saas-page-head" style={{ marginBottom: 18 }}>
         <div>
-          <div className="desk-breadcrumb">SUB ADMIN &amp; SUPPORT OPERATIONS / DESK 01</div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <h1 className="desk-title">Customer Registrations</h1>
-            <span className="desk-pill pill-indigo" style={{ fontWeight: 800 }}>
-              Live Registered Accounts
-            </span>
-          </div>
-          <p className="desk-subtitle">
-            Live directory of verified client registrations from <code>/register</code>. Displays authoritative intake details (Username, Mobile, Work Email, Password, Profile &amp; KYC Audit Progress, and Payment Status).
-          </p>
+          <h1>Clients</h1>
+          <p>Click any client row to inspect credentials, wallet balance, leads, and follow-up remarks.</p>
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        <div className="saas-page-actions">
           <button
             type="button"
-            className="sales-btn-primary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 7,
-              fontWeight: 800,
-              boxShadow: '0 4px 12px rgba(79, 70, 229, 0.25)',
-            }}
-            onClick={() => setIsAddModalOpen(true)}
-            title="Register a new client account directly from Sales (₹0 Top-Up Required)"
-          >
-            <UserPlus size={16} strokeWidth={2.3} /> + Add User / Register
-          </button>
-
-          <button
-            type="button"
-            className="sales-btn-primary"
-            style={{
-              background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
-              borderColor: '#059669',
-              color: '#ffffff',
-              boxShadow: '0 4px 12px rgba(16, 185, 129, 0.25)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 7
-            }}
+            className="saas-drawer-action-btn emerald"
             onClick={() => handleOpenAddLead()}
           >
-            <Plus size={16} strokeWidth={2.5} /> Add Lead
+            <Plus size={15} strokeWidth={2.5} /> Add Lead
           </button>
         </div>
       </div>
@@ -1490,313 +1458,221 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
         </div>
       )}
 
-      {/* KPI Quad Grid */}
-      <div className="desk-kpi-grid">
-        <div className="desk-kpi-card">
-          <div className="desk-kpi-label">TOTAL REGISTERED</div>
-          <div className="desk-kpi-val text-indigo">{totalCount}</div>
-          <div className="desk-kpi-sub">Accounts captured from #register</div>
-        </div>
-        <div className="desk-kpi-card">
-          <div className="desk-kpi-label">PAYMENT DONE</div>
-          <div className="desk-kpi-val text-emerald">{paidCount}</div>
-          <div className="desk-kpi-sub">Commercial package funded</div>
-        </div>
-        <div className="desk-kpi-card">
-          <div className="desk-kpi-label">PAYMENT PENDING</div>
-          <div className="desk-kpi-val text-amber">{pendingPaymentCount}</div>
-          <div className="desk-kpi-sub">Awaiting checkout / bank transfer</div>
-        </div>
-        <div className="desk-kpi-card">
-          <div className="desk-kpi-label">PROFILE COMPLETE</div>
-          <div className="desk-kpi-val text-emerald">{profileCompleteCount}</div>
-          <div className="desk-kpi-sub">{profileIncompleteCount} incomplete profiles</div>
-        </div>
+      {/* Clickable 4-KPI Strip */}
+      <div className="saas-kpi-strip" style={{ marginBottom: 18 }}>
+        <button type="button" className="saas-kpi-card" onClick={() => setFilter('all')}>
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Total Clients</span>
+          </div>
+          <div className="saas-kpi-val">{totalCount}</div>
+          <div className="saas-kpi-meta"><span>All registered accounts</span></div>
+        </button>
+
+        <button type="button" className="saas-kpi-card" onClick={() => setFilter('payment_paid')}>
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Paid Accounts</span>
+          </div>
+          <div className="saas-kpi-val" style={{ color: '#059669' }}>{paidCount}</div>
+          <div className="saas-kpi-meta"><span>Wallet funded</span></div>
+        </button>
+
+        <button type="button" className="saas-kpi-card" onClick={() => setFilter('payment_pending')}>
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Payment Pending</span>
+          </div>
+          <div className="saas-kpi-val" style={{ color: pendingPaymentCount > 0 ? '#d97706' : 'var(--saas-text)' }}>{pendingPaymentCount}</div>
+          <div className="saas-kpi-meta"><span>Needs top-up follow-up</span></div>
+        </button>
+
+        <button type="button" className="saas-kpi-card" onClick={() => setFilter('profile_complete')}>
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Complete Profiles</span>
+          </div>
+          <div className="saas-kpi-val" style={{ color: '#059669' }}>{profileCompleteCount}</div>
+          <div className="saas-kpi-meta"><span>{profileIncompleteCount} incomplete</span></div>
+        </button>
       </div>
 
-      {/* Filter and Search Bar */}
+      {/* Clean Single Filter & Search Bar */}
       <div className="desk-filter-bar">
         <div className="desk-tabs">
           <button type="button" className={`desk-tab ${filter === 'all' ? 'active' : ''}`} onClick={() => setFilter('all')}>
-            All Registered ({totalCount})
+            All ({totalCount})
           </button>
           <button type="button" className={`desk-tab ${filter === 'payment_pending' ? 'active' : ''}`} onClick={() => setFilter('payment_pending')}>
-            ⏳ Payment Pending ({pendingPaymentCount})
+            Unpaid ({pendingPaymentCount})
           </button>
           <button type="button" className={`desk-tab ${filter === 'payment_paid' ? 'active' : ''}`} onClick={() => setFilter('payment_paid')}>
-            ✓ Payment Done ({paidCount})
-          </button>
-          <button type="button" className={`desk-tab ${filter === 'profile_complete' ? 'active' : ''}`} onClick={() => setFilter('profile_complete')}>
-            ✓ Profile Complete ({profileCompleteCount})
+            Paid ({paidCount})
           </button>
           <button type="button" className={`desk-tab ${filter === 'profile_incomplete' ? 'active' : ''}`} onClick={() => setFilter('profile_incomplete')}>
-            ⏳ Profile Incomplete ({profileIncompleteCount})
+            Incomplete ({profileIncompleteCount})
           </button>
           <button
             type="button"
             className={`desk-tab ${filter === 'followup_due' ? 'active' : ''}`}
             onClick={() => setFilter('followup_due')}
-            style={
-              followUpsDueCount > 0 && filter !== 'followup_due'
-                ? {
-                    background: 'var(--adm-soft-amber-bg, #fffbeb)',
-                    color: 'var(--adm-soft-amber-text, #b45309)',
-                    borderColor: 'var(--adm-soft-amber-border, #fde68a)',
-                    fontWeight: 800,
-                  }
-                : undefined
-            }
           >
-            📅 Follow-ups Due ({followUpsDueCount})
+            Follow-Ups Due ({followUpsDueCount})
           </button>
           <button type="button" className={`desk-tab ${filter === 'has_remarks' ? 'active' : ''}`} onClick={() => setFilter('has_remarks')}>
-            📝 With Remarks ({withRemarksCount})
+            Remarks ({withRemarksCount})
           </button>
         </div>
         <div className="desk-search-wrap">
-          <Search size={16} className="desk-search-icon" />
+          <Search size={15} className="desk-search-icon" />
           <input
             type="text"
             className="desk-search-input"
-            placeholder="Search by username, mobile, email, city, remark..."
+            placeholder="Search client, phone, city, remark..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
       </div>
 
-      {/* Table */}
+      {/* Clean 5-Column Clients Table (Click any client or Details for Slide-Over Drawer) */}
       <div className="desk-table-card">
         <SmartTable
-          title="Customer Registrations"
+          title="Clients"
           exportFilename="sales-customers"
           defaultPageSize={10}
         >
         <table className="desk-table">
           <thead>
             <tr>
-              <th>Username &amp; Workspace</th>
-              <th>Mobile Number (10 Digits)</th>
-              <th>Work Email Address</th>
-              <th>Profile Status</th>
-              <th>Payment Status</th>
-              <th>Wallet / Runway</th>
-              <th>Status</th>
+              <th>Client</th>
+              <th>Contact</th>
+              <th>Readiness</th>
+              <th>Wallet</th>
               <th style={{ textAlign: 'right' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: '36px', color: 'var(--adm-text-muted, #64748b)' }}>
-                  No customer registrations match your filter. Register a new user at{' '}
-                  <a href="/register" style={{ color: '#4f46e5', fontWeight: 700 }}>
-                    /register
-                  </a>
+                <td colSpan={5} style={{ textAlign: 'center', padding: '36px', color: 'var(--adm-text-muted, #64748b)' }}>
+                  No clients match your filter.
                 </td>
               </tr>
             ) : (
               filtered.map((c) => {
                 const identity = resolveCustomerIdentity(c);
+                const isProfileDone = c.profileStatus === 'complete' || (c.kycPercent || 0) >= 100 || c.verified;
+                const isPaid = c.paymentStatus === 'paid' || (c.balance || 0) > 0;
+                const isLowBal = (c.balance || 0) < (c.dailyPacing || 300) || (c.runwayDays || 0) <= 1;
+                const fState = getCustomerFollowUpState(c);
                 return (
-                  <tr key={c.id}>
-                    {/* 1. Username & Workspace */}
+                  <tr
+                    key={c.id}
+                    onClick={() => {
+                      setSelectedCust(c);
+                      setShowPassword(false);
+                      setPasswordError('');
+                    }}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    {/* 1. Client Identity */}
                     <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ fontWeight: 800, color: '#4f46e5', background: 'var(--adm-soft-indigo-bg, #eef2ff)', padding: '2px 8px', borderRadius: 6, fontSize: '0.84rem' }}>
-                          @{identity.username || c.username || 'user'}
-                        </span>
-                        <span className="desk-pill" style={{ background: 'var(--adm-soft-emerald-bg, #ecfdf5)', color: 'var(--adm-soft-emerald-text, #065f46)', border: '1px solid var(--adm-soft-emerald-border, #a7f3d0)', fontSize: '0.68rem', fontWeight: 800, padding: '1px 6px' }}>
-                          🌐 /register
-                        </span>
-                      </div>
-                      <div style={{ fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)', marginTop: 3, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--adm-text-primary, #0f172a)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <span>{identity.displayName}</span>
-                        {((c.balance || 0) < (c.dailyPacing || 300) || (c.runwayDays || 0) <= 1) && (
-                          <span className="desk-pill pill-rose" style={{ fontSize: '0.62rem', padding: '1px 6px', fontWeight: 800 }}>
-                            ⚠️ Low Balance
-                          </span>
+                        {c.status !== 'active' && (
+                          <span className="desk-pill pill-rose" style={{ fontSize: '0.65rem', padding: '1px 6px' }}>Suspended</span>
                         )}
                       </div>
-                      <div style={{ fontSize: '0.74rem', color: 'var(--adm-text-muted, #64748b)' }}>
-                        {c.city ? `${c.city} • ` : ''}Registered: {formatIndianDateTime(c.registeredAt, c.registeredAtRaw || c.registered_at)}
+                      <div style={{ fontSize: '0.74rem', color: 'var(--adm-text-muted, #64748b)', marginTop: 2 }}>
+                        @{identity.username || c.username || 'user'}
+                        {c.city ? ` · ${c.city}` : ''}
+                        {' · '}
+                        {formatIndianDateTime(c.registeredAt, c.registeredAtRaw || c.registered_at)}
                       </div>
-                      <SalesRemarkInlineBadge customer={c} onOpen={setRemarkCust} />
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <SalesRemarkInlineBadge customer={c} onOpen={setRemarkCust} />
+                      </div>
                     </td>
 
-                    {/* 2. Mobile Number (10 Digits) */}
-                    <td>
-                      <div style={{ fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: '0.82rem', whiteSpace: 'nowrap', letterSpacing: '-0.01em' }}>
+                    {/* 2. Contact */}
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <div style={{ fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: '0.82rem', whiteSpace: 'nowrap' }}>
                         +91 {c.phone}
                       </div>
                       <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
                         <a
                           href={`tel:${c.phone}`}
                           className="desk-action-btn"
-                          style={{ padding: '2px 6px', fontSize: '0.7rem', textDecoration: 'none' }}
-                          title="Direct Call"
+                          style={{ padding: '2px 7px', fontSize: '0.7rem', textDecoration: 'none' }}
                         >
                           <Phone size={11} /> Call
                         </a>
                         <a
-                          href={`https://wa.me/91${c.phone}?text=Hello%20${encodeURIComponent(c.contact || c.username)},%20Ad%20Mafia%20Support%20here%20regarding%20your%20registered%20workspace.`}
+                          href={`https://wa.me/91${c.phone}?text=Hello%20${encodeURIComponent(c.contact || c.username)},%20Ad%20Mafia%20Support%20here.`}
                           target="_blank"
                           rel="noreferrer"
                           className="desk-action-btn"
-                          style={{ padding: '2px 6px', fontSize: '0.7rem', textDecoration: 'none' }}
-                          title="WhatsApp Direct"
+                          style={{ padding: '2px 7px', fontSize: '0.7rem', textDecoration: 'none', color: '#059669' }}
                         >
-                          <MessageSquare size={11} /> Chat
+                          <MessageSquare size={11} /> WA
                         </a>
                       </div>
                     </td>
 
-                    {/* 3. Work Email Address */}
+                    {/* 3. Readiness (Profile + Payment combined cleanly) */}
                     <td>
-                      <div style={{ fontSize: '0.84rem', color: 'var(--adm-text-body, #334155)' }}>
-                        <a href={`mailto:${c.email}`} style={{ color: 'var(--adm-text-primary, #0f172a)', textDecoration: 'none', fontWeight: 600 }}>
-                          {c.email}
-                        </a>
-                      </div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)' }}>{identity.contactPerson}</div>
-                    </td>
-
-                    {/* 4. Profile Status (Single Column - 100% Automatic) */}
-                    <td>
-                      {c.profileStatus === 'complete' || (c.kycPercent || 0) >= 100 || c.verified ? (
-                        <div>
-                          <span
-                            className="desk-pill pill-emerald"
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 10px', fontSize: '0.78rem', fontWeight: 800 }}
-                          >
-                            ✓ Complete
-                          </span>
-                          <div style={{ fontSize: '0.72rem', color: '#059669', fontWeight: 700, marginTop: 3 }}>
-                            100% KYC Verified
-                          </div>
-                        </div>
-                      ) : (
-                        <div>
-                          <span
-                            className="desk-pill pill-amber"
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 10px', fontSize: '0.78rem', fontWeight: 800 }}
-                          >
-                            ⏳ Incomplete
-                          </span>
-                          <div style={{ fontSize: '0.72rem', color: '#d97706', fontWeight: 600, marginTop: 3 }}>
-                            Registration Pending
-                          </div>
-                        </div>
-                      )}
-                    </td>
-
-                    {/* 5. Payment Status (Automatic - Zero Manual Buttons) */}
-                    <td>
-                      <span className={`desk-pill ${c.paymentStatus === 'paid' || (c.balance || 0) > 0 ? 'pill-emerald' : 'pill-rose'}`}>
-                        {c.paymentStatus === 'paid' || (c.balance || 0) > 0 ? '✓ Paid' : '⏳ Pending'}
-                      </span>
-                      <div style={{ fontSize: '0.72rem', color: c.paymentStatus === 'paid' || (c.balance || 0) > 0 ? '#059669' : '#d97706', fontWeight: 700, marginTop: 3 }}>
-                        {c.paymentStatus === 'paid' || (c.balance || 0) > 0 ? `Settled (${formatINR(c.amountPaid || c.balance || 0)})` : 'Awaiting Payment'}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                        <span className={`desk-pill ${isProfileDone ? 'pill-emerald' : 'pill-amber'}`} style={{ fontSize: '0.71rem' }}>
+                          {isProfileDone ? 'Profile Ready' : 'Profile Incomplete'}
+                        </span>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 600, color: isPaid ? '#059669' : '#d97706' }}>
+                          {isPaid ? `Paid (${formatINR(c.amountPaid || c.balance || 0)})` : 'Payment Pending'}
+                        </span>
                       </div>
                     </td>
 
-                    {/* 8. Wallet / Runway */}
+                    {/* 4. Wallet */}
                     <td>
-                      <div style={{ fontWeight: 800, color: ((c.balance || 0) >= (c.dailyPacing || 300) && (c.runwayDays || 0) > 1) ? 'var(--adm-text-primary, #0f172a)' : '#e11d48' }}>
+                      <div style={{ fontWeight: 800, fontSize: '0.9rem', color: isLowBal ? '#e11d48' : 'var(--adm-text-primary, #0f172a)' }}>
                         {formatINR(c.balance || 0)}
                       </div>
-                      <div style={{ fontSize: '0.74rem', color: ((c.balance || 0) >= (c.dailyPacing || 300) && (c.runwayDays || 0) > 1) ? '#059669' : '#e11d48', fontWeight: 700 }}>
-                        {c.runwayDays || 0} Days @ ₹{c.dailyPacing || 300}/d
+                      <div style={{ fontSize: '0.72rem', color: isLowBal ? '#e11d48' : 'var(--adm-text-muted, #64748b)', fontWeight: 600 }}>
+                        {c.runwayDays || 0}d @ ₹{c.dailyPacing || 300}/d
                       </div>
-                      {((c.balance || 0) < (c.dailyPacing || 300) || (c.runwayDays || 0) <= 1) && (
-                        <div style={{ marginTop: 4 }}>
-                          <span className="desk-pill pill-rose" style={{ fontSize: '0.64rem', padding: '1px 6px', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                            <AlertTriangle size={10} /> ⚠️ Balance is Low
-                          </span>
-                        </div>
-                      )}
                     </td>
 
-                    {/* 9. Status */}
-                    <td>
-                      <span className={`desk-pill ${c.status === 'active' ? 'pill-emerald' : 'pill-rose'}`}>
-                        {c.status === 'active' ? 'Active' : 'Suspended'}
-                      </span>
-                    </td>
-
-                    {/* 10. Actions */}
-                    <td style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {/* 5. Clean Row Actions (All secondary actions live inside Slide-Over Drawer!) */}
+                    <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                      <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
                         <a
                           href={buildCustomerLeadHref(c, 'add', 'customers')}
                           onClick={(e) => navigateToCustomerLeadPage(c, 'add', 'customers', e)}
                           className="desk-action-btn"
                           style={{
                             textDecoration: 'none',
-                            background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
+                            background: '#059669',
                             borderColor: '#059669',
                             color: '#ffffff',
-                            fontWeight: 800,
+                            fontWeight: 700,
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: 4,
                           }}
-                          title={`Add lead directly to ${identity.displayName}`}
                         >
-                          <Plus size={13} strokeWidth={2.5} /> Add Lead
-                        </a>
-                        <a
-                          href={buildCustomerLeadHref(c, 'history', 'customers')}
-                          onClick={(e) => navigateToCustomerLeadPage(c, 'history', 'customers', e)}
-                          className="desk-action-btn"
-                          style={{
-                            textDecoration: 'none',
-                            background: 'var(--adm-soft-indigo-bg, #eef2ff)',
-                            borderColor: 'var(--adm-soft-indigo-border, #c7d2fe)',
-                            color: 'var(--adm-soft-indigo-text, #4f46e5)',
-                            fontWeight: 800,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                          }}
-                          title={`View all leads assigned till yet to ${identity.displayName}`}
-                        >
-                          <Layers size={13} /> Assigned Leads
+                          <Plus size={12} strokeWidth={2.5} /> Lead
                         </a>
                         <button
                           type="button"
                           className="desk-action-btn"
                           onClick={() => setRemarkCust(c)}
                           style={{
-                            background:
-                              getCustomerFollowUpState(c).urgency === 'overdue'
-                                ? 'var(--adm-soft-rose-bg, #fff1f2)'
-                                : getCustomerFollowUpState(c).urgency !== 'none'
-                                  ? 'var(--adm-soft-amber-bg, #fffbeb)'
-                                  : 'var(--adm-bg-subtle, #f8fafc)',
-                            borderColor:
-                              getCustomerFollowUpState(c).urgency === 'overdue'
-                                ? 'var(--adm-soft-rose-border, #fecdd3)'
-                                : getCustomerFollowUpState(c).urgency !== 'none'
-                                  ? 'var(--adm-soft-amber-border, #fde68a)'
-                                  : 'var(--adm-border-strong, #cbd5e1)',
-                            color:
-                              getCustomerFollowUpState(c).urgency === 'overdue'
-                                ? 'var(--adm-soft-rose-text, #be123c)'
-                                : getCustomerFollowUpState(c).urgency !== 'none'
-                                  ? 'var(--adm-soft-amber-text, #b45309)'
-                                  : 'var(--adm-text-primary, #0f172a)',
-                            fontWeight: 800,
+                            fontWeight: 700,
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: 4,
+                            color: fState.urgency === 'overdue' ? '#e11d48' : undefined,
                           }}
-                          title={`Add follow-up remark or call reminder for ${identity.displayName}`}
+                          title="Remarks & Follow-Up"
                         >
-                          <FileText size={13} /> Remark
-                          {getCustomerFollowUpState(c).count > 0
-                            ? ` (${getCustomerFollowUpState(c).count})`
-                            : ''}
+                          <FileText size={12} />
+                          {fState.count > 0 ? fState.count : 'Note'}
                         </button>
                         <button
                           type="button"
@@ -1807,14 +1683,7 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
                             setPasswordError('');
                           }}
                         >
-                          <Eye size={13} /> 360°
-                        </button>
-                        <button
-                          type="button"
-                          className={`desk-action-btn ${c.status === 'active' ? 'btn-warn' : 'btn-success'}`}
-                          onClick={() => handleToggleStatus(c.id)}
-                        >
-                          {c.status === 'active' ? 'Suspend' : 'Activate'}
+                          Details →
                         </button>
                       </div>
                     </td>
@@ -1827,130 +1696,34 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
         </SmartTable>
       </div>
 
-      {/* Customer 360 Inspector Modal */}
-      {selectedCust && (
-        <div className="sales-modal-overlay" onClick={() => setSelectedCust(null)}>
-          <div className="sales-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
-              <div style={{ minWidth: 0, flex: '1 1 220px' }}>
-                <span className="sales-dept-badge">Customer 360° Intake Profile</span>
-                {(() => {
-                  const selIdentity = resolveCustomerIdentity(selectedCust);
-                  return (
-                    <h3 style={{ margin: '4px 0 0 0', fontSize: '1.3rem', fontWeight: 800, overflowWrap: 'anywhere' }}>
-                      @{selIdentity.username || selectedCust.username} • {selIdentity.displayName}
-                    </h3>
-                  );
-                })()}
-                <div style={{ fontSize: '0.82rem', color: 'var(--adm-text-muted, #64748b)', overflowWrap: 'anywhere' }}>
-                  Registered Source: <code>{selectedCust.registeredFrom || 'https://admafia.marketing/register'}</code>
-                </div>
-              </div>
-              <button type="button" className="desk-close-btn" onClick={() => setSelectedCust(null)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Registration Credentials Box */}
-            <div className="desk-modal-box" style={{ marginBottom: 14, background: 'var(--adm-soft-emerald-bg, #f0fdf4)', borderColor: 'var(--adm-soft-emerald-border, #bbf7d0)' }}>
-              <div className="desk-box-label" style={{ color: 'var(--adm-soft-emerald-text, #166534)' }}>Registered Account Credentials</div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 10, marginTop: 8 }}>
-                <div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)' }}>Username</div>
-                  <div style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)', overflowWrap: 'anywhere' }}>@{selectedCust.username}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)' }}>Mobile Number</div>
-                  <div style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)', fontFamily: 'monospace' }}>+91 {selectedCust.phone}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)' }}>Work Email Address</div>
-                  <div style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)', overflowWrap: 'anywhere' }}>{selectedCust.email}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)' }}>Password (Min 6 chars)</div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '0.95rem', fontWeight: 800, fontFamily: 'monospace' }}>
-                      {showPassword ? (selectedCust.password || '••••••••') : '••••••••••••'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleToggleCustomerPassword}
-                      disabled={passwordLoading}
-                      aria-label={showPassword ? 'Hide customer password' : 'Reveal customer password'}
-                      style={{ background: 'none', border: 'none', color: '#4f46e5', fontSize: '0.72rem', cursor: 'pointer', fontWeight: 700 }}
-                    >
-                      {passwordLoading ? 'Loading…' : showPassword ? 'Hide' : 'Reveal'}
-                    </button>
-                  </div>
-                  {passwordError && (
-                    <div role="alert" style={{ marginTop: 4, color: 'var(--adm-soft-rose-text, #b91c1c)', fontSize: '0.72rem' }}>{passwordError}</div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Profile & Payment Dual Gate Status */}
-            {/* Profile & Payment Dual Gate Status (Pure Automatic Badges - Zero Toggles) */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 12, marginBottom: 14 }}>
-              <div className="desk-modal-box">
-                <div className="desk-box-label">Profile Status</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-                  <span className={`desk-pill ${selectedCust.profileStatus === 'complete' || (selectedCust.kycPercent || 0) >= 100 || selectedCust.verified ? 'pill-emerald' : 'pill-amber'}`}>
-                    {selectedCust.profileStatus === 'complete' || (selectedCust.kycPercent || 0) >= 100 || selectedCust.verified ? '✓ Profile Complete' : '⏳ Profile Incomplete'}
-                  </span>
-                </div>
-                <div style={{ fontSize: '0.76rem', color: selectedCust.profileStatus === 'complete' || (selectedCust.kycPercent || 0) >= 100 ? '#059669' : 'var(--adm-text-muted, #64748b)', fontWeight: 700, marginTop: 6 }}>
-                  KYC Audit Score: <b>{selectedCust.profileStatus === 'complete' ? 100 : (selectedCust.kycPercent || 25)}%</b> (Auto-Verified)
-                </div>
-              </div>
-
-              <div className="desk-modal-box">
-                <div className="desk-box-label">Payment Status</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-                  <span className={`desk-pill ${selectedCust.paymentStatus === 'paid' || (selectedCust.balance || 0) > 0 ? 'pill-emerald' : 'pill-rose'}`}>
-                    {selectedCust.paymentStatus === 'paid' || (selectedCust.balance || 0) > 0 ? '✓ Payment Done' : '⏳ Payment Pending'}
-                  </span>
-                </div>
-                <div style={{ fontSize: '0.76rem', color: selectedCust.paymentStatus === 'paid' || (selectedCust.balance || 0) > 0 ? '#059669' : '#d97706', fontWeight: 700, marginTop: 6 }}>
-                  Wallet Balance: {formatINR(selectedCust.balance || 0)} ({selectedCust.runwayDays || 0}d runway)
-                </div>
-              </div>
-            </div>
-
-            {/* Profile Verification Checkpoints */}
-            <div className="desk-modal-box" style={{ marginBottom: 18 }}>
-              <div className="desk-box-label">Profile Verification Checkpoints</div>
-              <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
-                  <CheckCircle2 size={16} color="#059669" /> Business Registration &amp; Mobile Verified (+91 {selectedCust.phone})
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
-                  {selectedCust.kycPercent >= 50 ? <CheckCircle2 size={16} color="#059669" /> : <Clock size={16} color="#d97706" />}
-                  Company Information &amp; Business Category
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
-                  {selectedCust.kycPercent >= 75 ? <CheckCircle2 size={16} color="#059669" /> : <Clock size={16} color="#94a3b8" />}
-                  Primary Contact Person &amp; Headquarters Location
-                </div>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+      {/* Stripe / Linear Style Slide-Over Client Inspector Drawer (100% of Actions Preserved) */}
+      <CleanSlideDrawer
+        isOpen={Boolean(selectedCust)}
+        onClose={() => setSelectedCust(null)}
+        title={selectedCust ? resolveCustomerIdentity(selectedCust).displayName : ''}
+        subtitle={
+          selectedCust
+            ? `@${resolveCustomerIdentity(selectedCust).username || selectedCust.username || 'user'} · +91 ${selectedCust.phone}${selectedCust.city ? ` · ${selectedCust.city}` : ''}`
+            : ''
+        }
+        badge={
+          selectedCust && (
+            <>
+              <span className={`desk-pill ${selectedCust.status === 'active' ? 'pill-emerald' : 'pill-rose'}`}>
+                {selectedCust.status === 'active' ? 'Active' : 'Suspended'}
+              </span>
+              <span className={`desk-pill ${selectedCust.profileStatus === 'complete' || (selectedCust.kycPercent || 0) >= 100 ? 'pill-emerald' : 'pill-amber'}`}>
+                Profile {selectedCust.profileStatus === 'complete' ? '100%' : `${selectedCust.kycPercent || 25}%`}
+              </span>
+            </>
+          )
+        }
+        footer={
+          selectedCust && (
+            <>
               <button
                 type="button"
-                className="sales-btn-secondary"
-                onClick={() => setRemarkCust(selectedCust)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 800 }}
-              >
-                <FileText size={14} /> Remarks &amp; Follow-Up
-                {getCustomerFollowUpState(selectedCust).count > 0
-                  ? ` (${getCustomerFollowUpState(selectedCust).count})`
-                  : ''}
-              </button>
-              <button
-                type="button"
-                className="sales-btn-secondary"
+                className={`saas-drawer-action-btn ${selectedCust.status === 'active' ? 'danger' : 'emerald'}`}
                 onClick={() => {
                   handleToggleStatus(selectedCust.id);
                   setSelectedCust((prev) => ({
@@ -1959,15 +1732,161 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
                   }));
                 }}
               >
-                {selectedCust.status === 'active' ? 'Suspend Workspace' : 'Activate Workspace'}
+                {selectedCust.status === 'active' ? 'Suspend Account' : 'Activate Account'}
               </button>
-              <button type="button" className="sales-btn-primary" onClick={() => setSelectedCust(null)}>
+              <button type="button" className="saas-drawer-action-btn primary" onClick={() => setSelectedCust(null)}>
                 Done
               </button>
+            </>
+          )
+        }
+      >
+        {selectedCust && (
+          <>
+            {/* Quick Actions Grid */}
+            <div className="saas-drawer-section">
+              <div className="saas-drawer-section-title">Quick Actions</div>
+              <div className="saas-drawer-actions-grid">
+                <a
+                  href={buildCustomerLeadHref(selectedCust, 'add', 'customers')}
+                  onClick={(e) => {
+                    setSelectedCust(null);
+                    navigateToCustomerLeadPage(selectedCust, 'add', 'customers', e);
+                  }}
+                  className="saas-drawer-action-btn emerald"
+                >
+                  <Plus size={14} /> Add Lead
+                </a>
+                <a
+                  href={buildCustomerLeadHref(selectedCust, 'history', 'customers')}
+                  onClick={(e) => {
+                    setSelectedCust(null);
+                    navigateToCustomerLeadPage(selectedCust, 'history', 'customers', e);
+                  }}
+                  className="saas-drawer-action-btn"
+                >
+                  <Layers size={14} /> Assigned Leads
+                </a>
+                <button
+                  type="button"
+                  className="saas-drawer-action-btn"
+                  onClick={() => setAddMoneyCust(selectedCust)}
+                >
+                  <Wallet size={14} /> + Add Money
+                </button>
+                <button
+                  type="button"
+                  className="saas-drawer-action-btn"
+                  onClick={() => setRemarkCust(selectedCust)}
+                >
+                  <FileText size={14} /> Remarks ({getCustomerFollowUpState(selectedCust).count})
+                </button>
+                <a href={`tel:${selectedCust.phone}`} className="saas-drawer-action-btn">
+                  <Phone size={14} /> Call Client
+                </a>
+                <a
+                  href={`https://wa.me/91${selectedCust.phone}?text=Hello%20${encodeURIComponent(selectedCust.contact || selectedCust.username)},%20Ad%20Mafia%20Support%20here.`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="saas-drawer-action-btn"
+                >
+                  <MessageSquare size={14} /> WhatsApp
+                </a>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+
+            {/* Wallet & Billing Summary */}
+            <div className="saas-drawer-section">
+              <div className="saas-drawer-section-title">Wallet &amp; Billing</div>
+              <div className="saas-drawer-kv-grid">
+                <div>
+                  <div className="saas-drawer-kv-label">Wallet Balance</div>
+                  <div className="saas-drawer-kv-val" style={{ fontSize: '1.1rem', color: (selectedCust.balance || 0) >= (selectedCust.dailyPacing || 300) ? '#059669' : '#e11d48' }}>
+                    {formatINR(selectedCust.balance || 0)}
+                  </div>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Daily Budget / Runway</div>
+                  <div className="saas-drawer-kv-val">
+                    ₹{selectedCust.dailyPacing || 300}/day ({selectedCust.runwayDays || 0} days)
+                  </div>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Total Settled</div>
+                  <div className="saas-drawer-kv-val">{formatINR(selectedCust.amountPaid || selectedCust.balance || 0)}</div>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Payment Status</div>
+                  <div className="saas-drawer-kv-val">
+                    {selectedCust.paymentStatus === 'paid' || (selectedCust.balance || 0) > 0 ? 'Paid' : 'Pending'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Account Credentials */}
+            <div className="saas-drawer-section">
+              <div className="saas-drawer-section-title">Account &amp; Contact Details</div>
+              <div className="saas-drawer-kv-grid">
+                <div>
+                  <div className="saas-drawer-kv-label">Username</div>
+                  <div className="saas-drawer-kv-val">@{selectedCust.username}</div>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Mobile</div>
+                  <div className="saas-drawer-kv-val" style={{ fontFamily: 'monospace' }}>+91 {selectedCust.phone}</div>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Work Email</div>
+                  <div className="saas-drawer-kv-val">{selectedCust.email || '—'}</div>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Contact Person</div>
+                  <div className="saas-drawer-kv-val">{resolveCustomerIdentity(selectedCust).contactPerson}</div>
+                </div>
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <div className="saas-drawer-kv-label">Password</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
+                    <span style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: '0.88rem' }}>
+                      {showPassword ? (selectedCust.password || '••••••••') : '••••••••••••'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleToggleCustomerPassword}
+                      disabled={passwordLoading}
+                      aria-label={showPassword ? 'Hide customer password' : 'Reveal customer password'}
+                      style={{ background: 'none', border: 'none', color: '#4f46e5', fontSize: '0.75rem', cursor: 'pointer', fontWeight: 700, padding: 0 }}
+                    >
+                      {passwordLoading ? 'Loading…' : showPassword ? 'Hide' : 'Reveal'}
+                    </button>
+                  </div>
+                  {passwordError && (
+                    <div role="alert" style={{ marginTop: 4, color: '#e11d48', fontSize: '0.74rem' }}>{passwordError}</div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Profile Readiness Checkpoints */}
+            <div className="saas-drawer-section">
+              <div className="saas-drawer-section-title">Profile Verification</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
+                  <CheckCircle2 size={15} color="#059669" /> Mobile Verified (+91 {selectedCust.phone})
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
+                  {selectedCust.kycPercent >= 50 ? <CheckCircle2 size={15} color="#059669" /> : <Clock size={15} color="#d97706" />}
+                  Business Name &amp; Category ({selectedCust.category || 'Pending'})
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
+                  {selectedCust.kycPercent >= 75 ? <CheckCircle2 size={15} color="#059669" /> : <Clock size={15} color="#94a3b8" />}
+                  City &amp; Contact Location ({selectedCust.city || 'Pending'})
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+      </CleanSlideDrawer>
 
       {/* SALES CUSTOMER REMARK & FOLLOW-UP MODAL */}
       <SalesCustomerRemarkModal

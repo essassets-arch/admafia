@@ -530,26 +530,26 @@ export default function MarketingActiveScheduleDesk({ onNavigateToDesk }) {
           flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {[
-            { id: 'all', label: `All Active (${rawClients.length})` },
-            { id: 'live', label: `🟢 In-House Running (${rawClients.filter((c) => c.isCampaignLive).length})` },
+            { id: 'all', label: `All (${rawClients.length})` },
+            { id: 'live', label: `Running (${rawClients.filter((c) => c.isCampaignLive).length})` },
             {
               id: 'spillover',
-              label: `🟡 24h Spillover / User OFF (${rawClients.filter((c) => c.isSpilloverUnpaidToday).length})`,
+              label: `24h Spillover (${rawClients.filter((c) => c.isSpilloverUnpaidToday).length})`,
             },
             {
               id: 'held_leads',
-              label: `📦 Held in Line-Up (${rawClients.filter((c) => Number(c.heldLeadsCount || 0) > 0).length})`,
+              label: `Held Leads (${rawClients.filter((c) => Number(c.heldLeadsCount || 0) > 0).length})`,
             },
-            { id: 'off', label: `🔴 Paid Today — Campaign OFF (${rawClients.filter((c) => !c.isCampaignLive && c.isScheduledOnDate).length})` },
+            { id: 'off', label: `Campaign OFF (${rawClients.filter((c) => !c.isCampaignLive && c.isScheduledOnDate).length})` },
             {
               id: 'spend_pending',
-              label: `⏳ Spend Pending (${rawClients.filter((c) => c.isSpendPreset && c.isScheduledOnDate).length})`,
+              label: `Spend Pending (${rawClients.filter((c) => c.isSpendPreset && c.isScheduledOnDate).length})`,
             },
             {
               id: 'needs_creative',
-              label: `🎨 Needs Creative (${rawClients.filter((c) => (c.approvedPostsCount || 0) === 0).length})`,
+              label: `Needs Creative (${rawClients.filter((c) => (c.approvedPostsCount || 0) === 0).length})`,
             },
           ].map((tab) => (
             <button
@@ -557,7 +557,6 @@ export default function MarketingActiveScheduleDesk({ onNavigateToDesk }) {
               type="button"
               onClick={() => setStatusFilter(tab.id)}
               className={statusFilter === tab.id ? 'mkt-btn-primary' : 'mkt-btn-secondary'}
-              style={{ padding: '6px 12px', fontSize: '0.78rem', fontWeight: 800 }}
             >
               {tab.label}
             </button>

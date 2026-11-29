@@ -896,12 +896,14 @@ export function SmartTable({
   const [sortState, setSortState] = useState({ colIdx: null, dir: null });
   const [hiddenCols, setHiddenCols] = useState({});
   const [colMenuOpen, setColMenuOpen] = useState(false);
+  const [dateMenuOpen, setDateMenuOpen] = useState(false);
   const [compact, setCompact] = useState(false);
   const [pageSize, setPageSize] = useState(defaultPageSize);
   const [currentPage, setCurrentPage] = useState(1);
 
   const wrapRef = useRef(null);
   const colMenuRef = useRef(null);
+  const dateMenuRef = useRef(null);
 
   // Detect modal hosting & parent search inputs
   useEffect(() => {
@@ -957,15 +959,18 @@ export function SmartTable({
   }, [userPickedMode, defaultMobileView]);
 
   useEffect(() => {
-    if (!colMenuOpen || typeof document === 'undefined') return undefined;
+    if ((!colMenuOpen && !dateMenuOpen) || typeof document === 'undefined') return undefined;
     const handleOutside = (e) => {
-      if (colMenuRef.current && !colMenuRef.current.contains(e.target)) {
+      if (colMenuOpen && colMenuRef.current && !colMenuRef.current.contains(e.target)) {
         setColMenuOpen(false);
+      }
+      if (dateMenuOpen && dateMenuRef.current && !dateMenuRef.current.contains(e.target)) {
+        setDateMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
-  }, [colMenuOpen]);
+  }, [colMenuOpen, dateMenuOpen]);
 
   // Parse the child `<table>` element safely
   const parsed = useMemo(() => {
@@ -1465,42 +1470,83 @@ export function SmartTable({
             )}
 
             {showDateBar && (
-              <div className="am-st-date-strip" role="group" aria-label="Date range filter">
-                {[
-                  { id: 'all', label: 'All Dates' },
-                  { id: 'today', label: 'Today' },
-                  { id: 'yesterday', label: 'Yesterday' },
-                  { id: '7d', label: '7D' },
-                  { id: '30d', label: '30D' },
-                  { id: 'custom', label: 'Custom' },
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={`am-st-date-pill ${datePreset === opt.id ? 'active' : ''}`}
-                    onClick={() => setDatePreset(opt.id)}
-                  >
-                    {opt.id === 'custom' && <Calendar size={12} />}
-                    <span>{opt.label}</span>
-                  </button>
-                ))}
-                {datePreset === 'custom' && (
-                  <div className="am-st-custom-dates">
-                    <input
-                      type="date"
-                      value={customFrom}
-                      onChange={(e) => setCustomFrom(e.target.value)}
-                      className="am-st-date-input"
-                      aria-label="From date"
+              <div className="am-st-date-popover-wrap" ref={dateMenuRef}>
+                <button
+                  type="button"
+                  className={`am-st-btn ${datePreset !== 'all' ? 'active' : ''}`}
+                  onClick={() => setDateMenuOpen((v) => !v)}
+                  title="Filter rows by date range"
+                >
+                  <Calendar size={12} />
+                  <span>
+                    {datePreset === 'all'
+                      ? 'Date'
+                      : datePreset === 'today'
+                        ? 'Today'
+                        : datePreset === 'yesterday'
+                          ? 'Yesterday'
+                          : datePreset === '7d'
+                            ? 'Last 7D'
+                            : datePreset === '30d'
+                              ? 'Last 30D'
+                              : 'Custom Date'}
+                  </span>
+                  {datePreset !== 'all' && (
+                    <X
+                      size={11}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDatePreset('all');
+                        setCustomFrom('');
+                        setCustomTo('');
+                        setDateMenuOpen(false);
+                      }}
                     />
-                    <span className="am-st-date-sep">–</span>
-                    <input
-                      type="date"
-                      value={customTo}
-                      onChange={(e) => setCustomTo(e.target.value)}
-                      className="am-st-date-input"
-                      aria-label="To date"
-                    />
+                  )}
+                </button>
+                {dateMenuOpen && (
+                  <div className="am-st-date-popover">
+                    <div className="am-st-date-grid">
+                      {[
+                        { id: 'all', label: 'All Dates' },
+                        { id: 'today', label: 'Today' },
+                        { id: 'yesterday', label: 'Yesterday' },
+                        { id: '7d', label: 'Last 7 Days' },
+                        { id: '30d', label: 'Last 30 Days' },
+                        { id: 'custom', label: 'Custom Range' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={`am-st-date-pill ${datePreset === opt.id ? 'active' : ''}`}
+                          onClick={() => {
+                            setDatePreset(opt.id);
+                            if (opt.id !== 'custom') setDateMenuOpen(false);
+                          }}
+                        >
+                          <span>{opt.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    {datePreset === 'custom' && (
+                      <div className="am-st-custom-dates" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <input
+                          type="date"
+                          value={customFrom}
+                          onChange={(e) => setCustomFrom(e.target.value)}
+                          className="am-st-date-input"
+                          aria-label="From date"
+                        />
+                        <span className="am-st-date-sep">–</span>
+                        <input
+                          type="date"
+                          value={customTo}
+                          onChange={(e) => setCustomTo(e.target.value)}
+                          className="am-st-date-input"
+                          aria-label="To date"
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

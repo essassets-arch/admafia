@@ -1,0 +1,890 @@
+/* ==========================================================================
+   AD MAFIA — ULTRA-CLEAN MODERN SAAS LAYER (Stripe / Razorpay / Linear Craft)
+   Applies across ALL 5 panels: Customer Portal, Sales, Super Admin, Marketing,
+   and Graphics — Light & Dark mode safe, zero layout shift, tabular-nums.
+   ========================================================================== */
+
+/* 1. GLOBAL TYPOGRAPHY & TABULAR NUMERALS */
+.adm-theme-scope {
+  --saas-canvas: var(--adm-bg-canvas, #f8fafc);
+  --saas-surface: var(--adm-bg-card, #ffffff);
+  --saas-subtle: var(--adm-bg-subtle, #f8fafc);
+  --saas-muted-bg: var(--adm-bg-muted, #f1f5f9);
+  --saas-border: var(--adm-border, #e2e8f0);
+  --saas-border-strong: var(--adm-border-strong, #cbd5e1);
+  --saas-text: var(--adm-text-primary, #0f172a);
+  --saas-text-secondary: var(--adm-text-body, #334155);
+  --saas-text-muted: var(--adm-text-muted, #64748b);
+  --saas-accent: #4f46e5;
+  --saas-accent-soft: rgba(79, 70, 229, 0.08);
+  --saas-green: #059669;
+  --saas-green-soft: rgba(5, 150, 105, 0.1);
+  --saas-amber: #d97706;
+  --saas-amber-soft: rgba(217, 119, 6, 0.1);
+  --saas-rose: #e11d48;
+  --saas-rose-soft: rgba(225, 29, 72, 0.1);
+  --saas-radius-sm: 8px;
+  --saas-radius-md: 12px;
+  --saas-radius-lg: 14px;
+}
+
+.adm-theme-scope .desk-kpi-val,
+.adm-theme-scope .sa-stat-val,
+.adm-theme-scope .perf-box-number,
+.adm-theme-scope .pacing-big-amount,
+.adm-theme-scope .saas-kpi-val,
+.adm-theme-scope td,
+.adm-theme-scope .cp-metric-value {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 2. CALM, BREATHABLE HEADERS & BREADCRUMBS (LESS SHOUTING, MORE CLARITY) */
+.adm-theme-scope .desk-breadcrumb {
+  font-size: 0.7rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.06em !important;
+  color: var(--saas-text-muted) !important;
+  margin-bottom: 4px !important;
+}
+
+.adm-theme-scope .desk-title,
+.adm-theme-scope .sa-page-header h1 {
+  font-size: 1.42rem !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.025em !important;
+  line-height: 1.2 !important;
+}
+
+.adm-theme-scope .desk-subtitle,
+.adm-theme-scope .sa-page-header p {
+  font-size: 0.85rem !important;
+  line-height: 1.45 !important;
+  color: var(--saas-text-muted) !important;
+  max-width: 660px;
+}
+
+/* 3. HAIRLINE CARDS & SUBTLE KPI ELEVATION */
+.adm-theme-scope .desk-kpi-card,
+.adm-theme-scope .sa-stat-card,
+.adm-theme-scope .sa-table-card,
+.adm-theme-scope .desk-table-card {
+  border: 1px solid var(--saas-border) !important;
+  border-radius: var(--saas-radius-md) !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.adm-theme-scope .desk-kpi-card.is-clickable,
+.adm-theme-scope .sa-stat-card {
+  cursor: pointer;
+}
+
+.adm-theme-scope .desk-kpi-card.is-clickable:hover,
+.adm-theme-scope .sa-stat-card:hover {
+  border-color: rgba(79, 70, 229, 0.45) !important;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06) !important;
+  transform: translateY(-1px);
+}
+
+/* 4. STREAMLINED SMARTTABLE TOOLBAR (ZERO VISUAL CLUTTER ACROSS ALL 70 TABLES) */
+.adm-theme-scope .am-st-toolbar {
+  padding: 10px 14px !important;
+  gap: 8px !important;
+  background: var(--saas-surface) !important;
+  border-bottom: 1px solid var(--saas-border) !important;
+}
+
+.adm-theme-scope .am-st-search-box {
+  min-width: 200px !important;
+  max-width: 300px !important;
+  height: 34px !important;
+  border-radius: 8px !important;
+  border: 1px solid var(--saas-border) !important;
+  background: var(--saas-subtle) !important;
+}
+
+.adm-theme-scope .am-st-search-box:focus-within {
+  border-color: var(--saas-accent) !important;
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12) !important;
+  background: var(--saas-surface) !important;
+}
+
+.adm-theme-scope .am-st-btn {
+  height: 32px !important;
+  border-radius: 8px !important;
+  font-size: 0.76rem !important;
+  font-weight: 600 !important;
+  border: 1px solid var(--saas-border) !important;
+}
+
+.adm-theme-scope table.desk-table th,
+.adm-theme-scope table.sa-table th,
+.adm-theme-scope table.cp-table th {
+  font-size: 0.71rem !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--saas-text-muted) !important;
+  padding: 11px 14px !important;
+  border-bottom: 1px solid var(--saas-border) !important;
+  background: var(--saas-subtle) !important;
+}
+
+.adm-theme-scope table.desk-table td,
+.adm-theme-scope table.sa-table td,
+.adm-theme-scope table.cp-table td {
+  padding: 12px 14px !important;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--adm-border-subtle, #f1f5f9) !important;
+}
+
+.adm-theme-scope table.desk-table tbody tr:hover,
+.adm-theme-scope table.sa-table tbody tr:hover,
+.adm-theme-scope table.cp-table tbody tr:hover {
+  background: var(--adm-bg-hover, rgba(241, 245, 249, 0.75)) !important;
+}
+
+/* 5. CLEAN SEGMENTED WORKSPACE SUB-NAVIGATION */
+.adm-theme-scope .sales-workspace-subnav,
+.adm-theme-scope .sa-hub-subnav,
+.adm-theme-scope .mkt-studio-subnav,
+.adm-theme-scope .gfx-board-subnav {
+  background: var(--saas-muted-bg) !important;
+  border: 1px solid var(--saas-border) !important;
+  border-radius: 10px !important;
+  padding: 4px !important;
+  gap: 4px !important;
+  display: inline-flex !important;
+  flex-wrap: wrap;
+}
+
+/* 6. SLIDE-OVER INSPECTOR DRAWER (STRIPE / LINEAR STYLE) */
+.saas-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(3px);
+  display: flex;
+  justify-content: flex-end;
+  animation: saasFadeIn 0.16s ease-out;
+}
+
+.saas-drawer-panel {
+  width: 100%;
+  height: 100%;
+  background: var(--adm-bg-card, #ffffff);
+  color: var(--adm-text-primary, #0f172a);
+  border-left: 1px solid var(--adm-border, #e2e8f0);
+  box-shadow: -12px 0 36px rgba(15, 23, 42, 0.16);
+  display: flex;
+  flex-direction: column;
+  animation: saasSlideInRight 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-admin-theme="dark"] .saas-drawer-panel {
+  background: #0f172a;
+  border-left-color: #1e293b;
+  box-shadow: -12px 0 42px rgba(0, 0, 0, 0.6);
+}
+
+.saas-drawer-header {
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--adm-border, #e2e8f0);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.saas-drawer-head-left {
+  min-width: 0;
+  flex: 1;
+}
+
+.saas-drawer-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.saas-drawer-title {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--adm-text-primary, #0f172a);
+  line-height: 1.25;
+}
+
+.saas-drawer-subtitle {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: var(--adm-text-muted, #64748b);
+  line-height: 1.4;
+}
+
+.saas-drawer-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.saas-drawer-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--adm-border, #e2e8f0);
+  background: transparent;
+  color: var(--adm-text-muted, #64748b);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.saas-drawer-close:hover {
+  background: var(--adm-bg-muted, #f1f5f9);
+  color: var(--adm-text-primary, #0f172a);
+}
+
+.saas-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.saas-drawer-footer {
+  padding: 14px 22px;
+  border-top: 1px solid var(--adm-border, #e2e8f0);
+  background: var(--adm-bg-subtle, #f8fafc);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.saas-drawer-section {
+  background: var(--adm-bg-subtle, #f8fafc);
+  border: 1px solid var(--adm-border, #e2e8f0);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.saas-drawer-section-title {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--adm-text-muted, #64748b);
+  margin: 0 0 10px;
+}
+
+.saas-drawer-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.saas-drawer-kv-label {
+  font-size: 0.72rem;
+  color: var(--adm-text-muted, #64748b);
+  font-weight: 600;
+}
+
+.saas-drawer-kv-val {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--adm-text-primary, #0f172a);
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.saas-drawer-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.saas-drawer-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--adm-border, #e2e8f0);
+  background: var(--adm-bg-card, #ffffff);
+  color: var(--adm-text-primary, #0f172a);
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.12s ease;
+}
+
+.saas-drawer-action-btn:hover {
+  border-color: var(--saas-accent);
+  background: var(--saas-accent-soft);
+}
+
+.saas-drawer-action-btn.primary {
+  background: #4f46e5;
+  border-color: #4f46e5;
+  color: #ffffff;
+}
+
+.saas-drawer-action-btn.primary:hover {
+  background: #4338ca;
+}
+
+.saas-drawer-action-btn.emerald {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+}
+
+.saas-drawer-action-btn.emerald:hover {
+  background: #047857;
+}
+
+.saas-drawer-action-btn.danger {
+  color: #e11d48;
+  border-color: rgba(225, 29, 72, 0.28);
+  background: rgba(225, 29, 72, 0.05);
+}
+
+.saas-drawer-action-btn.danger:hover {
+  background: rgba(225, 29, 72, 0.12);
+  border-color: #e11d48;
+}
+
+/* 7. COMMAND-CENTER OVERVIEW PRIMITIVES (USED BY SALES, SUPER ADMIN, PORTAL) */
+.saas-page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+
+.saas-page-head h1 {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--saas-text);
+  line-height: 1.2;
+}
+
+.saas-page-head p {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+  color: var(--saas-text-muted);
+}
+
+.saas-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.saas-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.saas-kpi-card {
+  background: var(--saas-surface);
+  border: 1px solid var(--saas-border);
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease;
+}
+
+.saas-kpi-card:hover {
+  border-color: rgba(79, 70, 229, 0.45);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+  transform: translateY(-1px);
+}
+
+.saas-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.saas-kpi-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--saas-text-muted);
+  letter-spacing: 0.01em;
+}
+
+.saas-kpi-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.saas-kpi-val {
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--saas-text);
+  line-height: 1.15;
+}
+
+.saas-kpi-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.76rem;
+  color: var(--saas-text-muted);
+  margin-top: 2px;
+}
+
+.saas-split-2col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 18px;
+  margin-bottom: 20px;
+}
+
+.saas-card {
+  background: var(--saas-surface);
+  border: 1px solid var(--saas-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.saas-card-head {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--saas-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.saas-card-head h2,
+.saas-card-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--saas-text);
+}
+
+.saas-card-head-sub {
+  font-size: 0.76rem;
+  color: var(--saas-text-muted);
+  margin-top: 2px;
+}
+
+.saas-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: 1px solid var(--saas-border);
+  color: var(--saas-text-secondary);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.saas-link-btn:hover {
+  border-color: var(--saas-accent);
+  color: var(--saas-accent);
+  background: var(--saas-accent-soft);
+}
+
+.saas-queue-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.saas-queue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--adm-border-subtle, #f1f5f9);
+  background: transparent;
+  border-left: none;
+  border-right: none;
+  border-top: none;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.saas-queue-row:last-child {
+  border-bottom: none;
+}
+
+.saas-queue-row:hover {
+  background: var(--adm-bg-hover, #f8fafc);
+}
+
+.saas-queue-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.saas-queue-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.saas-queue-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--saas-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.saas-queue-desc {
+  font-size: 0.75rem;
+  color: var(--saas-text-muted);
+  margin-top: 1px;
+}
+
+.saas-queue-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.saas-count-pill {
+  font-size: 0.73rem;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 8. CUSTOMER PORTAL CLEAN 3-STEP SIMPLIFIED OVERVIEW */
+.cp-clean-home {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 1160px;
+  margin: 0 auto;
+}
+
+.cp-clean-alert-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  background: rgba(254, 243, 199, 0.55);
+}
+
+[data-admin-theme="dark"] .cp-clean-alert-strip {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.32);
+}
+
+.cp-clean-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.cp-clean-kpi-box {
+  background: var(--saas-surface);
+  border: 1px solid var(--saas-border);
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cp-clean-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--saas-text-muted);
+}
+
+.cp-clean-kpi-main {
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--saas-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-clean-kpi-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.76rem;
+  color: var(--saas-text-muted);
+  margin-top: 2px;
+}
+
+.cp-clean-steps-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  background: var(--saas-surface);
+  border: 1px solid var(--saas-border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.cp-step-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--saas-subtle);
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.cp-step-pill:hover {
+  border-color: var(--saas-border-strong);
+}
+
+.cp-step-pill.is-done {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.25);
+}
+
+.cp-step-pill.is-next {
+  background: rgba(79, 70, 229, 0.08);
+  border-color: rgba(79, 70, 229, 0.35);
+}
+
+.cp-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  flex-shrink: 0;
+  background: var(--saas-muted-bg);
+  color: var(--saas-text-secondary);
+}
+
+.cp-step-pill.is-done .cp-step-num {
+  background: #059669;
+  color: #ffffff;
+}
+
+.cp-step-pill.is-next .cp-step-num {
+  background: #4f46e5;
+  color: #ffffff;
+}
+
+/* 9. COMPACT DATE FILTER POPOVER IN SMARTTABLE */
+.am-st-date-popover-wrap {
+  position: relative;
+}
+
+.am-st-date-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 240px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--adm-bg-card, #ffffff);
+  border: 1px solid var(--adm-border, #e2e8f0);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+[data-admin-theme="dark"] .am-st-date-popover {
+  background: #111827;
+  border-color: #334155;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55);
+}
+
+.am-st-date-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+/* 10. COMPACT OVERVIEW TABLES & MARKETING CARD/BUTTON SYSTEM */
+.adm-theme-scope table.saas-compact-table {
+  min-width: 0 !important;
+  width: 100% !important;
+  table-layout: auto;
+}
+
+.adm-theme-scope table.saas-compact-table th,
+.adm-theme-scope table.saas-compact-table td {
+  padding: 10px 12px !important;
+}
+
+.adm-theme-scope .mkt-card {
+  background: var(--saas-surface);
+  border: 1px solid var(--saas-border);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.adm-theme-scope .mkt-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 8px;
+  border: 1px solid #4f46e5;
+  background: #4f46e5;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.adm-theme-scope .mkt-btn-primary:hover {
+  background: #4338ca;
+  border-color: #4338ca;
+}
+
+.adm-theme-scope .mkt-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--saas-border);
+  background: var(--saas-surface);
+  color: var(--saas-text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.adm-theme-scope .mkt-btn-secondary:hover {
+  border-color: var(--saas-border-strong);
+  background: var(--saas-subtle);
+  color: var(--saas-text);
+}
+
+.adm-theme-scope .mkt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.adm-theme-scope .mkt-badge-indigo {
+  background: rgba(79, 70, 229, 0.1);
+  color: #4f46e5;
+  border: 1px solid rgba(79, 70, 229, 0.22);
+}
+
+.adm-theme-scope .mkt-badge-emerald {
+  background: rgba(5, 150, 105, 0.1);
+  color: #059669;
+  border: 1px solid rgba(5, 150, 105, 0.25);
+}
+
+/* 11. ANIMATIONS & RESPONSIVE */
+@keyframes saasFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes saasSlideInRight {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+@media (max-width: 1080px) {
+  .saas-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .saas-split-2col {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .cp-clean-kpi-row,
+  .cp-clean-steps-bar {
+    grid-template-columns: 1fr;
+  }
+  .saas-kpi-strip {
+    grid-template-columns: 1fr;
+  }
+  .saas-drawer-kv-grid,
+  .saas-drawer-actions-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .saas-drawer-backdrop,
+  .saas-drawer-panel {
+    animation: none;
+  }
+}

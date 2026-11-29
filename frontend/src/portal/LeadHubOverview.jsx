@@ -907,493 +907,263 @@ export default function LeadHubOverview({
         </form>
       )}
 
-      {/* 1. Breadcrumbs & Title */}
-      <div className="overview-top-breadcrumb-bar">
-        <div className="breadcrumb-line">
-          <span className="crumb-root">Lead Hub</span>
-          <span className="crumb-slash">/</span>
-          <span className="crumb-current">Overview</span>
-        </div>
-        <div className="live-pipeline-active-badge">
-          <span className="pulse-emerald-dot"></span> Live Pipeline Active
-        </div>
-      </div>
-
-      <div className="overview-title-block" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
+      {/* 1. CALM HEADER + PRIMARY ACTIONS */}
+      <div className="saas-page-head" style={{ marginBottom: 18 }}>
         <div>
-          <h1>Workspace Overview</h1>
-          <p className="overview-desc-lead">
-            Schedule delivery days, track verified buyer enquiries, and manage your daily pacing budget.
+          <h1>Welcome, {customer?.companyName || customer?.contactPerson || 'Workspace'}</h1>
+          <p>
+            Manage your wallet, book delivery days (Tomorrow onwards), and call your buyer leads.
           </p>
         </div>
 
-        {/* Right side top: Growth Wallet Card & First-Payment CTA (if unpaid) */}
-        <div className="overview-header-actions-cluster" style={{ display: 'inline-flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginLeft: 'auto', maxWidth: '100%' }}>
-          {/* 1. GROWTH WALLET Card */}
-          <div
-            className="header-ad-wallet-card"
-            title="Growth Wallet Balance"
+        <div className="saas-page-actions">
+          <button
+            type="button"
             onClick={onOpenAddFunds}
+            className="saas-drawer-action-btn"
+            style={{ padding: '9px 14px' }}
           >
-            <div className="header-wallet-icon-box">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />
-                <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
-              </svg>
-            </div>
-            <div className="header-wallet-text-col">
-              <span className="header-wallet-tag">GROWTH WALLET</span>
-              <strong className="header-wallet-val">{currencySymbol}{walletBalance.toFixed(0)}</strong>
-            </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenAddFunds();
-              }}
-              className="btn-header-topup-exact"
-            >
-              + Top Up
-            </button>
-          </div>
+            + Add Balance ({currencySymbol}{walletBalance.toFixed(0)})
+          </button>
 
-          {/* 2. Activate Wallet CTA (Only shown when initial payment is still pending) */}
-          {!isPaymentDone && onOpenCompleteRegistration && (
+          {customer.adCampaignActive ? (
             <button
               type="button"
-              onClick={onOpenCompleteRegistration}
-              className="header-complete-reg-exact"
-              title="Fund wallet to activate lead delivery"
+              className="saas-drawer-action-btn danger"
+              style={{ padding: '9px 15px' }}
+              onClick={() => onToggleCampaign && onToggleCampaign(false)}
             >
-              <span style={{ width: 22, height: 22, borderRadius: '50%', background: 'rgba(255, 255, 255, 0.28)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#ffffff', boxShadow: '0 0 6px #ffffff' }} />
-              </span>
-              <span className="header-reg-text">Fund &amp; Activate Delivery</span>
+              Pause Delivery
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="saas-drawer-action-btn primary"
+              style={{ padding: '9px 16px' }}
+              onClick={() => onToggleCampaign && onToggleCampaign(true)}
+            >
+              {isTodayBooked ? 'Resume Today (₹0)' : isTomorrowBooked ? '+ Book Another Day' : `Book Tomorrow (${currencySymbol}${dailySpend})`}
             </button>
           )}
         </div>
       </div>
 
-        {/* 3. Lead Delivery & Pacing Control */}
-      <div className="pacing-control-master-card">
-        {/* Master Top Header */}
-        <div className="pacing-master-header-exact">
-          <div className="pacing-master-left-group">
-            {/* Dark Slate Square Icon Box with Pause / Play */}
-            <div className={`pacing-status-icon-box ${customer.adCampaignActive ? 'is-live' : 'is-paused'}`}>
-              {customer.adCampaignActive ? (
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polygon points="5 3 19 12 5 21 5 3" fill="#ffffff" />
-                </svg>
-              ) : (
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="6" y="4" width="4" height="16" fill="#ffffff" rx="1" />
-                  <rect x="14" y="4" width="4" height="16" fill="#ffffff" rx="1" />
-                </svg>
-              )}
-            </div>
-
-            <div className="pacing-master-title-stack">
-              <div className="pacing-title-line-exact">
-                <h2>Lead Delivery &amp; Pacing Control</h2>
-                <span className={`badge-marketing-pill-exact ${customer.adCampaignActive ? 'live' : 'off'}`}>
-                  {customer.adCampaignActive ? (
-                    <>
-                      <span className="live-dot-pulse"></span>
-                      <span>LEAD DELIVERY IS LIVE</span>
-                    </>
-                  ) : (
-                    <>
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
-                        <rect x="5" y="4" width="4" height="16" rx="1" />
-                        <rect x="15" y="4" width="4" height="16" rx="1" />
-                      </svg>
-                      <span>LEAD DELIVERY IS OFF</span>
-                    </>
-                  )}
-                </span>
+      {/* 2. GUIDED 3-STEP CHECKLIST (Only shown until profile + balance + 1 booked day are ready) */}
+      {(!profEval.isComplete || (spendableBalance < dailySpend && !isTodayBooked && !isTomorrowBooked) || (!isTodayBooked && !isTomorrowBooked && totalBookedCount === 0)) && (
+        <div className="cp-clean-steps-bar" style={{ marginBottom: 18 }}>
+          <button
+            type="button"
+            className={`cp-step-pill ${profEval.isComplete ? 'is-done' : 'is-next'}`}
+            onClick={() => onNavigate && onNavigate('profile')}
+          >
+            <span className="cp-step-num">{profEval.isComplete ? '✓' : '1'}</span>
+            <div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--saas-text)' }}>Business Profile</div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--saas-text-muted)' }}>
+                {profEval.isComplete ? 'Complete' : `${profEval.kycPercent}% done — finish above`}
               </div>
-              <p className="pacing-master-subtitle-exact">
-                Pre-book your active days in advance (starting from <strong>Tomorrow, {tomorrowDisplayLabel}</strong>) so our team prepares your strategy &amp; creatives ahead of launch. Daily pacing of <strong>{currencySymbol}{dailySpend}</strong> is deducted on booking.
-              </p>
             </div>
-          </div>
+          </button>
 
-          {/* Right: DELIVERY STATUS Paused (Off) + Start / Stop Action Button */}
-          <div className="pacing-status-toggle-cluster">
-            <div
-              className="pacing-status-text-stack"
-              onClick={() => onToggleCampaign && onToggleCampaign(!customer.adCampaignActive)}
-              style={{ cursor: 'pointer' }}
-              title={customer.adCampaignActive ? 'Click to Pause Lead Delivery' : 'Click to Activate Lead Delivery'}
-            >
-              <span className="pacing-status-mini-label">DELIVERY STATUS</span>
-              <strong
-                className="pacing-status-state-text"
-                style={{
-                  color: customer.adCampaignActive ? '#059669' : '#64748b',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  justifyContent: 'flex-end',
-                }}
-              >
-                <span
-                  style={{
-                    width: '8px',
-                    height: '8px',
-                    borderRadius: '50%',
-                    background: customer.adCampaignActive ? '#10b981' : '#94a3b8',
-                    display: 'inline-block',
-                    boxShadow: customer.adCampaignActive ? '0 0 8px #10b981' : 'none',
-                  }}
-                />
-                {customer.adCampaignActive
-                  ? 'Running (Active)'
+          <button
+            type="button"
+            className={`cp-step-pill ${spendableBalance >= dailySpend || totalBookedCount > 0 ? 'is-done' : profEval.isComplete ? 'is-next' : ''}`}
+            onClick={onOpenAddFunds}
+          >
+            <span className="cp-step-num">{spendableBalance >= dailySpend || totalBookedCount > 0 ? '✓' : '2'}</span>
+            <div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--saas-text)' }}>Wallet Balance</div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--saas-text-muted)' }}>
+                {promoBalance >= dailySpend
+                  ? `${currencySymbol}${promoBalance.toFixed(0)} free trial ready`
+                  : spendableBalance >= dailySpend
+                    ? `${fundedRunwayDays} ${fundedRunwayDays === 1 ? 'day' : 'days'} funded`
+                    : `Add ${currencySymbol}${dailySpend} to start`}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className={`cp-step-pill ${isTodayBooked || isTomorrowBooked || totalBookedCount > 0 ? 'is-done' : profEval.isComplete && spendableBalance >= dailySpend ? 'is-next' : ''}`}
+            onClick={() => onToggleCampaign && onToggleCampaign(true)}
+          >
+            <span className="cp-step-num">{isTodayBooked || isTomorrowBooked || totalBookedCount > 0 ? '✓' : '3'}</span>
+            <div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--saas-text)' }}>Pick Delivery Day</div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--saas-text-muted)' }}>
+                {isTomorrowBooked
+                  ? `Tomorrow (${tomorrowDisplayLabel}) booked`
                   : isTodayBooked
-                    ? 'Paused (Today Paid ✓)'
-                    : isTomorrowBooked
-                      ? `Booked for Tomorrow (${tomorrowDisplayLabel}) ✓`
-                      : 'Advance Booking Open'}
-              </strong>
-              {!customer.adCampaignActive && isTodayBooked ? (
-                <span
-                  style={{ fontSize: '0.70rem', color: '#059669', fontWeight: 800, marginTop: 2 }}
-                  title="Today's delivery was already paid — resume anytime for free"
-                >
-                  ✓ {currencySymbol}0 to Resume Today
-                </span>
-              ) : !customer.adCampaignActive && isTomorrowBooked ? (
-                <span
-                  style={{ fontSize: '0.70rem', color: '#4f46e5', fontWeight: 800, marginTop: 2 }}
-                  title="Strategy & creative preparation in progress for Tomorrow"
-                >
-                  🎯 Strategy &amp; Creative Prep in Progress
-                </span>
-              ) : !customer.adCampaignActive && spendableBalance < dailySpend ? (
-                <span
-                  style={{ fontSize: '0.70rem', color: '#e11d48', fontWeight: 800, marginTop: 2, cursor: 'pointer', textDecoration: 'underline' }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (onOpenAddFunds) onOpenAddFunds();
-                  }}
-                  title="Click to Top Up Wallet"
-                >
-                  ⚠️ Top Up {currencySymbol}{dailySpend} to Book Tomorrow
-                </span>
-              ) : null}
+                    ? 'Today booked'
+                    : `Book ${tomorrowDisplayLabel} below`}
+              </div>
             </div>
-
-            {/* Single Action Button: Resume/Stop when Today is pre-booked, or Book Next Day in advance */}
-            <div className="pacing-start-stop-single-button">
-              {customer.adCampaignActive ? (
-                <button
-                  type="button"
-                  className="btn-proper-pacing-stop is-active"
-                  onClick={() => onToggleCampaign && onToggleCampaign(false)}
-                  title="Click to Pause Lead Delivery"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                    <rect x="4" y="4" width="16" height="16" rx="2" />
-                  </svg>
-                  <span>Stop</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn-proper-pacing-start is-active"
-                  onClick={() => onToggleCampaign && onToggleCampaign(true)}
-                  title={
-                    isTodayBooked
-                      ? `Resume today's already-paid delivery (${currencySymbol}0)`
-                      : `Pre-book next available day in advance (${currencySymbol}${dailySpend})`
-                  }
-                >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-                    <polygon points="5 3 19 12 5 21 5 3" />
-                  </svg>
-                  <span>{isTodayBooked ? 'Resume' : isTomorrowBooked ? '+ Next Day' : 'Book Tomorrow'}</span>
-                </button>
-              )}
-            </div>
-          </div>
+          </button>
         </div>
+      )}
 
-        {/* 3 Metric Cards Grid (Daily Growth Budget, Active Schedule, Current Wallet) */}
-        <div className="pacing-three-cards-grid">
-          {/* Card 1: DAILY GROWTH BUDGET */}
-          <div className="pacing-metric-card-exact">
-            <div className="pacing-card-top-row">
-              <div className="pacing-card-label-with-icon">
-                <span className="pacing-icon-dollar">{currencySymbol}</span>
-                <span className="pacing-card-exact-label">DAILY GROWTH BUDGET</span>
-              </div>
-              <button
-                type="button"
-                onClick={onOpenSetDailyLimit}
-                className="btn-pacing-link-purple"
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
-                  <path d="M12 20h9"/>
-                  <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
-                </svg>
-                <span>Set Amount</span>
-              </button>
-            </div>
-
-            <div className="pacing-card-main-val-row">
-              <div className="pacing-val-with-unit">
-                <strong className="pacing-big-amount">{currencySymbol}{dailySpend}</strong>
-                <span className="pacing-unit-sub">/ active day</span>
-              </div>
-              <span className="pacing-meta-verified-pill">Verified Active</span>
-            </div>
-
-            <div className="pacing-card-footer-line">
-              <span>Pacing auto-managed</span>
-            </div>
+      {/* 3. SINGLE UNIFIED 4-KPI OVERVIEW STRIP (Zero duplicate wallet/budget cards) */}
+      <div className="saas-kpi-strip" style={{ marginBottom: 20 }}>
+        {/* KPI 1: Wallet Balance */}
+        <button type="button" className="saas-kpi-card" onClick={onOpenAddFunds}>
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Wallet Balance</span>
+            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#4f46e5' }}>+ Top Up</span>
           </div>
-
-          {/* Card 2: ACTIVE SCHEDULE */}
-          <div className="pacing-metric-card-exact">
-            <div className="pacing-card-top-row">
-              <div className="pacing-card-label-with-icon">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0ea5e9" strokeWidth="2.3">
-                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
-                  <line x1="16" y1="2" x2="16" y2="6"/>
-                  <line x1="8" y1="2" x2="8" y2="6"/>
-                  <line x1="3" y1="10" x2="21" y2="10"/>
-                </svg>
-                <span className="pacing-card-exact-label">ACTIVE SCHEDULE</span>
-              </div>
-            </div>
-
-            <div className="pacing-card-main-val-row">
-              <strong className="pacing-big-amount">{effectiveActiveCount} of 7 Days Scheduled</strong>
-            </div>
-
-            <div className="pacing-card-footer-between">
-              <span>Weekly pacing: <strong>{currencySymbol}{weeklyPacing.toLocaleString(savedCurrency === 'INR' ? 'en-IN' : 'en-US')}</strong></span>
-              <span className={`pacing-days-badge ${totalBookedCount > 0 ? 'tone-emerald' : 'tone-neutral'}`} style={{ background: totalBookedCount > 0 ? '#ecfdf5' : '#f8fafc', color: totalBookedCount > 0 ? '#047857' : '#64748b', fontWeight: 800 }}>
-                {totalBookedCount > 0 ? `🎯 ${totalBookedCount}d Paid` : `${effectiveActiveCount}d Funded`}
+          <div className="saas-kpi-val">
+            {currencySymbol}{walletBalance.toFixed(0)}
+          </div>
+          <div className="saas-kpi-meta">
+            {promoBalance > 0 ? (
+              <span style={{ color: '#059669', fontWeight: 700 }}>
+                +{currencySymbol}{promoBalance.toFixed(0)} Free Trial{promoExpiresLabel ? ` (Exp ${promoExpiresLabel})` : ''}
               </span>
-            </div>
+            ) : spendableBalance < dailySpend && !isTodayBooked ? (
+              <span style={{ color: '#e11d48', fontWeight: 700 }}>Needs top up ({currencySymbol}{dailySpend}/day)</span>
+            ) : (
+              <span>{fundedRunwayDays} extra {fundedRunwayDays === 1 ? 'day' : 'days'} funded</span>
+            )}
           </div>
+        </button>
 
-          {/* Card 3: CURRENT WALLET */}
-          <div className="pacing-metric-card-exact">
-            <div className="pacing-card-top-row">
-              <div className="pacing-card-label-with-icon">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.3">
-                  <rect x="2" y="5" width="20" height="14" rx="2"/>
-                  <line x1="2" y1="10" x2="22" y2="10"/>
-                </svg>
-                <span className="pacing-card-exact-label">CURRENT WALLET</span>
-              </div>
-              <button
-                type="button"
-                onClick={onOpenAddFunds}
-                className="btn-pacing-link-purple"
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <line x1="12" y1="5" x2="12" y2="19" />
-                  <line x1="5" y1="12" x2="19" y2="12" />
-                </svg>
-                <span>Top Up</span>
-              </button>
-            </div>
-
-            <div className="pacing-card-main-val-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <strong className="pacing-big-amount">{currencySymbol}{walletBalance.toFixed(0)}</strong>
-              {promoBalance > 0 && (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    background: 'rgba(22, 163, 74, 0.14)',
-                    border: '1px solid rgba(34, 197, 94, 0.45)',
-                    color: '#15803d',
-                    fontSize: '0.76rem',
-                    fontWeight: 800,
-                    padding: '4px 10px',
-                    borderRadius: 999,
-                  }}
-                  title="Promotional lead credit (non-withdrawable cash). Consumed automatically when booking Tomorrow."
-                >
-                  + {currencySymbol}{promoBalance.toFixed(0)} Free Trial Pass{promoExpiresLabel ? ` (Exp ${promoExpiresLabel})` : ''}
-                </span>
-              )}
-            </div>
-
-            <div className="pacing-card-footer-between">
-              <span>
-                Extra Runway:{' '}
-                <strong className={!isTodayBooked && spendableBalance < dailySpend ? 'text-red-alert' : ''}>
-                  {fundedRunwayDays} {fundedRunwayDays === 1 ? 'day' : 'days'} funded
-                </strong>
-              </span>
-              {promoBalance >= dailySpend ? (
-                <span style={{ color: '#059669', fontWeight: 800 }}>● Free Trial Credit Ready — Book Tomorrow</span>
-              ) : isTodayBooked && spendableBalance < dailySpend ? (
-                <span style={{ color: '#047857', fontWeight: 800 }}>✓ Today Paid • Top Up for Future Days</span>
-              ) : spendableBalance < dailySpend ? (
-                <span className="text-red-alert" style={{ fontWeight: 800 }}>● Balance is Low (Needs Top Up)</span>
-              ) : customer.adCampaignActive ? (
-                <span style={{ color: '#047857', fontWeight: 800 }}>● {fundedRunwayDays}d Extra Funded</span>
-              ) : (
-                <span style={{ color: '#0284c7', fontWeight: 800 }}>● Ready to Book Tomorrow</span>
-              )}
-            </div>
+        {/* KPI 2: Daily Budget */}
+        <button type="button" className="saas-kpi-card" onClick={onOpenSetDailyLimit}>
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Daily Budget</span>
+            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#4f46e5' }}>Change</span>
           </div>
-        </div>
+          <div className="saas-kpi-val">
+            {currencySymbol}{dailySpend}
+            <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--saas-text-muted)', marginLeft: 3 }}>/day</span>
+          </div>
+          <div className="saas-kpi-meta">
+            <span>Charged only on booked days</span>
+          </div>
+        </button>
 
-        {/* Day Selection Engine: SELECT ACTIVE DELIVERY DAYS */}
-        <div className="select-marketing-days-engine">
+        {/* KPI 3: Delivery Status */}
+        <button
+          type="button"
+          className="saas-kpi-card"
+          onClick={() => onToggleCampaign && onToggleCampaign(!customer.adCampaignActive)}
+        >
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Lead Delivery</span>
+            <span
+              style={{
+                fontSize: '0.7rem',
+                fontWeight: 800,
+                padding: '2px 8px',
+                borderRadius: 999,
+                background: customer.adCampaignActive
+                  ? 'rgba(5, 150, 105, 0.12)'
+                  : isTomorrowBooked
+                    ? 'rgba(79, 70, 229, 0.12)'
+                    : 'var(--saas-muted-bg)',
+                color: customer.adCampaignActive
+                  ? '#059669'
+                  : isTomorrowBooked
+                    ? '#4f46e5'
+                    : 'var(--saas-text-muted)',
+              }}
+            >
+              {customer.adCampaignActive ? 'Live' : isTomorrowBooked ? 'Tomorrow Set' : 'Off'}
+            </span>
+          </div>
+          <div className="saas-kpi-val">
+            {effectiveActiveCount} / 7 Days
+          </div>
+          <div className="saas-kpi-meta">
+            <span>
+              {totalBookedCount > 0 ? `${totalBookedCount} paid & locked` : 'Tap any day below to book'}
+            </span>
+          </div>
+        </button>
+
+        {/* KPI 4: Buyer Leads */}
+        <button type="button" className="saas-kpi-card" onClick={() => onNavigate('leads')}>
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Buyer Leads</span>
+            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#4f46e5' }}>View all →</span>
+          </div>
+          <div className="saas-kpi-val">
+            {totalLeadsCount.toLocaleString('en-IN')}
+          </div>
+          <div className="saas-kpi-meta">
+            <span style={{ color: unreadEnquiriesCount > 0 ? '#d97706' : '#059669', fontWeight: 700 }}>
+              {unreadEnquiriesCount > 0 ? `${unreadEnquiriesCount} unread` : `${responseRatePct}% contacted`}
+            </span>
+            <span>+{todayLeadsCount} today</span>
+          </div>
+        </button>
+      </div>
+
+      {/* 4. CLEAN DELIVERY SCHEDULE CALENDAR */}
+      <div className="pacing-control-master-card" style={{ padding: '18px 20px' }}>
+        <div className="select-marketing-days-engine" style={{ marginTop: 0, paddingTop: 0, borderTop: 'none' }}>
           <div className="engine-header-row">
-            <div className="engine-title-with-icon">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6366f1" strokeWidth="2.3">
-                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
-                <line x1="16" y1="2" x2="16" y2="6"/>
-                <line x1="8" y1="2" x2="8" y2="6"/>
-                <line x1="3" y1="10" x2="21" y2="10"/>
-              </svg>
-              <span className="engine-title-text">
-                SELECT DELIVERY DAYS ({effectiveActiveCount} OF 7 DAYS SCHEDULED
-                {totalBookedCount > 0 ? ` • ${totalBookedCount} PAID` : ''})
+            <div className="engine-title-with-icon" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <span className="engine-title-text" style={{ fontSize: '0.95rem', textTransform: 'none', letterSpacing: '-0.01em' }}>
+                Book Your Lead Days
+              </span>
+              <span style={{ fontSize: '0.78rem', color: 'var(--saas-text-muted)', fontWeight: 500 }}>
+                Book 1 day in advance ({tomorrowDisplayLabel} onwards)
               </span>
               {remainingFundedSlots > 0 ? (
                 <span className="engine-booked-highlight-pill tone-blue" style={{
-                  background: '#eff6ff',
-                  color: '#1d4ed8',
-                  border: '1px solid #bfdbfe',
+                  background: 'rgba(79, 70, 229, 0.1)',
+                  color: '#4f46e5',
+                  border: '1px solid rgba(79, 70, 229, 0.25)',
                   borderRadius: '9999px',
-                  padding: '3px 10px',
-                  fontSize: '0.74rem',
-                  fontWeight: 800,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  marginLeft: '8px'
+                  padding: '2px 10px',
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
                 }}>
-                  ✨ {remainingFundedSlots} Funded {remainingFundedSlots === 1 ? 'Day' : 'Days'} Ready to Pick
+                  {remainingFundedSlots} {remainingFundedSlots === 1 ? 'day' : 'days'} ready to book
                 </span>
-              ) : isTodayBooked && fundedRunwayDays === 0 ? (
-                <span
-                  className="engine-booked-highlight-pill tone-emerald"
-                  style={{
-                    background: '#ecfdf5',
-                    color: '#047857',
-                    border: '1px solid #10b981',
-                    borderRadius: '9999px',
-                    padding: '3px 10px',
-                    fontSize: '0.74rem',
-                    fontWeight: 800,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    marginLeft: '8px',
-                    cursor: 'pointer',
-                  }}
+              ) : fundedRunwayDays === 0 && !isTodayBooked ? (
+                <button
+                  type="button"
                   onClick={onOpenAddFunds}
-                  title="Today is paid! Click to add balance if you want to schedule extra upcoming days."
-                >
-                  ✓ Today Paid • + Top Up {currencySymbol}{dailySpend}/day for Extra Days
-                </span>
-              ) : fundedRunwayDays === 0 ? (
-                <span
-                  className="engine-booked-highlight-pill tone-rose"
                   style={{
-                    background: '#fff1f2',
+                    background: 'rgba(225, 29, 72, 0.08)',
                     color: '#e11d48',
-                    border: '1px solid #fda4af',
+                    border: '1px solid rgba(225, 29, 72, 0.28)',
                     borderRadius: '9999px',
-                    padding: '3px 10px',
-                    fontSize: '0.74rem',
-                    fontWeight: 800,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    marginLeft: '8px',
+                    padding: '2px 10px',
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
                     cursor: 'pointer',
                   }}
-                  onClick={onOpenAddFunds}
-                  title="Top up your Growth Wallet to unlock scheduling"
                 >
-                  🔒 Top Up {currencySymbol}{dailySpend}/day to Unlock Days
-                </span>
-              ) : (
-                <span className="engine-booked-highlight-pill tone-emerald" style={{
-                  background: '#ecfdf5',
-                  color: '#047857',
-                  border: '1px solid #10b981',
-                  borderRadius: '9999px',
-                  padding: '3px 10px',
-                  fontSize: '0.74rem',
-                  fontWeight: 800,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  marginLeft: '8px',
-                }}>
-                  ✓ All {fundedRunwayDays} Funded {fundedRunwayDays === 1 ? 'Day' : 'Days'} Scheduled
-                </span>
-              )}
+                  Top up {currencySymbol}{dailySpend} to unlock days
+                </button>
+              ) : null}
             </div>
 
             <div className="engine-preset-buttons-row">
-              {/* All 7 Days */}
               <button
                 type="button"
                 className={`btn-preset-chip ${effectiveActiveCount === 7 ? 'active-purple' : ''}`}
                 onClick={() => handleSelectPresetDays('all')}
               >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
-                  <line x1="16" y1="2" x2="16" y2="6"/>
-                  <line x1="8" y1="2" x2="8" y2="6"/>
-                  <line x1="3" y1="10" x2="21" y2="10"/>
-                </svg>
-                <span>All 7 Days</span>
-                {fundedRunwayDays < 6 && (
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2.4">
-                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                  </svg>
-                )}
+                All 7 Days
               </button>
-
-              {/* Mon - Fri (5 Days) */}
               <button
                 type="button"
                 className={`btn-preset-chip ${effectiveActiveCount === 5 && !effectiveWeekDaysSet.has('SAT') && !effectiveWeekDaysSet.has('SUN') ? 'active-purple' : ''}`}
                 onClick={() => handleSelectPresetDays('weekdays')}
               >
-                <span>Mon - Fri</span>
-                {fundedRunwayDays < 4 && (
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2.4">
-                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                  </svg>
-                )}
+                Mon–Fri
               </button>
-
-              {/* Sat - Sun (Weekends) */}
               <button
                 type="button"
                 className={`btn-preset-chip ${effectiveActiveCount === 2 && effectiveWeekDaysSet.has('SAT') && effectiveWeekDaysSet.has('SUN') ? 'active-purple' : ''}`}
                 onClick={() => handleSelectPresetDays('weekends')}
               >
-                <span>Sat - Sun</span>
-                {fundedRunwayDays < 2 && (
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2.4">
-                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                  </svg>
-                )}
+                Sat–Sun
               </button>
-
-              {/* Clear */}
               <button
                 type="button"
                 className="btn-preset-chip clear"
@@ -1404,34 +1174,25 @@ export default function LeadHubOverview({
             </div>
           </div>
 
-          {/* Real-Time Weekly Calendar Navigation Toolbar */}
+          {/* Week Switcher */}
           <div className="engine-week-calendar-toolbar">
             <div className="week-nav-left-group">
               <button
                 type="button"
                 className="btn-week-step-nav"
                 onClick={() => setWeekOffset((prev) => prev - 1)}
-                title="View Previous Week"
               >
-                ‹ Prev Week
+                ‹ Prev
               </button>
               <div className="week-range-indicator-badge">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#4f46e5" strokeWidth="2.4">
-                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
-                  <line x1="16" y1="2" x2="16" y2="6"/>
-                  <line x1="8" y1="2" x2="8" y2="6"/>
-                  <line x1="3" y1="10" x2="21" y2="10"/>
-                </svg>
-                <span className="week-range-text">Week of {weekRangeStr}</span>
-                {weekOffset === 0 ? (
-                  <span className="live-week-pill">● Current Week (IST)</span>
-                ) : (
+                <span className="week-range-text">{weekRangeStr}</span>
+                {weekOffset !== 0 && (
                   <button
                     type="button"
                     className="btn-jump-current-week"
                     onClick={() => setWeekOffset(0)}
                   >
-                    Jump to Current Week ↺
+                    This Week
                   </button>
                 )}
               </div>
@@ -1439,14 +1200,13 @@ export default function LeadHubOverview({
                 type="button"
                 className="btn-week-step-nav"
                 onClick={() => setWeekOffset((prev) => prev + 1)}
-                title="View Next Week"
               >
-                Next Week ›
+                Next ›
               </button>
             </div>
 
-            <div className="week-timezone-badge" title="Dynamic real calendar dates computed in Asia/Kolkata">
-              <span>Timezone: Asia/Kolkata</span>
+            <div className="week-timezone-badge">
+              <span>IST (India)</span>
             </div>
           </div>
 
@@ -1467,45 +1227,28 @@ export default function LeadHubOverview({
                   className={`seven-day-card-exact ${isBooked ? 'is-ad-booked is-selected' : isSelected ? 'is-selected' : 'is-unselected'} ${d.isToday ? 'is-today' : ''}`}
                   style={
                     isPastUnbooked
-                      ? { opacity: 0.52, cursor: 'not-allowed', filter: 'grayscale(0.35)' }
+                      ? { opacity: 0.48, cursor: 'not-allowed', filter: 'grayscale(0.35)' }
                       : isTodayUnbooked
-                        ? { opacity: 0.78, borderStyle: 'dashed' }
+                        ? { opacity: 0.76, borderStyle: 'dashed' }
                         : undefined
                   }
                   onClick={() => {
                     if (!isPastUnbooked) toggleDay(d);
                   }}
-                  title={
-                    isBooked
-                      ? `${d.label} (${d.dateFormatted}): Already paid & booked`
-                      : isPastUnbooked
-                        ? `${d.label} (${d.dateFormatted}): Past date has ended`
-                        : isTodayUnbooked
-                          ? `Same-day booking closed (Strategy & Creative Prep) — book Tomorrow (${tomorrowDisplayLabel}) onwards`
-                          : isSelected
-                            ? `Click to unschedule ${d.label} (${d.dateFormatted})`
-                            : canSelectWithWallet
-                              ? `Click to pre-book ${d.label} (${d.dateFormatted}) in advance`
-                              : `Locked — Top up ${currencySymbol}${dailySpend} to pre-book ${d.label} (${d.dateFormatted})`
-                  }
                 >
-                  {/* Floating badge */}
                   {d.isToday && (
                     <span className="today-floating-pill">
-                      {isBooked ? 'Today Live' : 'Prep Day'}
+                      {isBooked ? 'Today' : 'Closed'}
                     </span>
                   )}
                   {!d.isToday && isTomorrowUnbooked && (
                     <span className="today-floating-pill" style={{ background: '#4f46e5' }}>
-                      Next Slot
+                      Tomorrow
                     </span>
                   )}
                   {isBooked && (
                     <span className="ad-booked-floating-badge">
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" style={{ marginRight: '2px' }}>
-                        <polyline points="20 6 9 17 4 12" />
-                      </svg>
-                      {d.isPast ? 'Delivered' : 'Paid'}
+                      {d.isPast ? 'Done' : 'Paid'}
                     </span>
                   )}
 
@@ -1513,239 +1256,57 @@ export default function LeadHubOverview({
                   <div className="day-calendar-date">{d.dateFormatted}</div>
                   <div className="day-sub-label">{d.label}</div>
 
-                  {/* Price tag */}
                   <div className={`day-price-badge ${isBooked ? 'booked' : isSelected ? 'selected' : 'unselected'}`}>
                     {isPastUnbooked || isTodayUnbooked ? '—' : `${currencySymbol}${dailySpend}`}
                   </div>
 
                   {isBooked ? (
                     <div className="day-status-micro-text booked">
-                      {d.isPast ? '✓ DELIVERED' : '🔒 PAID & BOOKED'}
+                      {d.isPast ? 'Delivered' : 'Booked'}
                     </div>
                   ) : isPastUnbooked ? (
-                    <div className="day-status-micro-text available">
-                      ENDED
-                    </div>
+                    <div className="day-status-micro-text available">Ended</div>
                   ) : isTodayUnbooked ? (
-                    <div className="day-status-micro-text available" style={{ fontWeight: 800 }}>
-                      ⏳ BOOK TOMORROW
-                    </div>
+                    <div className="day-status-micro-text available">Pick Tomorrow</div>
                   ) : isSelected ? (
-                    <div className="day-status-micro-text selected">✓ SCHEDULED</div>
+                    <div className="day-status-micro-text selected">Selected</div>
                   ) : canSelectWithWallet ? (
-                    <div className="day-status-micro-text tone-advance" style={{ color: '#4f46e5', fontWeight: 800 }}>
-                      + BOOK IN ADVANCE
+                    <div className="day-status-micro-text tone-advance" style={{ color: '#4f46e5', fontWeight: 700 }}>
+                      + Book Day
                     </div>
                   ) : (
-                    <div className="day-status-micro-text tone-topup" style={{ color: '#d97706', fontWeight: 800 }}>
-                      🔒 TOP UP {currencySymbol}{dailySpend}
+                    <div className="day-status-micro-text tone-topup" style={{ color: '#d97706', fontWeight: 700 }}>
+                      Top up {currencySymbol}{dailySpend}
                     </div>
                   )}
-
-                  {/* Bottom Status Wrap */}
-                  <div className="day-bottom-status-wrap">
-                    {isBooked ? (
-                      <div className="day-check-circle is-booked-lock-pill" style={{ background: '#059669', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '3px', padding: '0 6px', width: 'auto', minWidth: '38px', borderRadius: '9999px', height: '22px' }} title={`${d.label} (${d.dateFormatted}) is paid & locked`}>
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="3">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                        <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.6">
-                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                          <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                        </svg>
-                      </div>
-                    ) : isPastUnbooked || isTodayUnbooked ? (
-                      <div className="day-lock-icon" style={{ opacity: 0.65 }} title={isTodayUnbooked ? 'Same-day closed — book Tomorrow onwards' : 'Past calendar day'}>
-                        <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#94a3b8' }}>{d.isPast ? '—' : '⏳'}</span>
-                      </div>
-                    ) : isSelected ? (
-                      <div className="day-check-circle" title={`Click to unschedule ${d.label} (${d.dateFormatted})`}>
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                      </div>
-                    ) : canSelectWithWallet ? (
-                      <div
-                        className="day-lock-icon is-selectable"
-                        style={{ borderColor: '#818cf8', background: '#eef2ff', color: '#4f46e5', width: 22, height: 22, borderRadius: '50%', border: '1px solid #818cf8' }}
-                        title={`Click to pre-book ${d.label} (${d.dateFormatted})`}
-                      >
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round">
-                          <line x1="12" y1="5" x2="12" y2="19" />
-                          <line x1="5" y1="12" x2="19" y2="12" />
-                        </svg>
-                      </div>
-                    ) : (
-                      <div className="day-lock-icon" title={`Top up ${currencySymbol}${dailySpend} to unlock ${d.label}`}>
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" strokeWidth="2.3">
-                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                          <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                        </svg>
-                      </div>
-                    )}
-                  </div>
                 </div>
               );
             })}
           </div>
-
-          {/* Schedule Status & Budget Action Box */}
-          <div className="today-campaign-bottom-bar-exact">
-            <div className="today-status-info-left">
-              <span className="today-day-prefix">Schedule ({currentTodayItem.label}):</span>
-              <span className={`today-campaign-state ${isMarketingLiveToday || isTomorrowBooked ? 'state-live' : 'state-off'}`}>
-                <span className="bullet-dot">●</span>
-                {isMarketingLiveToday
-                  ? (isTodayBooked
-                    ? `Lead Delivery is LIVE (Today's ${currencySymbol}${dailySpend} Paid & Booked ✓)`
-                    : 'Lead Delivery is LIVE (Active Schedule)')
-                  : isTodayBooked
-                    ? `Lead Delivery is PAUSED by You — Today is Already Paid ✓ (Click Resume Above for ${currencySymbol}0)`
-                    : isTomorrowBooked
-                      ? `Tomorrow (${tomorrowDisplayLabel}) is PAID & BOOKED ✓ — Strategy & Creative Prep Underway Today`
-                      : walletBalance < dailySpend
-                        ? `Advance Booking Open — Top Up ${currencySymbol}${dailySpend} to Pre-Book Tomorrow (${tomorrowDisplayLabel})`
-                        : `Wallet Funded — Select Tomorrow (${tomorrowDisplayLabel}) Above to Pre-Book Delivery`}
-              </span>
-              {isTodayBooked && (
-                <span className="pill-ad-booked-badge">
-                  {customer.adCampaignActive ? '🎯 Paid & Delivering' : '✓ Today Paid'}
-                </span>
-              )}
-              {fundedRunwayDays > 0 && !isTodayBooked && (
-                <span className="pill-ad-booked-badge">
-                  ✓ {fundedRunwayDays} {fundedRunwayDays === 1 ? 'Day' : 'Days'} Funded
-                </span>
-              )}
-            </div>
-
-            <div className="today-budget-actions-right">
-              <div className="today-ad-budget-text-wrap">
-                <span className="budget-sub-label">Daily Growth Budget:</span>
-                <strong className="budget-val-purple">{currencySymbol}{dailySpend}</strong>
-                <span className="budget-per-day">/day</span>
-              </div>
-              <button
-                type="button"
-                onClick={onOpenSetDailyLimit}
-                className="btn-set-amount-purple-pill"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <path d="M12 20h9"/>
-                  <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
-                </svg>
-                <span>Set Amount (Min {currencySymbol}{savedCurrency === 'USD' ? 10 : 300})</span>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
 
-      {/* 4. Overall Performance */}
-      <div className="overall-performance-master-card">
-        <div className="perf-master-header">
+      {/* 5. Recent Enquiries (Latest 5 — Clean, no duplicate CTA banners) */}
+      <div className="saas-card" style={{ marginTop: 18 }}>
+        <div className="saas-card-head">
           <div>
-            <h2>Overall Performance</h2>
-            <p className="perf-master-sub">
-              Real-time inbound buyer enquiries, response rate &amp; unread queue
-            </p>
-          </div>
-        </div>
-
-        <div className="perf-three-stat-grid">
-          {/* Total Enquiries */}
-          <div className="perf-box-card" onClick={() => onNavigate('leads')}>
-            <span className="perf-box-label">Total Enquiries</span>
-            <div className="perf-box-number">{totalLeadsCount.toLocaleString('en-IN')}</div>
-            <div className="perf-box-today text-green">+{todayLeadsCount} Today</div>
-            <div className="perf-box-records">{totalLeadsCount} live records in feed</div>
-          </div>
-
-          {/* Responded */}
-          <div className="perf-box-card" onClick={() => onNavigate('followups')}>
-            <span className="perf-box-label">Responded / Follow-up</span>
-            <div className="perf-box-number">{respondedLeadsCount.toLocaleString('en-IN')}</div>
-            <div className="perf-box-today text-emerald">{responseRatePct}% {totalLeadsCount > 0 ? 'Addressed' : 'Active'}</div>
-            <div className="perf-box-records">✓ {respondedLeadsCount} of {totalLeadsCount} contacted</div>
-          </div>
-
-          {/* Unread Enquiries (100% Real Metric — replaces hardcoded 02m:15s) */}
-          <div className="perf-box-card" onClick={() => onNavigate('leads')}>
-            <span className="perf-box-label">Unread Enquiries</span>
-            <div className="perf-box-number">{unreadEnquiriesCount.toLocaleString('en-IN')}</div>
-            <div className="perf-box-today text-gold" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
-              <span>{unreadEnquiriesCount === 0 ? '✓ All Caught Up' : '⚡ Needs Call / WhatsApp'}</span>
+            <h2>Recent Buyer Leads</h2>
+            <div className="saas-card-head-sub">
+              Latest 5 verified numbers. Open My Leads for search, date filters &amp; follow-ups.
             </div>
-            <div className="perf-box-records">Click to view &amp; filter by date</div>
-          </div>
-        </div>
-      </div>
-
-      {/* 5. Promotional Banner Image — Redirects to https://emperorsmartsolutions.com/ */}
-      <a
-        href="https://emperorsmartsolutions.com/"
-        target="_blank"
-        rel="noopener noreferrer"
-        title="Visit Emperor Smart Solutions — https://emperorsmartsolutions.com/"
-        style={{
-          display: 'block',
-          width: '100%',
-          borderRadius: '18px',
-          overflow: 'hidden',
-          marginBottom: '24px',
-          border: '1.5px solid #e2e8f0',
-          boxShadow: '0 10px 30px -8px rgba(15, 23, 42, 0.22)',
-          textDecoration: 'none',
-          transition: 'transform 0.2s ease, box-shadow 0.2s ease',
-          cursor: 'pointer',
-          position: 'relative',
-          background: '#0a0d2c',
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.transform = 'translateY(-2px)';
-          e.currentTarget.style.boxShadow = '0 16px 36px -8px rgba(79, 70, 229, 0.35)';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.transform = 'translateY(0)';
-          e.currentTarget.style.boxShadow = '0 10px 30px -8px rgba(15, 23, 42, 0.22)';
-        }}
-      >
-        <img
-          src={emperorBannerImg}
-          alt="Emperor Smart Solutions — Custom Web, App & Enterprise Software Development (https://emperorsmartsolutions.com/)"
-          style={{
-            width: '100%',
-            maxHeight: '230px',
-            objectFit: 'cover',
-            objectPosition: 'center',
-            display: 'block',
-          }}
-        />
-      </a>
-
-      {/* 6. Recent Enquiries Preview (Latest 5 — Full Date-Filtered Pipeline lives in My Leads) */}
-      <div className="recent-priority-enquiries-panel">
-        <div className="priority-panel-header">
-          <div>
-            <h2>Latest 5 Buyer Enquiries</h2>
-            <div className="realtime-inbound-tag">Real-Time Preview</div>
-            <p className="priority-panel-desc">
-              Quick preview of your 5 most recent numbers. Open My Leads for date-range filters &amp; follow-ups.
-            </p>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('leads')}
-            className="btn-all-leads-arrow"
+            className="saas-link-btn"
           >
-            View All My Leads ({totalLeadsCount}) &amp; Date Filters &rarr;
+            View all ({totalLeadsCount}) →
           </button>
         </div>
 
-        {/* Minimal Preview Table */}
-        <div style={{ marginBottom: 20 }}>
+        <div>
           <SmartTable
-            title="Latest Enquiries"
+            title="Recent Leads"
             defaultPageSize={5}
             minimal
             exportFilename="latest-enquiries"
@@ -2035,21 +1596,37 @@ export default function LeadHubOverview({
             </table>
           </SmartTable>
         </div>
-
-        {/* Footer Guarantee Bar */}
-        <div className="leads-verified-footer-container">
-          <div className="verified-intent-tag-text">
-            All leads are verified with phone, locality &amp; requirement intent tags.
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('leads')}
-            className="btn-open-dedicated-hub-pill"
-          >
-            Open Dedicated Lead Hub ({totalLeadsCount} Total Leads)
-          </button>
-        </div>
       </div>
+
+      {/* 6. Subtle Partner Banner */}
+      <a
+        href="https://emperorsmartsolutions.com/"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Visit Emperor Smart Solutions — https://emperorsmartsolutions.com/"
+        style={{
+          display: 'block',
+          width: '100%',
+          borderRadius: '12px',
+          overflow: 'hidden',
+          marginTop: '18px',
+          border: '1px solid var(--saas-border, #e2e8f0)',
+          textDecoration: 'none',
+          background: '#0a0d2c',
+        }}
+      >
+        <img
+          src={emperorBannerImg}
+          alt="Emperor Smart Solutions — Custom Web, App & Enterprise Software Development"
+          style={{
+            width: '100%',
+            maxHeight: '190px',
+            objectFit: 'cover',
+            objectPosition: 'center',
+            display: 'block',
+          }}
+        />
+      </a>
     </div>
   );
 }

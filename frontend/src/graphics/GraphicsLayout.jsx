@@ -188,7 +188,7 @@ export default function GraphicsLayout({ onSignOut, onBackToWebsite }) {
   const navItems = [
     {
       id: 'studio_board',
-      label: 'Creative Studio Board',
+      label: 'Design Queue',
       path: '/graphics/post-requests',
       icon: Layers,
       badge: studioBoardBadge > 0 ? studioBoardBadge : null,
@@ -196,7 +196,7 @@ export default function GraphicsLayout({ onSignOut, onBackToWebsite }) {
     },
     {
       id: 'approved_posts',
-      label: 'Approved Portfolio',
+      label: 'Approved',
       path: '/graphics/approved-posts',
       icon: CheckCircle2,
       badge: summary?.approvedCount > 0 ? summary.approvedCount : null,
@@ -207,19 +207,19 @@ export default function GraphicsLayout({ onSignOut, onBackToWebsite }) {
   const studioBoardTabs = [
     {
       id: 'post_requests',
-      label: '📥 Post Requests',
+      label: 'Requests',
       badge: summary?.pendingUploads || 0,
       urgent: false,
     },
     {
       id: 'rejected_posts',
-      label: '🔄 Revisions & Rejected',
+      label: 'Revisions',
       badge: summary?.rejectedCount || 0,
       urgent: true,
     },
     {
       id: 'upload_post',
-      label: '⬆️ Direct Upload',
+      label: 'Upload',
       badge: 0,
       urgent: false,
     },
@@ -347,22 +347,6 @@ export default function GraphicsLayout({ onSignOut, onBackToWebsite }) {
           <div className="graphics-top-actions">
             <AdminThemeToggle />
             <NotificationBell variant="light" adminThemeAware />
-            <button
-              type="button"
-              className="gfx-topbar-logout-btn"
-              onClick={() => {
-                if (onSignOut) onSignOut();
-                else {
-                  window.location.hash = '';
-                  window.location.href = '/';
-                }
-              }}
-              title="Sign Out"
-              aria-label="Sign Out"
-            >
-              <LogOut size={16} />
-              <span className="gfx-topbar-logout-label">Logout</span>
-            </button>
 
             <div className="graphics-clock-tag">
               <AdminLiveClock variant="text" />

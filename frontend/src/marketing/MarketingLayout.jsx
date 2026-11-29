@@ -182,13 +182,13 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
   const navItems = [
     {
       id: 'campaigns_hub',
-      label: 'Customers & Pacing Control',
+      label: 'Campaigns & Schedule',
       icon: Rocket,
       badge: summary?.activeCampaignsCount || null,
     },
     {
       id: 'content_studio',
-      label: 'Content & Verification Studio',
+      label: 'Content & Posts',
       icon: ShieldCheck,
       badge: summary?.pendingVerificationPosts || null,
       urgent: (summary?.pendingVerificationPosts || 0) > 0,
@@ -197,18 +197,18 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
 
   const studioSubTabs = {
     campaigns_hub: [
-      { id: 'active_schedule', label: '📅 Daily Active Schedule' },
-      { id: 'customer_marketing', label: '🎯 Pacing & Campaign Control' },
-      { id: 'customers', label: '🏢 Verified Client Directory' },
+      { id: 'active_schedule', label: 'Daily Schedule' },
+      { id: 'customer_marketing', label: 'Campaign Controls' },
+      { id: 'customers', label: 'Clients' },
     ],
     content_studio: [
       {
         id: 'verify_posts',
-        label: '✅ Verify Posts Queue',
+        label: 'Verify Posts',
         badge: summary?.pendingVerificationPosts || 0,
       },
-      { id: 'create_posts', label: '🎨 Create & Assign Post' },
-      { id: 'build_ideas', label: '💡 Idea Bank' },
+      { id: 'create_posts', label: 'Create Post' },
+      { id: 'build_ideas', label: 'Idea Bank' },
     ],
   };
 
@@ -322,22 +322,6 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
           <div className="marketing-top-actions">
             <AdminThemeToggle />
             <NotificationBell variant="light" adminThemeAware />
-            <button
-              type="button"
-              className="mkt-topbar-logout-btn"
-              onClick={() => {
-                if (onSignOut) onSignOut();
-                else {
-                  window.location.hash = '';
-                  window.location.href = '/';
-                }
-              }}
-              title="Sign Out"
-              aria-label="Sign Out"
-            >
-              <LogOut size={16} />
-              <span className="mkt-topbar-logout-label">Logout</span>
-            </button>
             <div className="marketing-clock-tag">
               <AdminLiveClock variant="text" />
             </div>
