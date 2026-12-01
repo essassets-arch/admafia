@@ -217,6 +217,16 @@ export const marketingApi = {
       body: JSON.stringify({ actor, reason }),
     }),
 
+  // Simple All-Customer Live Wallet + Start Post / Stop Post Toggle
+  getPostControlList: ({ force = false } = {}) =>
+    request('/post-control', { force, ttlMs: 4000 }),
+
+  toggleCustomerPost: (customerId, action, actor = 'Marketing Operations') =>
+    request(`/customers/${encodeURIComponent(customerId)}/toggle-post`, {
+      method: 'POST',
+      body: JSON.stringify({ action, actor }),
+    }),
+
   updateCampaignTiming: (id, payload = {}) =>
     request(`/campaigns/${encodeURIComponent(id || 'null')}/timing`, {
       method: 'PATCH',

@@ -3,12 +3,14 @@ import {
   ShieldCheck,
   Rocket,
   Users,
+  Power,
   LogOut,
   ExternalLink,
   Menu,
   X,
 } from 'lucide-react';
 import MarketingCustomersDesk from './MarketingCustomersDesk';
+import MarketingPostControlDesk from './MarketingPostControlDesk';
 import MarketingActiveScheduleDesk from './MarketingActiveScheduleDesk';
 import BuildIdeasDesk from './BuildIdeasDesk';
 import CreatePostIdeasDesk from './CreatePostIdeasDesk';
@@ -25,6 +27,7 @@ import './marketing.css';
 const DESK_TO_STUDIO = {
   active_schedule: 'campaigns_hub',
   customer_marketing: 'campaigns_hub',
+  post_control: 'post_control_hub',
   customers: 'customers_hub',
   verify_posts: 'content_studio',
   create_posts: 'content_studio',
@@ -33,6 +36,7 @@ const DESK_TO_STUDIO = {
 
 const DEFAULT_STUDIO_SUBTAB = {
   campaigns_hub: 'active_schedule',
+  post_control_hub: 'post_control',
   customers_hub: 'customers',
   content_studio: 'verify_posts',
 };
@@ -42,6 +46,7 @@ function normalizeMarketingDeskKey(rawKey) {
   const k = String(rawKey).trim().toLowerCase().replace(/-/g, '_');
 
   if (k === 'campaigns_hub' || k === 'overview' || k === 'schedule') return 'active_schedule';
+  if (k === 'post_control_hub' || k === 'start_stop_post' || k === 'post_toggle') return 'post_control';
   if (k === 'customers_hub' || k === 'clients' || k === 'all_customers') return 'customers';
   if (k === 'content_studio') return 'verify_posts';
   if (k === 'create_post_ideas' || k === 'create_post') return 'create_posts';
@@ -60,6 +65,9 @@ function resolveDeskFromUrl() {
 
     if (combined.includes('active-schedule') || combined.includes('active_schedule') || combined.includes('daily-schedule')) {
       return 'active_schedule';
+    }
+    if (combined.includes('post-control') || combined.includes('post_control') || combined.includes('start-stop')) {
+      return 'post_control';
     }
     if (combined.includes('/marketing/customers') || combined.includes('#marketing/customers')) return 'customers';
     if (combined.includes('build-ideas') || combined.includes('build_ideas')) return 'build_ideas';
@@ -159,6 +167,9 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
     if (nextDesk === 'customer_marketing') {
       targetPath = '/marketing/customer-marketing';
       targetHash = '#marketing/customer-marketing';
+    } else if (nextDesk === 'post_control') {
+      targetPath = '/marketing/post-control';
+      targetHash = '#marketing/post-control';
     } else if (nextDesk === 'customers') {
       targetPath = '/marketing/customers';
       targetHash = '#marketing/customers';
@@ -190,6 +201,12 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
       badge: summary?.activeCampaignsCount || null,
     },
     {
+      id: 'post_control_hub',
+      label: 'Start / Stop Post',
+      icon: Power,
+      badge: summary?.activeCampaignsCount || null,
+    },
+    {
       id: 'customers_hub',
       label: 'Customers',
       icon: Users,
@@ -209,6 +226,7 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
       { id: 'active_schedule', label: 'Daily Schedule' },
       { id: 'customer_marketing', label: 'Campaign Controls' },
     ],
+    post_control_hub: [],
     customers_hub: [],
     content_studio: [
       {
@@ -387,6 +405,10 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
 
           {activeDesk === 'customer_marketing' && (
             <CustomerMarketingControlDesk onNavigateToDesk={navigateToDesk} />
+          )}
+
+          {activeDesk === 'post_control' && (
+            <MarketingPostControlDesk />
           )}
 
           {activeDesk === 'customers' && (

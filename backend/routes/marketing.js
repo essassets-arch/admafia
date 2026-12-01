@@ -29,6 +29,7 @@ import {
   normalizeMarketingCode,
 } from '../services/marketingCodeService.js';
 import { autoReleaseHeldLeadsForCustomer } from '../repositories/leadsAndOpsRepo.js';
+import { getActivePromoBalance } from '../services/promoService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2283,6 +2284,436 @@ marketingRouter.patch('/customers/:id/code', async (req, res) => {
   } catch (err) {
     console.error('[PATCH /api/marketing/customers/:id/code]', err);
     res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// -----------------------------------------------------------------------------
+// 12D. GET /api/marketing/post-control & POST /api/marketing/customers/:id/toggle-post
+// Minimal All-Customer Live Wallet + 1-Click Start Post / Stop Post Toggle
+// -----------------------------------------------------------------------------
+marketingRouter.get('/post-control', async (req, res) => {
+  try {
+    const now = new Date();
+    const todayIsoStr = istDateString(now);
+
+    const [customers, wallets, campaigns] = await Promise.all([
+      Customer.find({
+        username: { $nin: ['abc', 'xxx'] },
+        phone: { $nin: ['7383198428', '1111111111'] },
+      })
+        .sort({ registeredAt: -1 })
+        .lean(),
+      Wallet.find({}).lean(),
+      MarketingCampaign.find({}).sort({ updatedAt: -1, createdAt: -1 }).lean(),
+    ]);
+
+    const walletByCust = new Map(wallets.map((w) => [String(w.customerId), w]));
+    const latestCampByCust = new Map();
+    for (const camp of campaigns) {
+      const cid = String(camp.customerId || '');
+      if (!cid) continue;
+      const existing = latestCampByCust.get(cid);
+      // Prefer a Running campaign if one exists, otherwise most recently updated
+      if (!existing || (existing.status !== 'Running' && camp.status === 'Running')) {
+        latestCampByCust.set(cid, camp);
+      }
+    }
+
+    const isGenericName = (s) => {
+      if (!s) return true;
+      const v = String(s).trim().toLowerCase();
+      return (
+        v === 'registered business' ||
+        v === 'corporate workspace' ||
+        v === 'workspace' ||
+        v === 'client member' ||
+        v === 'customer' ||
+        v === 'user'
+      );
+    };
+
+    const items = customers
+      .filter((c) => {
+        const emailLower = String(c.email || '').toLowerCase().trim();
+        const idLower = String(c._id || '').toLowerCase();
+        if (emailLower === 'aviralshukla2612@gmail.com') return false;
+        if (idLower.includes('7383198428') || idLower.includes('1111111111')) return false;
+        return true;
+      })
+      .map((c) => {
+        const cid = String(c._id);
+        const w = walletByCust.get(cid);
+        const camp = latestCampByCust.get(cid);
+        const currency = String(w?.currency || c.currency || 'INR').toUpperCase();
+        const dailyBudget = Number(w?.dailyAdSpend || (currency === 'USD' ? 10 : 300));
+        const walletBalance = roundMoney(w?.availableBalance || 0);
+        const promoBalance = roundMoney(getActivePromoBalance(w, now));
+        const spendableBalance = roundMoney(walletBalance + promoBalance);
+        const settledToday = Boolean(w && isDeductedToday(w.lastDeductedAt, now, w.bookedDates));
+        const hasFutureBooked = Boolean(
+          Array.isArray(w?.bookedDates) &&
+            w.bookedDates.some((d) => String(d || '').trim() > todayIsoStr)
+        );
+
+        const rawUser = String(c.username || '').replace(/^@/, '').trim();
+        const capUser = rawUser ? rawUser.charAt(0).toUpperCase() + rawUser.slice(1) : '';
+        const cleanComp = !isGenericName(c.companyName) ? String(c.companyName).trim() : '';
+        const cleanContact = !isGenericName(c.contactPerson) ? String(c.contactPerson).trim() : '';
+        const displayName =
+          cleanComp ||
+          cleanContact ||
+          capUser ||
+          (c.phone ? `Customer ${String(c.phone).slice(-4)}` : 'Client Account');
+
+        return {
+          id: cid,
+          name: displayName,
+          companyName: c.companyName || displayName,
+          contactPerson: c.contactPerson || displayName,
+          username: rawUser,
+          phone: c.phone || '',
+          marketingCode: normalizeMarketingCode(
+            c.marketingCode || w?.marketingCode || camp?.marketingCode || ''
+          ),
+          currency,
+          dailyBudget,
+          walletBalance,
+          promoBalance,
+          spendableBalance,
+          isDeductedToday: settledToday,
+          hasFutureBooked,
+          isPostRunning: Boolean(camp?.status === 'Running'),
+          campaignId: camp?._id || null,
+          startedAt: camp?.startedAt || null,
+          stoppedAt: camp?.stoppedAt || null,
+        };
+      });
+
+    res.json({
+      ok: true,
+      customers: items,
+      runningCount: items.filter((x) => x.isPostRunning).length,
+      totalCount: items.length,
+      syncedAt: now.toISOString(),
+    });
+  } catch (err) {
+    console.error('[GET /api/marketing/post-control]', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+marketingRouter.post('/customers/:id/toggle-post', async (req, res) => {
+  try {
+    const custId = String(req.params.id || '').trim();
+    const { action, actor = 'Marketing Operations' } = req.body || {};
+    const desiredAction = String(action || '').trim().toLowerCase();
+    if (desiredAction !== 'start' && desiredAction !== 'stop') {
+      return res.status(400).json({ ok: false, error: 'Invalid toggle action (use "start" or "stop").' });
+    }
+
+    const cust = await Customer.findById(custId).lean();
+    if (!cust) {
+      return res.status(404).json({ ok: false, error: 'Customer not found.' });
+    }
+
+    const now = new Date();
+    const todayIsoStr = istDateString(now);
+
+    if (desiredAction === 'stop') {
+      const extStatus = hasMetaAccessToken() ? 'Paused' : 'Not Connected';
+      await MarketingCampaign.updateMany(
+        { customerId: custId, status: 'Running' },
+        {
+          $set: {
+            status: 'Stopped',
+            stoppedAt: now,
+            externalPlatformStatus: extStatus,
+            lastAction: 'Stopped Post',
+            lastActor: actor,
+            lastActionAt: now,
+            updatedAt: now,
+          },
+        }
+      );
+      await Wallet.updateOne(
+        { customerId: custId },
+        { $set: { adCampaignActive: false, updatedAt: now } }
+      );
+
+      const freshWal = await Wallet.findOne({ customerId: custId }).lean();
+      const walletBalance = roundMoney(freshWal?.availableBalance || 0);
+      const promoBalance = roundMoney(getActivePromoBalance(freshWal, now));
+
+      await logAuditEvent(custId, 'campaign', custId, 'Stopped Post via Post Control Toggle', actor, {
+        walletBalance,
+        promoBalance,
+      });
+
+      return res.json({
+        ok: true,
+        customerId: custId,
+        isPostRunning: false,
+        deductedAmount: 0,
+        walletBalance,
+        promoBalance,
+        spendableBalance: roundMoney(walletBalance + promoBalance),
+        isDeductedToday: Boolean(freshWal && isDeductedToday(freshWal.lastDeductedAt, now, freshWal.bookedDates)),
+        message: 'Post stopped.',
+      });
+    }
+
+    // desiredAction === 'start'
+    const existingWallet = await Wallet.findOne({ customerId: custId }).lean();
+    if (!existingWallet) {
+      const initCurrency = String(cust.currency || 'INR').toUpperCase();
+      try {
+        await Wallet.updateOne(
+          { customerId: custId },
+          {
+            $setOnInsert: {
+              _id: `wal_${custId}`,
+              availableBalance: 0,
+              dailyAdSpend: initCurrency === 'INR' ? 300 : 10,
+              adCampaignActive: false,
+              currency: initCurrency,
+            },
+          },
+          { upsert: true }
+        );
+      } catch (e) {
+        if (e?.code !== 11000) throw e;
+      }
+    }
+
+    const outcome = await withMongoTransaction(async (session) => {
+      const wallet = await Wallet.findOne({ customerId: custId }).session(session).lean();
+      if (!wallet) throw new HttpError(400, 'Customer wallet not found.');
+
+      const currency = String(wallet.currency || 'INR').toUpperCase();
+      const currencySym = currency === 'USD' ? '$' : '₹';
+      const minSpend = currency === 'USD' ? 10 : 300;
+      const dailySpend = Math.max(minSpend, Number(wallet.dailyAdSpend || minSpend));
+
+      const effectiveCode =
+        normalizeMarketingCode(cust.marketingCode || wallet.marketingCode) ||
+        (await allocateNextMarketingCode(session));
+
+      const alreadySettledToday = isDeductedToday(wallet.lastDeductedAt, now, wallet.bookedDates);
+      const futureBookedDates = Array.isArray(wallet.bookedDates)
+        ? wallet.bookedDates
+            .map((d) => String(d || '').trim())
+            .filter((d) => d > todayIsoStr)
+            .sort()
+        : [];
+      const hasFutureBookedOnly =
+        !alreadySettledToday &&
+        futureBookedDates.length > 0 &&
+        Array.isArray(wallet.scheduledDates) &&
+        wallet.scheduledDates.length > 0 &&
+        !wallet.scheduledDates.includes(todayIsoStr);
+
+      let curCashBal = roundMoney(wallet.availableBalance || 0);
+      let curPromoBal = roundMoney(getActivePromoBalance(wallet, now));
+      let deductedAmount = 0;
+
+      if (!alreadySettledToday && !hasFutureBookedOnly) {
+        const totalSpendable = roundMoney(curCashBal + curPromoBal);
+        if (totalSpendable < dailySpend) {
+          throw new HttpError(
+            400,
+            `Insufficient wallet balance (${currencySym}${totalSpendable}). Minimum ${currencySym}${dailySpend} required to Start Post.`
+          );
+        }
+
+        const promoUse = Math.min(curPromoBal, dailySpend);
+        const cashUse = roundMoney(dailySpend - promoUse);
+
+        const atomicCond = {
+          _id: wallet._id,
+          ...(cashUse > 0 ? { availableBalance: { $gte: cashUse } } : {}),
+          ...(promoUse > 0 ? { promoBalance: { $gte: promoUse } } : {}),
+          $and: [
+            {
+              $or: [
+                { lastDeductedAt: null },
+                { lastDeductedAt: { $lt: new Date(new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })).setHours(0, 0, 0, 0)) } },
+              ],
+            },
+            { bookedDates: { $ne: todayIsoStr } },
+          ],
+        };
+        const atomicInc = { totalAdSpent: dailySpend };
+        if (cashUse > 0) atomicInc.availableBalance = -cashUse;
+        if (promoUse > 0) {
+          atomicInc.promoBalance = -promoUse;
+          atomicInc.promoTotalUsed = promoUse;
+        }
+
+        const updatedWal = await Wallet.findOneAndUpdate(
+          atomicCond,
+          {
+            $inc: atomicInc,
+            $set: {
+              adCampaignActive: true,
+              lastDeductedAt: now,
+              marketingCode: effectiveCode,
+              updatedAt: now,
+            },
+            $addToSet: {
+              bookedDates: todayIsoStr,
+              scheduledDates: todayIsoStr,
+            },
+          },
+          { new: true, session }
+        ).lean();
+
+        if (!updatedWal) {
+          const recheck = await Wallet.findById(wallet._id).session(session).lean();
+          if (recheck && isDeductedToday(recheck.lastDeductedAt, now, recheck.bookedDates)) {
+            curCashBal = roundMoney(recheck.availableBalance || 0);
+            curPromoBal = roundMoney(getActivePromoBalance(recheck, now));
+          } else {
+            throw new HttpError(409, 'Wallet balance changed concurrently. Please try again.');
+          }
+        } else {
+          deductedAmount = dailySpend;
+          curCashBal = roundMoney(updatedWal.availableBalance || 0);
+          curPromoBal = roundMoney(getActivePromoBalance(updatedWal, now));
+
+          await WalletTransaction.create(
+            [
+              {
+                _id: genId('tx_deb'),
+                customerId: custId,
+                walletId: wallet._id,
+                txType: 'Debit',
+                amount: dailySpend,
+                balanceAfter: roundMoney(curCashBal + curPromoBal),
+                referenceUtr: `SYS-POST-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+                description: `Daily Post & Lead Delivery Service (-${currencySym}${dailySpend}/day${promoUse > 0 ? ', Promo Credit' : ''})`,
+                paymentMethod: promoUse >= dailySpend ? 'Promotional Credit' : 'Daily Post Start',
+                status: 'Settled ✓',
+                currency,
+                createdAt: now,
+              },
+            ],
+            { session }
+          );
+        }
+      } else {
+        await Wallet.updateOne(
+          { customerId: custId },
+          { $set: { adCampaignActive: true, marketingCode: effectiveCode, updatedAt: now } },
+          { session }
+        );
+      }
+
+      if (!cust.marketingCode) {
+        await Customer.updateOne(
+          { _id: custId },
+          { $set: { marketingCode: effectiveCode, updatedAt: now } },
+          { session }
+        );
+      }
+
+      const latestCamp = await MarketingCampaign.findOne({ customerId: custId })
+        .sort({ updatedAt: -1, createdAt: -1 })
+        .session(session)
+        .lean();
+      const extStatus = hasMetaAccessToken() ? 'Live' : 'Not Connected';
+      const targetSlotIso = hasFutureBookedOnly ? futureBookedDates[0] : todayIsoStr;
+
+      if (latestCamp) {
+        await MarketingCampaign.updateOne(
+          { _id: latestCamp._id },
+          {
+            $set: {
+              status: 'Running',
+              externalPlatformStatus: extStatus,
+              marketingCode: effectiveCode,
+              externalCampaignId: effectiveCode,
+              startedAt:
+                latestCamp.status === 'Running' && latestCamp.startedAt
+                  ? latestCamp.startedAt
+                  : now,
+              paidSlotDateIso:
+                latestCamp.status === 'Running' && latestCamp.paidSlotDateIso
+                  ? latestCamp.paidSlotDateIso
+                  : targetSlotIso,
+              cycleHours: Number(latestCamp.cycleHours || 24),
+              stoppedAt: null,
+              lastAction: 'Started Post',
+              lastActor: actor,
+              lastActionAt: now,
+              updatedAt: now,
+            },
+          },
+          { session }
+        );
+      } else {
+        await MarketingCampaign.create(
+          [
+            {
+              _id: genId('camp'),
+              customerId: custId,
+              campaignName: `${cust.companyName || 'Client'} - Inbound Lead Campaign`,
+              objective: 'Lead Generation',
+              platform: 'Meta Ads (Facebook & Instagram)',
+              dailyBudget: dailySpend,
+              status: 'Running',
+              startedAt: now,
+              paidSlotDateIso: targetSlotIso,
+              cycleHours: 24,
+              externalPlatformStatus: extStatus,
+              externalCampaignId: effectiveCode,
+              marketingCode: effectiveCode,
+              createdBy: actor,
+              currency,
+              lastAction: 'Started Post',
+              lastActor: actor,
+              lastActionAt: now,
+            },
+          ],
+          { session }
+        );
+      }
+
+      if (alreadySettledToday || deductedAmount > 0) {
+        await autoReleaseHeldLeadsForCustomer(custId, { session, trigger: 'post_started' });
+      }
+
+      return {
+        dailySpend,
+        deductedAmount,
+        walletBalance: curCashBal,
+        promoBalance: curPromoBal,
+        spendableBalance: roundMoney(curCashBal + curPromoBal),
+        isDeductedToday: true,
+        marketingCode: effectiveCode,
+      };
+    });
+
+    await logAuditEvent(
+      custId,
+      'campaign',
+      custId,
+      `Started Post via Post Control Toggle (${outcome.marketingCode})`,
+      actor,
+      outcome
+    );
+
+    return res.json({
+      ok: true,
+      customerId: custId,
+      isPostRunning: true,
+      ...outcome,
+      message:
+        outcome.deductedAmount > 0
+          ? `Post started! ₹${outcome.deductedAmount} settled for today.`
+          : 'Post started! Today’s slot was already settled.',
+    });
+  } catch (err) {
+    sendRouteError(res, err, '[POST /api/marketing/customers/:id/toggle-post]');
   }
 });
 
