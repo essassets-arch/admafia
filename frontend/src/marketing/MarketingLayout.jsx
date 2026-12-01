@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   ShieldCheck,
   Rocket,
+  Users,
   LogOut,
   ExternalLink,
   Menu,
@@ -24,7 +25,7 @@ import './marketing.css';
 const DESK_TO_STUDIO = {
   active_schedule: 'campaigns_hub',
   customer_marketing: 'campaigns_hub',
-  customers: 'campaigns_hub',
+  customers: 'customers_hub',
   verify_posts: 'content_studio',
   create_posts: 'content_studio',
   build_ideas: 'content_studio',
@@ -32,6 +33,7 @@ const DESK_TO_STUDIO = {
 
 const DEFAULT_STUDIO_SUBTAB = {
   campaigns_hub: 'active_schedule',
+  customers_hub: 'customers',
   content_studio: 'verify_posts',
 };
 
@@ -40,6 +42,7 @@ function normalizeMarketingDeskKey(rawKey) {
   const k = String(rawKey).trim().toLowerCase().replace(/-/g, '_');
 
   if (k === 'campaigns_hub' || k === 'overview' || k === 'schedule') return 'active_schedule';
+  if (k === 'customers_hub' || k === 'clients' || k === 'all_customers') return 'customers';
   if (k === 'content_studio') return 'verify_posts';
   if (k === 'create_post_ideas' || k === 'create_post') return 'create_posts';
 
@@ -187,6 +190,12 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
       badge: summary?.activeCampaignsCount || null,
     },
     {
+      id: 'customers_hub',
+      label: 'Customers',
+      icon: Users,
+      badge: summary?.allCustomersCount || null,
+    },
+    {
       id: 'content_studio',
       label: 'Content & Posts',
       icon: ShieldCheck,
@@ -199,8 +208,8 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
     campaigns_hub: [
       { id: 'active_schedule', label: 'Daily Schedule' },
       { id: 'customer_marketing', label: 'Campaign Controls' },
-      { id: 'customers', label: 'Clients' },
     ],
+    customers_hub: [],
     content_studio: [
       {
         id: 'verify_posts',

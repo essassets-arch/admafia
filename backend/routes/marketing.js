@@ -431,7 +431,7 @@ const roundMoney = (n) => Math.round(Number(n || 0) * 100) / 100;
 marketingRouter.get('/summary', async (req, res) => {
   try {
     const completeMatch = { $or: [{ profileStatus: 'complete' }, { kycPercent: 100 }] };
-    const [custAgg, totalIdeas, totalPosts, pendingPosts, approvedPosts, changesPosts, totalCampaigns, activeCampaigns] =
+    const [custAgg, allCustomersTotal, totalIdeas, totalPosts, pendingPosts, approvedPosts, changesPosts, totalCampaigns, activeCampaigns] =
       await Promise.all([
         Customer.aggregate([
           { $match: completeMatch },
@@ -444,6 +444,10 @@ marketingRouter.get('/summary', async (req, res) => {
             },
           },
         ]),
+        Customer.countDocuments({
+          username: { $nin: ['abc', 'xxx'] },
+          phone: { $nin: ['7383198428', '1111111111'] },
+        }),
         MarketingIdea.countDocuments({}),
         MarketingPost.countDocuments({}),
         MarketingPost.countDocuments({ status: 'Pending Verification' }),
@@ -458,6 +462,7 @@ marketingRouter.get('/summary', async (req, res) => {
     res.json({
       ok: true,
       summary: {
+        allCustomersCount: Number(allCustomersTotal || 0),
         completedCustomersCount: Number(custRow.completed_customers || 0),
         totalWalletBalance: roundMoney(custRow.total_wallet_balance || 0),
         totalIdeasCount: Number(totalIdeas || 0),

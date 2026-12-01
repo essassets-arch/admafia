@@ -319,6 +319,14 @@ export const crmApi = {
   },
 
   /**
+   * Fetch all registered customer accounts (Staff-Only: Sales, Marketing, Super Admin)
+   */
+  async getAllCustomers({ force = false } = {}) {
+    const res = await apiRequest('/customers', { force });
+    return res.customers || [];
+  },
+
+  /**
    * Fetch isolated customer workspace from MongoDB (/api/customers/:identifier)
    */
   async getCustomerWorkspace(identifier) {

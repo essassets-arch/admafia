@@ -1,89 +1,51 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  Users,
-  Wallet,
   Search,
   RefreshCw,
-  Eye,
-  CreditCard,
-  Building,
-  Building2,
   CheckCircle2,
   Clock,
-  ArrowUpDown,
-  Filter,
-  AlertCircle,
-  ExternalLink,
   Phone,
   Mail,
   MapPin,
   Globe,
-  Calendar,
-  Sparkles,
-  Shield,
-  ShieldCheck,
-  User,
-  Layers,
-  Tag,
+  Lock,
   Copy,
   Check,
-  Zap,
-  Target,
+  FileText,
+  Layers,
+  Wallet,
 } from 'lucide-react';
-import Swal from 'sweetalert2';
+import crmApi from '../services/crmApi';
 import marketingApi from '../services/marketingApi';
 import { SmartTable } from '../components/SmartTabulator';
-import {
-  buildClientAdCopyBundle,
-  normalizeDisplayAmmCode,
-  MarketingAdCopyModal,
-} from '../utils/marketingAdCopy';
+import CleanSlideDrawer from '../components/CleanSlideDrawer';
+import { normalizeDisplayAmmCode } from '../utils/marketingAdCopy';
+import '../sales/sales.css';
 
-const ALL_WEEK_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+const formatINR = (val) =>
+  new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(val || 0);
 
-export default function MarketingCustomersDesk({ onNavigateToDesk }) {
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [customers, setCustomers] = useState([]);
-  const [summary, setSummary] = useState({ completedRegistrations: 0, totalAvailableBalance: 0 });
-  const [lastRefresh, setLastRefresh] = useState(null);
-
-  // Filters & Search
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('all');
-  const [status, setStatus] = useState('all');
-  const [campaignStatus, setCampaignStatus] = useState('all');
-  const [walletMin, setWalletMin] = useState('');
-  const [walletMax, setWalletMax] = useState('');
-  const [sortBy, setSortBy] = useState('registered_at');
-  const [sortOrder, setSortOrder] = useState('desc');
-  const [page, setPage] = useState(1);
-  const [pagination, setPagination] = useState({ total: 0, page: 1, limit: 15, totalPages: 1 });
-
-  // Detail Modal & Wallet Drawer State
-  const [selectedCustomer, setSelectedCustomer] = useState(null);
-  const [walletDrawerCustomer, setWalletDrawerCustomer] = useState(null);
-  const [walletTransactions, setWalletTransactions] = useState([]);
-  const [loadingWalletTx, setLoadingWalletTx] = useState(false);
-  const [copiedField, setCopiedField] = useState(null);
-  const [adCopyCustomer, setAdCopyCustomer] = useState(null);
-
-  const copyToClipboard = (text, fieldName) => {
-    if (!text) return;
-    try {
-      navigator.clipboard.writeText(String(text));
-      setCopiedField(fieldName);
-      setTimeout(() => setCopiedField(null), 2000);
-    } catch (e) {
-      console.warn('Clipboard copy error:', e);
-    }
-  };
-
-  const formatISTDate = (dateVal) => {
-    if (!dateVal) return 'Not Provided';
-    try {
-      const d = new Date(dateVal);
-      if (isNaN(d.getTime())) return String(dateVal);
+const formatIndianDateTime = (val, rawVal) => {
+  const target = rawVal || val;
+  if (!target) return '—';
+  if (target instanceof Date && !Number.isNaN(target.getTime())) {
+    return target.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  }
+  if (typeof target === 'string') {
+    const d = new Date(target);
+    if (!Number.isNaN(d.getTime())) {
       return d.toLocaleString('en-IN', {
         timeZone: 'Asia/Kolkata',
         day: '2-digit',
@@ -93,1165 +55,1140 @@ export default function MarketingCustomersDesk({ onNavigateToDesk }) {
         minute: '2-digit',
         hour12: true,
       });
-    } catch (e) {
-      return String(dateVal);
     }
-  };
+    return target;
+  }
+  return '—';
+};
 
-  const handleViewCustomerDetails = async (cust) => {
-    setSelectedCustomer(cust);
-    try {
-      const data = await marketingApi.getCustomerDetail(cust.id);
-      if (data && data.ok && data.customer) {
-        setSelectedCustomer((prev) => ({ ...(prev || {}), ...data.customer }));
-      }
-    } catch (err) {
-      console.warn('[MarketingCustomersDesk] Error fetching customer details:', err);
-    }
-  };
+const isGenericBusinessName = (str) => {
+  if (!str) return true;
+  const s = String(str).trim().toLowerCase();
+  return (
+    s === 'registered business' ||
+    s === 'corporate workspace' ||
+    s === 'workspace' ||
+    s === 'client member' ||
+    s === 'account admin' ||
+    s === 'authorized lead' ||
+    s === 'customer' ||
+    s === 'user' ||
+    s === 'not set' ||
+    s === 'not provided' ||
+    s === 'null' ||
+    s === 'undefined'
+  );
+};
 
-  const fetchCustomers = useCallback(async (isSilent = false) => {
-    if (!isSilent) setLoading(true);
+const resolveCustomerIdentity = (cust) => {
+  if (!cust) {
+    return {
+      displayName: 'Client Account',
+      companyName: 'Client Account',
+      contactPerson: 'Account Admin',
+      username: '',
+    };
+  }
+  const rawUser = String(cust.username || '').replace(/^@/, '').trim();
+  const capUser = rawUser ? rawUser.charAt(0).toUpperCase() + rawUser.slice(1) : '';
+  const cleanPhone = String(cust.phone || '').replace(/\D/g, '').slice(-10);
+  const rawCompany = String(cust.companyName || cust.company || cust.name || '').trim();
+  const rawContact = String(cust.contactPerson || cust.contact || '').trim();
+  const validCompany = !isGenericBusinessName(rawCompany) ? rawCompany : '';
+  const validContact = !isGenericBusinessName(rawContact) ? rawContact : '';
+  const resolvedCompany =
+    validCompany ||
+    capUser ||
+    validContact ||
+    (cleanPhone ? `Customer ${cleanPhone.slice(-4)}` : 'Client Account');
+  const resolvedContact = validContact || capUser || resolvedCompany || 'Account Admin';
+
+  return {
+    displayName: resolvedCompany,
+    companyName: resolvedCompany,
+    contactPerson: resolvedContact,
+    username: rawUser,
+  };
+};
+
+const isTestUser = (c) => {
+  if (!c) return false;
+  const u = String(c.username || '').toLowerCase().replace(/^@/, '').trim();
+  const p = String(c.phone || '').replace(/\D/g, '').slice(-10);
+  const e = String(c.email || '').toLowerCase().trim();
+  const n = String(c.companyName || c.name || c.contactPerson || '').toLowerCase().trim();
+  const id = String(c.id || '').toLowerCase().trim();
+
+  if (u === 'abc' || u === 'xxx') return true;
+  if (p === '7383198428' || p === '1111111111') return true;
+  if (e === 'aviralshukla2612@gmail.com') return true;
+  if (n === 'abc' || n === 'xxx') return true;
+  if (id.includes('7383198428') || id.includes('1111111111')) return true;
+  return false;
+};
+
+const getCustomerFollowUpState = (cust) => {
+  if (!cust) return { urgency: 'none', hasRemark: false, count: 0, latestNote: '', followUpDate: null };
+  const remarks = Array.isArray(cust.salesRemarks) ? cust.salesRemarks : [];
+  const latestNote = String(cust.latestSalesRemark || remarks[0]?.note || '').trim();
+  const hasRemark = Boolean(latestNote || remarks.length > 0);
+  const status = String(cust.followUpStatus || remarks[0]?.followUpStatus || 'none');
+  const rawDate = cust.nextFollowUpAt || (status === 'pending' ? remarks[0]?.followUpAt : null);
+
+  if (status !== 'pending' || !rawDate) {
+    return {
+      urgency: 'none',
+      hasRemark,
+      latestNote,
+      latestBy: cust.latestSalesRemarkBy || remarks[0]?.authorName || '',
+      count: remarks.length || (latestNote ? 1 : 0),
+      followUpDate: null,
+    };
+  }
+
+  const d = new Date(rawDate);
+  if (Number.isNaN(d.getTime())) {
+    return {
+      urgency: 'none',
+      hasRemark,
+      latestNote,
+      latestBy: cust.latestSalesRemarkBy || remarks[0]?.authorName || '',
+      count: remarks.length || (latestNote ? 1 : 0),
+      followUpDate: null,
+    };
+  }
+
+  const now = new Date();
+  const istToday = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const istTarget = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+  let urgency = 'upcoming';
+  if (d.getTime() < now.getTime()) urgency = 'overdue';
+  else if (istTarget === istToday) urgency = 'today';
+
+  return {
+    urgency,
+    hasRemark,
+    latestNote,
+    latestBy: cust.latestSalesRemarkBy || remarks[0]?.authorName || '',
+    count: remarks.length || (latestNote ? 1 : 0),
+    followUpDate: d,
+  };
+};
+
+const formatIstShort = (dateVal) => {
+  if (!dateVal) return '';
+  const d = dateVal instanceof Date ? dateVal : new Date(dateVal);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+};
+
+export default function MarketingCustomersDesk() {
+  const [rawCustomers, setRawCustomers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [filter, setFilter] = useState('all');
+  const [search, setSearch] = useState('');
+  const [selectedCust, setSelectedCust] = useState(null);
+  const [copiedKey, setCopiedKey] = useState('');
+
+  // Read-only supplementary details inside Slide-Over Drawer
+  const [drawerLeads, setDrawerLeads] = useState([]);
+  const [drawerTxs, setDrawerTxs] = useState([]);
+  const [drawerLoadingExtra, setDrawerLoadingExtra] = useState(false);
+
+  const loadAllCustomers = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     else setRefreshing(true);
-
     try {
-      const data = await marketingApi.getCustomers({
-        q: search,
-        category,
-        status,
-        campaignStatus,
-        walletMin,
-        walletMax,
-        sortBy,
-        sortOrder,
-        page,
-        limit: 100,
-      });
-
-      if (data && data.ok) {
-        setCustomers(data.customers || []);
-        setPagination(data.pagination || { total: 0, page: 1, limit: 15, totalPages: 1 });
-        setSummary(data.aggregates || { completedRegistrations: 0, totalAvailableBalance: 0 });
-        setLastRefresh(new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }));
+      const list = await crmApi.getAllCustomers({ force: silent });
+      if (Array.isArray(list)) {
+        setRawCustomers(list);
+        setSelectedCust((prev) => {
+          if (!prev) return null;
+          const fresh = list.find((c) => c.id === prev.id || c.phone === prev.phone);
+          return fresh ? { ...prev, ...fresh } : prev;
+        });
       }
     } catch (err) {
-      console.error('[MarketingCustomersDesk] Error:', err);
-      Swal.fire({
-        icon: 'error',
-        title: 'Failed to load customers',
-        text: err.message || 'Could not connect to marketing backend service.',
-        confirmButtonColor: '#4f46e5',
-      });
+      console.error('[MarketingCustomersDesk] Failed to load customers:', err);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [search, category, status, campaignStatus, walletMin, walletMax, sortBy, sortOrder, page]);
+  }, []);
 
   useEffect(() => {
-    fetchCustomers();
-  }, [fetchCustomers]);
+    loadAllCustomers(false);
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadAllCustomers(true);
+    }, 20000);
+    return () => clearInterval(poll);
+  }, [loadAllCustomers]);
 
-  // Open Wallet Drawer
-  const handleOpenWalletDrawer = async (cust) => {
-    setWalletDrawerCustomer(cust);
-    setLoadingWalletTx(true);
+  const handleOpenDetails = useCallback(async (cust) => {
+    setSelectedCust(cust);
+    setDrawerLeads([]);
+    setDrawerTxs([]);
+    if (!cust?.id) return;
+    setDrawerLoadingExtra(true);
     try {
-      const data = await marketingApi.getCustomerWalletTransactions(cust.id);
-      if (data && data.ok) {
-        setWalletTransactions(data.transactions || []);
-      }
-    } catch (err) {
-      Swal.fire({
-        icon: 'error',
-        title: 'Wallet Ledger Error',
-        text: err.message || 'Could not load ledger transactions for this customer.',
-      });
+      const [leadsList, txRes] = await Promise.all([
+        crmApi.getLeads({ customerId: cust.id }).catch(() => []),
+        marketingApi.getCustomerWalletTransactions(cust.id).catch(() => null),
+      ]);
+      setDrawerLeads(Array.isArray(leadsList) ? leadsList : []);
+      setDrawerTxs(Array.isArray(txRes?.transactions) ? txRes.transactions : []);
     } finally {
-      setLoadingWalletTx(false);
+      setDrawerLoadingExtra(false);
     }
+  }, []);
+
+  const copyValue = (text, key) => {
+    if (!text) return;
+    try {
+      navigator.clipboard.writeText(String(text));
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(''), 1800);
+    } catch {}
   };
 
-  const handleResetFilters = () => {
-    setSearch('');
-    setCategory('all');
-    setStatus('all');
-    setCampaignStatus('all');
-    setWalletMin('');
-    setWalletMax('');
-    setSortBy('registered_at');
-    setSortOrder('desc');
-    setPage(1);
-  };
+  const customers = useMemo(
+    () => (rawCustomers || []).filter((c) => !isTestUser(c)),
+    [rawCustomers]
+  );
+
+  // Exact same KPI calculations as /sales#customers
+  const totalCount = customers.length;
+  const paidCount = customers.filter((c) => c.paymentStatus === 'paid').length;
+  const pendingPaymentCount = customers.filter((c) => c.paymentStatus !== 'paid').length;
+  const profileCompleteCount = customers.filter(
+    (c) => c.profileStatus === 'complete' || (c.kycPercent || 0) >= 100 || c.verified
+  ).length;
+  const profileIncompleteCount = customers.filter(
+    (c) => c.profileStatus !== 'complete' && (c.kycPercent || 0) < 100 && !c.verified
+  ).length;
+  const followUpsDueCount = customers.filter(
+    (c) => getCustomerFollowUpState(c).urgency !== 'none'
+  ).length;
+  const withRemarksCount = customers.filter(
+    (c) => getCustomerFollowUpState(c).hasRemark
+  ).length;
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return customers.filter((c) => {
+      if (q) {
+        const identity = resolveCustomerIdentity(c);
+        const amm = normalizeDisplayAmmCode(c) || '';
+        const matchSearch =
+          (c.username && c.username.toLowerCase().includes(q)) ||
+          (identity.displayName && identity.displayName.toLowerCase().includes(q)) ||
+          (identity.contactPerson && identity.contactPerson.toLowerCase().includes(q)) ||
+          (c.phone && String(c.phone).includes(q)) ||
+          (c.email && c.email.toLowerCase().includes(q)) ||
+          (c.city && c.city.toLowerCase().includes(q)) ||
+          (c.category && c.category.toLowerCase().includes(q)) ||
+          (amm && amm.toLowerCase().includes(q)) ||
+          (c.latestSalesRemark && c.latestSalesRemark.toLowerCase().includes(q));
+        if (!matchSearch) return false;
+      }
+
+      if (filter === 'payment_pending') return c.paymentStatus !== 'paid';
+      if (filter === 'payment_paid') return c.paymentStatus === 'paid';
+      if (filter === 'profile_incomplete') {
+        return c.profileStatus !== 'complete' && (c.kycPercent || 0) < 100 && !c.verified;
+      }
+      if (filter === 'profile_complete') {
+        return c.profileStatus === 'complete' || (c.kycPercent || 0) >= 100 || c.verified;
+      }
+      if (filter === 'followup_due') return getCustomerFollowUpState(c).urgency !== 'none';
+      if (filter === 'has_remarks') return getCustomerFollowUpState(c).hasRemark;
+      return true;
+    });
+  }, [customers, search, filter]);
 
   return (
-    <div className="marketing-customers-page">
-      {/* 1. Header Bar */}
-      <div className="marketing-page-header">
-        <div className="marketing-header-title-col">
-          <h1>Customer Registration &amp; Wallet Desk</h1>
-          <p>
-            Authoritative registry of verified customers with live marketing balances and active campaign status.
+    <div className="desk-page-container">
+      {/* Clean Stripe Header — Identical to /sales#customers, Read-Only */}
+      <div className="saas-page-head" style={{ marginBottom: 18 }}>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h1 style={{ margin: 0 }}>Customers</h1>
+            <span
+              className="desk-pill pill-indigo"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: '0.72rem',
+                fontWeight: 800,
+              }}
+            >
+              <Lock size={11} /> Read-Only Directory
+            </span>
+          </div>
+          <p style={{ marginTop: 4 }}>
+            Complete view of all registered customers — click any row to inspect profile, wallet balance, leads, and Sales remarks (read-only).
           </p>
         </div>
-        <div className="marketing-header-actions">
+        <div className="saas-page-actions">
           <button
             type="button"
-            className="marketing-btn-refresh"
-            onClick={() => fetchCustomers(true)}
+            className="desk-action-btn"
+            onClick={() => loadAllCustomers(true)}
             disabled={refreshing}
-            title="Refresh from MongoDB Database"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
           >
             <RefreshCw size={14} className={refreshing ? 'spin' : ''} />
-            <span>{refreshing ? 'Syncing...' : 'Live Refresh'}</span>
+            <span>{refreshing ? 'Syncing...' : 'Refresh'}</span>
           </button>
-          {lastRefresh && (
-            <span className="marketing-clock-tag" title="Last successful sync time">
-              IST: {lastRefresh}
-            </span>
-          )}
         </div>
       </div>
 
-      {/* 2. Top Summary KPI Cards */}
-      <div className="marketing-stats-grid">
-        <div className="marketing-stat-card">
-          <div className="marketing-stat-icon-wrap" style={{ background: 'rgba(79, 70, 229, 0.12)', color: '#4f46e5' }}>
-            <Users size={24} />
+      {/* Clickable 4-KPI Strip (Identical to /sales#customers) */}
+      <div className="saas-kpi-strip" style={{ marginBottom: 18 }}>
+        <button type="button" className="saas-kpi-card" onClick={() => setFilter('all')}>
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Total Clients</span>
           </div>
-          <div className="marketing-stat-info">
-            <span className="marketing-stat-label">Eligible Registrations</span>
-            <span className="marketing-stat-value">{summary.completedRegistrations}</span>
-            <span className="marketing-stat-sub">100% Verified Profiles</span>
+          <div className="saas-kpi-val">{totalCount}</div>
+          <div className="saas-kpi-meta">
+            <span>All registered accounts</span>
           </div>
-        </div>
+        </button>
 
-        <div className="marketing-stat-card">
-          <div className="marketing-stat-icon-wrap" style={{ background: 'rgba(16, 185, 129, 0.12)', color: '#059669' }}>
-            <Wallet size={24} />
+        <button type="button" className="saas-kpi-card" onClick={() => setFilter('payment_paid')}>
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Paid Accounts</span>
           </div>
-          <div className="marketing-stat-info">
-            <span className="marketing-stat-label">Total Available Balance</span>
-            <span className="marketing-stat-value">
-              ₹{Number(summary.totalAvailableBalance).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-            </span>
-            <span className="marketing-stat-sub">Authoritative Ad Ledger</span>
+          <div className="saas-kpi-val" style={{ color: '#059669' }}>
+            {paidCount}
           </div>
-        </div>
+          <div className="saas-kpi-meta">
+            <span>Wallet funded</span>
+          </div>
+        </button>
 
-        <div className="marketing-stat-card">
-          <div className="marketing-stat-icon-wrap" style={{ background: 'rgba(245, 158, 11, 0.14)', color: '#d97706' }}>
-            <CheckCircle2 size={24} />
+        <button
+          type="button"
+          className="saas-kpi-card"
+          onClick={() => setFilter('payment_pending')}
+        >
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Payment Pending</span>
           </div>
-          <div className="marketing-stat-info">
-            <span className="marketing-stat-label">Active Deployments</span>
-            <span className="marketing-stat-value">
-              {customers.filter((c) => c.campaignStatus === 'Running').length}
-            </span>
-            <span className="marketing-stat-sub">Campaigns Pacing Today</span>
+          <div
+            className="saas-kpi-val"
+            style={{ color: pendingPaymentCount > 0 ? '#d97706' : 'var(--saas-text)' }}
+          >
+            {pendingPaymentCount}
           </div>
-        </div>
+          <div className="saas-kpi-meta">
+            <span>Needs top-up follow-up</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className="saas-kpi-card"
+          onClick={() => setFilter('profile_complete')}
+        >
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Complete Profiles</span>
+          </div>
+          <div className="saas-kpi-val" style={{ color: '#059669' }}>
+            {profileCompleteCount}
+          </div>
+          <div className="saas-kpi-meta">
+            <span>{profileIncompleteCount} incomplete</span>
+          </div>
+        </button>
       </div>
 
-      {/* 3. Search & Filter Controls */}
-      <div className="marketing-controls-card">
-        <div className="marketing-search-box">
-          <Search size={16} className="marketing-search-icon" />
-          <input
-            type="text"
-            className="marketing-search-input"
-            placeholder="Search by customer, owner, phone, city..."
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-          />
-        </div>
-
-        <div className="marketing-filter-group">
-          <select
-            className="marketing-select"
-            value={category}
-            onChange={(e) => {
-              setCategory(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="all">All Categories</option>
-            <option value="IT & Software">IT &amp; Software</option>
-            <option value="Real Estate & Infrastructure">Real Estate</option>
-            <option value="Healthcare & Wellness">Healthcare</option>
-            <option value="Manufacturing">Manufacturing</option>
-            <option value="Retail & E-commerce">Retail</option>
-            <option value="Other">Other</option>
-          </select>
-
-          <select
-            className="marketing-select"
-            value={campaignStatus}
-            onChange={(e) => {
-              setCampaignStatus(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="all">All Campaign Statuses</option>
-            <option value="Running">Running Only</option>
-            <option value="Draft">Draft Only</option>
-            <option value="Stopped">Stopped</option>
-            <option value="None">No Campaign</option>
-          </select>
-
-          <select
-            className="marketing-select"
-            value={`${sortBy}:${sortOrder}`}
-            onChange={(e) => {
-              const [col, ord] = e.target.value.split(':');
-              setSortBy(col);
-              setSortOrder(ord);
-              setPage(1);
-            }}
-          >
-            <option value="registered_at:desc">Newest Registered</option>
-            <option value="registered_at:asc">Oldest Registered</option>
-            <option value="balance:desc">Highest Balance (₹)</option>
-            <option value="balance:asc">Lowest Balance (₹)</option>
-            <option value="name:asc">Name (A-Z)</option>
-          </select>
-
+      {/* Filter Tabs & Search Bar (Identical to /sales#customers) */}
+      <div className="desk-filter-bar">
+        <div className="desk-tabs">
           <button
             type="button"
-            className="mkt-btn-table-action"
-            onClick={handleResetFilters}
-            title="Reset Filters"
+            className={`desk-tab ${filter === 'all' ? 'active' : ''}`}
+            onClick={() => setFilter('all')}
           >
-            Clear Filters
+            All ({totalCount})
           </button>
+          <button
+            type="button"
+            className={`desk-tab ${filter === 'payment_pending' ? 'active' : ''}`}
+            onClick={() => setFilter('payment_pending')}
+          >
+            Unpaid ({pendingPaymentCount})
+          </button>
+          <button
+            type="button"
+            className={`desk-tab ${filter === 'payment_paid' ? 'active' : ''}`}
+            onClick={() => setFilter('payment_paid')}
+          >
+            Paid ({paidCount})
+          </button>
+          <button
+            type="button"
+            className={`desk-tab ${filter === 'profile_incomplete' ? 'active' : ''}`}
+            onClick={() => setFilter('profile_incomplete')}
+          >
+            Incomplete ({profileIncompleteCount})
+          </button>
+          <button
+            type="button"
+            className={`desk-tab ${filter === 'followup_due' ? 'active' : ''}`}
+            onClick={() => setFilter('followup_due')}
+          >
+            Follow-Ups Due ({followUpsDueCount})
+          </button>
+          <button
+            type="button"
+            className={`desk-tab ${filter === 'has_remarks' ? 'active' : ''}`}
+            onClick={() => setFilter('has_remarks')}
+          >
+            Remarks ({withRemarksCount})
+          </button>
+        </div>
+        <div className="desk-search-wrap">
+          <Search size={15} className="desk-search-icon" />
+          <input
+            type="text"
+            className="desk-search-input"
+            placeholder="Search client, phone, #AMM, city, remark..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         </div>
       </div>
 
-      {/* 4. Customer Table */}
-      <div className="marketing-table-card">
+      {/* 5-Column Clients Table (Identical to /sales#customers, Strictly Read-Only) */}
+      <div className="desk-table-card">
         <SmartTable
-          title="Verified Customers"
-          exportFilename="marketing-customers"
-          defaultPageSize={15}
+          title="Customers"
+          exportFilename="marketing-all-customers"
+          defaultPageSize={10}
         >
-          <table className="marketing-table">
+          <table className="desk-table">
             <thead>
               <tr>
-                <th>Customer / Business Name</th>
-                <th>Owner &amp; Contact</th>
-                <th>Category &amp; City</th>
-                <th>Available Balance</th>
-                <th>Campaign Status</th>
-                <th>Approved Posts</th>
-                <th>Actions</th>
+                <th>Client</th>
+                <th>Contact</th>
+                <th>Readiness</th>
+                <th>Wallet</th>
+                <th style={{ textAlign: 'right' }}>Details</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: '40px' }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', color: 'var(--adm-text-muted, #64748b)' }}>
-                      <RefreshCw size={18} className="spin" />
-                      <span>Loading customers from database...</span>
-                    </div>
+                  <td
+                    colSpan={5}
+                    style={{
+                      textAlign: 'center',
+                      padding: '36px',
+                      color: 'var(--adm-text-muted, #64748b)',
+                    }}
+                  >
+                    Loading customers...
                   </td>
                 </tr>
-              ) : customers.length === 0 ? (
+              ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: '50px 20px', color: 'var(--adm-text-muted, #64748b)' }}>
-                    <div style={{ maxWidth: '320px', margin: '0 auto' }}>
-                      <Building size={36} style={{ color: 'var(--adm-border-strong, #cbd5e1)', marginBottom: '12px' }} />
-                      <h4 style={{ margin: '0 0 6px 0', color: 'var(--adm-text-primary, #0f172a)' }}>No completed customers found</h4>
-                      <p style={{ fontSize: '0.84rem', margin: 0 }}>
-                        No records match the current filters. Adjust your search or clear filters to view all verified registrations.
-                      </p>
-                    </div>
+                  <td
+                    colSpan={5}
+                    style={{
+                      textAlign: 'center',
+                      padding: '36px',
+                      color: 'var(--adm-text-muted, #64748b)',
+                    }}
+                  >
+                    No customers match your filter.
                   </td>
                 </tr>
               ) : (
-                customers.map((c) => {
-                  const dailySpend = c.dailyAdSpend || 300;
-                  const isLowBal = !c.isDeductedToday && (c.availableBalance < dailySpend || c.availableBalance <= 0);
-                  const dispCode = normalizeDisplayAmmCode(c.marketingCode || '');
-                  const adCopy = buildClientAdCopyBundle(c, dispCode);
+                filtered.map((c) => {
+                  const identity = resolveCustomerIdentity(c);
+                  const isProfileDone =
+                    c.profileStatus === 'complete' || (c.kycPercent || 0) >= 100 || c.verified;
+                  const isPaid = c.paymentStatus === 'paid' || (c.balance || 0) > 0;
+                  const isLowBal =
+                    (c.balance || 0) < (c.dailyPacing || 300) || (c.runwayDays || 0) <= 1;
+                  const fState = getCustomerFollowUpState(c);
+                  const ammCode = normalizeDisplayAmmCode(c);
+
                   return (
-                  <tr key={c.id}>
-                    <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        {dispCode && (
-                          <button
-                            type="button"
-                            onClick={() => copyToClipboard(dispCode, `code_${c.id}`)}
-                            title="Click to copy #AMM marketing code"
+                    <tr
+                      key={c.id}
+                      onClick={() => handleOpenDetails(c)}
+                      style={{ cursor: 'pointer' }}
+                    >
+                      {/* 1. Client Identity */}
+                      <td>
+                        <div
+                          style={{
+                            fontWeight: 700,
+                            fontSize: '0.88rem',
+                            color: 'var(--adm-text-primary, #0f172a)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <span>{identity.displayName}</span>
+                          {ammCode && (
+                            <span
+                              style={{
+                                fontSize: '0.68rem',
+                                fontWeight: 800,
+                                fontFamily: 'monospace',
+                                padding: '1px 6px',
+                                borderRadius: 5,
+                                background: 'var(--adm-soft-indigo-bg, #eef2ff)',
+                                color: '#4f46e5',
+                                border: '1px solid var(--adm-soft-indigo-border, #c7d2fe)',
+                              }}
+                            >
+                              {ammCode}
+                            </span>
+                          )}
+                          {c.status !== 'active' && (
+                            <span
+                              className="desk-pill pill-rose"
+                              style={{ fontSize: '0.65rem', padding: '1px 6px' }}
+                            >
+                              Suspended
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '0.74rem',
+                            color: 'var(--adm-text-muted, #64748b)',
+                            marginTop: 2,
+                          }}
+                        >
+                          @{identity.username || c.username || 'user'}
+                          {c.category ? ` · ${c.category}` : ''}
+                          {c.city ? ` · ${c.city}` : ''}
+                          {' · '}
+                          {formatIndianDateTime(
+                            c.registeredAt,
+                            c.registeredAtRaw || c.registered_at
+                          )}
+                        </div>
+                        {(fState.hasRemark || fState.urgency !== 'none') && (
+                          <div
                             style={{
-                              background: 'linear-gradient(135deg, #4f46e5, #6366f1)',
-                              color: '#fff',
-                              border: 'none',
-                              borderRadius: 6,
-                              padding: '2px 7px',
-                              fontSize: '0.71rem',
-                              fontWeight: 900,
-                              fontFamily: 'monospace',
-                              cursor: 'pointer',
+                              marginTop: 5,
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              flexWrap: 'wrap',
                             }}
                           >
-                            {copiedField === `code_${c.id}` ? '✓ Copied' : dispCode}
-                          </button>
+                            {fState.urgency !== 'none' && fState.followUpDate && (
+                              <span
+                                style={{
+                                  fontSize: '0.68rem',
+                                  fontWeight: 800,
+                                  padding: '1px 7px',
+                                  borderRadius: 999,
+                                  background:
+                                    fState.urgency === 'overdue'
+                                      ? 'rgba(239, 68, 68, 0.12)'
+                                      : fState.urgency === 'today'
+                                        ? 'rgba(245, 158, 11, 0.14)'
+                                        : 'rgba(99, 102, 241, 0.12)',
+                                  color:
+                                    fState.urgency === 'overdue'
+                                      ? '#ef4444'
+                                      : fState.urgency === 'today'
+                                        ? '#d97706'
+                                        : '#6366f1',
+                                }}
+                              >
+                                📅 {formatIstShort(fState.followUpDate)}
+                              </span>
+                            )}
+                            {fState.latestNote && (
+                              <span
+                                style={{
+                                  fontSize: '0.72rem',
+                                  color: 'var(--adm-text-body, #475569)',
+                                  maxWidth: 280,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                                title={fState.latestNote}
+                              >
+                                📝 {fState.latestNote}
+                              </span>
+                            )}
+                          </div>
                         )}
-                        <span className="mkt-cell-primary">{c.name}</span>
-                      </div>
-                      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 5 }}>
-                        <button
-                          type="button"
-                          onClick={() => copyToClipboard(adCopy.whatsappGreeting, `wa_${c.id}`)}
+                      </td>
+
+                      {/* 2. Contact */}
+                      <td>
+                        <div
                           style={{
-                            background: copiedField === `wa_${c.id}` ? '#059669' : 'rgba(16, 185, 129, 0.13)',
-                            color: copiedField === `wa_${c.id}` ? '#fff' : '#10b981',
-                            border: '1px solid rgba(16, 185, 129, 0.35)',
-                            borderRadius: 6,
-                            padding: '2px 7px',
-                            fontSize: '0.68rem',
-                            fontWeight: 800,
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                          }}
-                          title={adCopy.whatsappGreeting}
-                        >
-                          {copiedField === `wa_${c.id}` ? <Check size={11} /> : <Copy size={11} />}
-                          <span>{copiedField === `wa_${c.id}` ? 'Copied!' : 'Copy Ad Text'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdCopyCustomer(c)}
-                          style={{
-                            background: 'rgba(99, 102, 241, 0.12)',
-                            color: '#818cf8',
-                            border: '1px solid rgba(99, 102, 241, 0.3)',
-                            borderRadius: 6,
-                            padding: '2px 7px',
-                            fontSize: '0.68rem',
-                            fontWeight: 800,
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
+                            fontWeight: 700,
+                            color: 'var(--adm-text-primary, #0f172a)',
+                            fontFamily:
+                              'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                            fontSize: '0.82rem',
+                            whiteSpace: 'nowrap',
                           }}
                         >
-                          <Sparkles size={11} />
-                          <span>All Ad Places</span>
-                        </button>
-                      </div>
-                      {isLowBal && (
-                        <div style={{ marginTop: '3px' }}>
-                          <span
-                            className="mkt-pill mkt-pill-rose"
-                            style={{ fontSize: '0.66rem', fontWeight: 800, padding: '2px 6px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
-                          >
-                            ⚠️ Low Balance
-                          </span>
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{c.owner || c.contactPerson || 'Business Owner'}</div>
-                      <div className="mkt-cell-sub">
-                        <a href={`tel:${c.phone}`} style={{ color: '#4f46e5', textDecoration: 'none' }}>
                           +91 {c.phone}
-                        </a>
-                      </div>
-                    </td>
-                    <td>
-                      <div>
-                        <span className="mkt-pill mkt-pill-slate">{c.category}</span>
-                      </div>
-                      <div className="mkt-cell-sub">{c.city || 'India'}</div>
-                    </td>
-                    <td>
-                      <div className="mkt-badge-mono" style={{ color: !isLowBal ? '#059669' : '#dc2626' }}>
-                        ₹{c.availableBalance.toLocaleString('en-IN')}
-                      </div>
-                      <div className="mkt-cell-sub">
-                        Pacing: ₹{dailySpend}/day
-                      </div>
-                      {isLowBal && (
-                        <div style={{ marginTop: '4px' }}>
-                          <span
-                            className="mkt-pill mkt-pill-rose"
-                            style={{ fontSize: '0.66rem', fontWeight: 800, padding: '2px 6px' }}
+                        </div>
+                        {c.email && (
+                          <div
+                            style={{
+                              fontSize: '0.73rem',
+                              color: 'var(--adm-text-muted, #64748b)',
+                              marginTop: 2,
+                              maxWidth: 200,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title={c.email}
                           >
-                            {c.availableBalance <= 0 ? '⚠️ Zero Balance' : '⚠️ Balance is Low (Needs Top Up)'}
+                            {c.email}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* 3. Readiness */}
+                      <td>
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 4,
+                            alignItems: 'flex-start',
+                          }}
+                        >
+                          <span
+                            className={`desk-pill ${isProfileDone ? 'pill-emerald' : 'pill-amber'}`}
+                            style={{ fontSize: '0.71rem' }}
+                          >
+                            {isProfileDone ? 'Profile Ready' : 'Profile Incomplete'}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: '0.72rem',
+                              fontWeight: 600,
+                              color: isPaid ? '#059669' : '#d97706',
+                            }}
+                          >
+                            {isPaid
+                              ? `Paid (${formatINR(c.amountPaid || c.balance || 0)})`
+                              : 'Payment Pending'}
                           </span>
                         </div>
-                      )}
-                    </td>
-                    <td>
-                      {c.campaignStatus === 'Running' ? (
-                        <span className="mkt-pill mkt-pill-green">
-                          <span className="marketing-live-dot" />
-                          Running
-                        </span>
-                      ) : c.campaignStatus === 'Draft' ? (
-                        <span className="mkt-pill mkt-pill-amber">Draft Configured</span>
-                      ) : c.campaignStatus === 'Stopped' ? (
-                        <div>
-                          <span className="mkt-pill mkt-pill-rose">Stopped</span>
-                          {isLowBal && (
-                            <div style={{ fontSize: '0.68rem', color: '#e11d48', fontWeight: 800, marginTop: '2px' }}>
-                              ⚠️ Low Balance Paused
-                            </div>
-                          )}
+                      </td>
+
+                      {/* 4. Wallet */}
+                      <td>
+                        <div
+                          style={{
+                            fontWeight: 800,
+                            fontSize: '0.9rem',
+                            color: isLowBal ? '#e11d48' : 'var(--adm-text-primary, #0f172a)',
+                          }}
+                        >
+                          {formatINR(c.balance || 0)}
                         </div>
-                      ) : (
-                        <div>
-                          <span className="mkt-pill mkt-pill-slate">No Campaign</span>
-                          {isLowBal && (
-                            <div style={{ fontSize: '0.68rem', color: '#e11d48', fontWeight: 800, marginTop: '2px' }}>
-                              ⚠️ Low Balance
-                            </div>
-                          )}
+                        <div
+                          style={{
+                            fontSize: '0.72rem',
+                            color: isLowBal ? '#e11d48' : 'var(--adm-text-muted, #64748b)',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {c.runwayDays || 0}d @ ₹{c.dailyPacing || 300}/d
+                          {(c.totalLeadsDispatched || 0) > 0
+                            ? ` · ${c.totalLeadsDispatched} leads`
+                            : ''}
                         </div>
-                      )}
-                    </td>
-                    <td>
-                      <span
-                        className={`mkt-pill ${c.approvedPostsCount > 0 ? 'mkt-pill-blue' : 'mkt-pill-slate'}`}
-                      >
-                        {c.approvedPostsCount} Approved
-                      </span>
-                    </td>
-                    <td>
-                      <div className="mkt-actions-flex">
+                      </td>
+
+                      {/* 5. Read-Only Inspect Action */}
+                      <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
-                          className="mkt-btn-table-action"
-                          onClick={() => handleViewCustomerDetails(c)}
-                          title="View Business Profile & Details"
+                          className="desk-action-btn"
+                          onClick={() => handleOpenDetails(c)}
                         >
-                          <Eye size={13} />
-                          <span>Details</span>
+                          Details →
                         </button>
-                        <button
-                          type="button"
-                          className="mkt-btn-table-action primary"
-                          onClick={() => handleOpenWalletDrawer(c)}
-                          title="View Wallet Ledger Transactions"
-                        >
-                          <Wallet size={13} />
-                          <span>Ledger</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
           </table>
         </SmartTable>
       </div>
 
-      {/* 5. Customer Details Modal (Comprehensive 360° Profile & All Intake Fields) */}
-      {selectedCustomer && (
-        <div className="marketing-modal-backdrop" onClick={() => setSelectedCustomer(null)}>
-          <div
-            className="marketing-modal-box"
-            style={{ maxWidth: '820px', width: '95%', maxHeight: '90vh' }}
-            onClick={(e) => e.stopPropagation()}
+      {/* Read-Only Slide-Over Client Inspector Drawer (All Customer Details, Zero Edit Actions) */}
+      <CleanSlideDrawer
+        isOpen={Boolean(selectedCust)}
+        onClose={() => setSelectedCust(null)}
+        title={selectedCust ? resolveCustomerIdentity(selectedCust).displayName : ''}
+        subtitle={
+          selectedCust
+            ? `@${resolveCustomerIdentity(selectedCust).username || selectedCust.username || 'user'} · +91 ${selectedCust.phone}${selectedCust.city ? ` · ${selectedCust.city}` : ''}`
+            : ''
+        }
+        badge={
+          selectedCust && (
+            <>
+              <span
+                className={`desk-pill ${selectedCust.status === 'active' ? 'pill-emerald' : 'pill-rose'}`}
+              >
+                {selectedCust.status === 'active' ? 'Active' : 'Suspended'}
+              </span>
+              <span
+                className={`desk-pill ${selectedCust.profileStatus === 'complete' || (selectedCust.kycPercent || 0) >= 100 ? 'pill-emerald' : 'pill-amber'}`}
+              >
+                Profile{' '}
+                {selectedCust.profileStatus === 'complete'
+                  ? '100%'
+                  : `${selectedCust.kycPercent || 25}%`}
+              </span>
+              {normalizeDisplayAmmCode(selectedCust) && (
+                <span className="desk-pill pill-indigo" style={{ fontFamily: 'monospace' }}>
+                  {normalizeDisplayAmmCode(selectedCust)}
+                </span>
+              )}
+              <span
+                className="desk-pill"
+                style={{
+                  background: 'var(--adm-bg-muted, #f1f5f9)',
+                  color: 'var(--adm-text-muted, #64748b)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <Lock size={10} /> Read-Only
+              </span>
+            </>
+          )
+        }
+        footer={
+          <button
+            type="button"
+            className="saas-drawer-action-btn primary"
+            onClick={() => setSelectedCust(null)}
           >
-            {/* Modal Header */}
-            <div className="marketing-modal-header" style={{ padding: '16px 22px', borderBottom: '1px solid var(--adm-border, #e2e8f0)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                <div
-                  style={{
-                    width: '46px',
-                    height: '46px',
-                    borderRadius: '12px',
-                    background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
-                    color: '#ffffff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '1.25rem',
-                    fontWeight: 800,
-                    boxShadow: '0 4px 12px rgba(79, 70, 229, 0.25)',
-                    flexShrink: 0,
-                  }}
-                >
-                  {(selectedCustomer.name || selectedCustomer.companyName || 'C').charAt(0).toUpperCase()}
+            Close
+          </button>
+        }
+      >
+        {selectedCust && (
+          <>
+            {/* 1. Wallet & Billing Summary */}
+            <div className="saas-drawer-section">
+              <div className="saas-drawer-section-title">Wallet &amp; Billing</div>
+              <div className="saas-drawer-kv-grid">
+                <div>
+                  <div className="saas-drawer-kv-label">Wallet Balance</div>
+                  <div
+                    className="saas-drawer-kv-val"
+                    style={{
+                      fontSize: '1.1rem',
+                      color:
+                        (selectedCust.balance || 0) >= (selectedCust.dailyPacing || 300)
+                          ? '#059669'
+                          : '#e11d48',
+                    }}
+                  >
+                    {formatINR(selectedCust.balance || 0)}
+                  </div>
                 </div>
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)' }}>
-                      {selectedCustomer.companyName || selectedCustomer.name}
-                    </h3>
-                    <span className="mkt-pill mkt-pill-green" style={{ fontSize: '0.72rem' }}>
-                      ✓ 100% KYC Verified
-                    </span>
-                    <span
-                      className={`mkt-pill ${selectedCustomer.profileStatus === 'complete' ? 'mkt-pill-green' : 'mkt-pill-amber'}`}
-                      style={{ fontSize: '0.72rem' }}
-                    >
-                      {selectedCustomer.profileStatus === 'complete' ? 'Profile Complete ✓' : 'Profile Incomplete'}
-                    </span>
-                    {selectedCustomer.paymentStatus === 'paid' && (
-                      <span className="mkt-pill mkt-pill-green" style={{ fontSize: '0.72rem' }}>
-                        Paid Customer
-                      </span>
-                    )}
+                  <div className="saas-drawer-kv-label">Daily Budget / Runway</div>
+                  <div className="saas-drawer-kv-val">
+                    ₹{selectedCust.dailyPacing || 300}/day ({selectedCust.runwayDays || 0} days)
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '4px', fontSize: '0.78rem', color: 'var(--adm-text-muted, #64748b)', flexWrap: 'wrap' }}>
-                    <span>
-                      Handle: <strong style={{ color: '#6366f1' }}>@{selectedCustomer.username || 'user'}</strong>
-                    </span>
-                    <span>•</span>
-                    <span>
-                      Customer ID: <code style={{ fontFamily: 'monospace', color: 'var(--adm-text-body, #334155)' }}>{selectedCustomer.customerId || selectedCustomer.id}</code>
-                    </span>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Total Settled</div>
+                  <div className="saas-drawer-kv-val">
+                    {formatINR(selectedCust.amountPaid || selectedCust.balance || 0)}
+                  </div>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Payment Status</div>
+                  <div className="saas-drawer-kv-val">
+                    {selectedCust.paymentStatus === 'paid' || (selectedCust.balance || 0) > 0
+                      ? 'Paid'
+                      : 'Pending'}
+                  </div>
+                </div>
+                {(selectedCust.promoBalance || 0) > 0 && (
+                  <div>
+                    <div className="saas-drawer-kv-label">Promotional Credit</div>
+                    <div className="saas-drawer-kv-val" style={{ color: '#059669' }}>
+                      {formatINR(selectedCust.promoBalance)}
+                    </div>
+                  </div>
+                )}
+                <div>
+                  <div className="saas-drawer-kv-label">Leads Dispatched</div>
+                  <div className="saas-drawer-kv-val">
+                    {selectedCust.totalLeadsDispatched ?? drawerLeads.length ?? 0} delivered
+                    {(selectedCust.heldLeadsCount || 0) > 0
+                      ? ` (${selectedCust.heldLeadsCount} held)`
+                      : ''}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Account & Complete Business Profile Details */}
+            <div className="saas-drawer-section">
+              <div className="saas-drawer-section-title">Account &amp; Business Details</div>
+              <div className="saas-drawer-kv-grid">
+                <div>
+                  <div className="saas-drawer-kv-label">Customer / Business Name</div>
+                  <div className="saas-drawer-kv-val">
+                    {resolveCustomerIdentity(selectedCust).displayName}
+                  </div>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Contact Person</div>
+                  <div className="saas-drawer-kv-val">
+                    {resolveCustomerIdentity(selectedCust).contactPerson}
+                  </div>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Username</div>
+                  <div className="saas-drawer-kv-val">@{selectedCust.username || '—'}</div>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Mobile</div>
+                  <div
+                    className="saas-drawer-kv-val"
+                    style={{
+                      fontFamily: 'monospace',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <Phone size={12} color="#059669" />
+                    <span>+91 {selectedCust.phone}</span>
                     <button
                       type="button"
-                      onClick={() => copyToClipboard(selectedCustomer.customerId || selectedCustomer.id, 'id')}
-                      style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, color: copiedField === 'id' ? '#059669' : 'var(--adm-text-muted, #94a3b8)', display: 'inline-flex', alignItems: 'center' }}
-                      title="Copy Customer ID"
+                      onClick={() => copyValue(selectedCust.phone, 'phone')}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        cursor: 'pointer',
+                        padding: 2,
+                        color: 'var(--adm-text-muted, #64748b)',
+                      }}
+                      title="Copy mobile number"
                     >
-                      {copiedField === 'id' ? <Check size={13} style={{ color: '#059669' }} /> : <Copy size={13} />}
+                      {copiedKey === 'phone' ? (
+                        <Check size={12} color="#059669" />
+                      ) : (
+                        <Copy size={12} />
+                      )}
                     </button>
                   </div>
                 </div>
-              </div>
-              <button
-                type="button"
-                className="marketing-btn-close"
-                onClick={() => setSelectedCustomer(null)}
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="marketing-modal-body" style={{ padding: '20px 22px' }}>
-              {/* Top Quick Highlights Banner */}
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-                  gap: '12px',
-                  marginBottom: '20px',
-                  padding: '14px',
-                  background: 'var(--adm-bg-subtle, #f8fafc)',
-                  borderRadius: '12px',
-                  border: '1px solid var(--adm-border, #e2e8f0)',
-                }}
-              >
                 <div>
-                  <div className="mkt-form-help" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <Wallet size={12} /> Available Wallet Balance
-                  </div>
-                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#059669', fontFamily: 'monospace' }}>
-                    ₹{(selectedCustomer.availableBalance || 0).toLocaleString('en-IN')}
-                  </div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)', marginTop: '2px' }}>
-                    {selectedCustomer.runwayDays || Math.floor((selectedCustomer.availableBalance || 0) / Math.max(selectedCustomer.dailyAdSpend || 300, 1))} Days Runway
+                  <div className="saas-drawer-kv-label">Work Email</div>
+                  <div
+                    className="saas-drawer-kv-val"
+                    style={{ wordBreak: 'break-all', display: 'flex', alignItems: 'center', gap: 5 }}
+                  >
+                    <Mail size={12} />
+                    <span>{selectedCust.email || '—'}</span>
                   </div>
                 </div>
-
                 <div>
-                  <div className="mkt-form-help" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <CreditCard size={12} /> Daily Burn Rate
-                  </div>
-                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)', fontFamily: 'monospace' }}>
-                    ₹{selectedCustomer.dailyAdSpend || 300}<span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--adm-text-muted, #64748b)' }}>/day</span>
-                  </div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)', marginTop: '2px' }}>
-                    {(selectedCustomer.activeDays || []).length} of 7 Days Active
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mkt-form-help" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <Zap size={12} /> Marketing Campaign
-                  </div>
-                  <div style={{ marginTop: '3px' }}>
-                    {selectedCustomer.campaignStatus === 'Running' ? (
-                      <span className="mkt-pill mkt-pill-green">
-                        <span className="marketing-live-dot" /> Live Active
-                      </span>
-                    ) : (
-                      <span className="mkt-pill mkt-pill-slate">
-                        {selectedCustomer.campaignStatus || 'Paused'}
-                      </span>
+                  <div className="saas-drawer-kv-label">Marketing Code</div>
+                  <div
+                    className="saas-drawer-kv-val"
+                    style={{
+                      fontFamily: 'monospace',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <span>{normalizeDisplayAmmCode(selectedCust) || '—'}</span>
+                    {normalizeDisplayAmmCode(selectedCust) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyValue(normalizeDisplayAmmCode(selectedCust), 'amm')
+                        }
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          cursor: 'pointer',
+                          padding: 2,
+                          color: 'var(--adm-text-muted, #64748b)',
+                        }}
+                        title="Copy #AMM code"
+                      >
+                        {copiedKey === 'amm' ? (
+                          <Check size={12} color="#059669" />
+                        ) : (
+                          <Copy size={12} />
+                        )}
+                      </button>
                     )}
                   </div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)', marginTop: '4px' }}>
-                    {selectedCustomer.isDeductedToday ? '✓ Charged Today' : 'Not Charged Today'}
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Business Category</div>
+                  <div className="saas-drawer-kv-val">{selectedCust.category || '—'}</div>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Industry</div>
+                  <div className="saas-drawer-kv-val">{selectedCust.industry || '—'}</div>
+                </div>
+                <div>
+                  <div className="saas-drawer-kv-label">Location (City / State)</div>
+                  <div
+                    className="saas-drawer-kv-val"
+                    style={{ display: 'flex', alignItems: 'center', gap: 5 }}
+                  >
+                    <MapPin size={12} />
+                    <span>
+                      {[selectedCust.city, selectedCust.state, selectedCust.country]
+                        .filter(Boolean)
+                        .join(', ') || '—'}
+                    </span>
                   </div>
                 </div>
-
                 <div>
-                  <div className="mkt-form-help" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <Target size={12} /> Leads &amp; Creatives
+                  <div className="saas-drawer-kv-label">Website</div>
+                  <div
+                    className="saas-drawer-kv-val"
+                    style={{ wordBreak: 'break-all', display: 'flex', alignItems: 'center', gap: 5 }}
+                  >
+                    <Globe size={12} />
+                    <span>{selectedCust.website || '—'}</span>
                   </div>
-                  <div style={{ fontSize: '1.15rem', fontWeight: 700, color: '#6366f1' }}>
-                    {selectedCustomer.totalLeadsCount || 0} Leads
-                  </div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)', marginTop: '2px' }}>
-                    {selectedCustomer.approvedPostsCount || 0} Approved • {selectedCustomer.ideasCount || 0} Ideas
+                </div>
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <div className="saas-drawer-kv-label">Registered At (IST)</div>
+                  <div className="saas-drawer-kv-val">
+                    {formatIndianDateTime(
+                      selectedCust.registeredAt,
+                      selectedCust.registeredAtRaw || selectedCust.registered_at
+                    )}
                   </div>
                 </div>
               </div>
+            </div>
 
-              {/* Section 1: Business Profile & Intake (Information Filled by Customer) */}
-              <div
-                style={{
-                  background: 'var(--adm-bg-card, #ffffff)',
-                  border: '1px solid var(--adm-border, #e2e8f0)',
-                  borderRadius: '10px',
-                  padding: '16px',
-                  marginBottom: '16px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '14px', borderBottom: '1px solid var(--adm-border-subtle, #f1f5f9)', paddingBottom: '8px' }}>
-                  <Building2 size={16} style={{ color: '#6366f1' }} />
-                  <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)' }}>
-                    Company &amp; Business Intake Details
-                  </h4>
+            {/* 3. Profile Verification Checkpoints (Identical to /sales#customers) */}
+            <div className="saas-drawer-section">
+              <div className="saas-drawer-section-title">Profile Verification</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
+                  <CheckCircle2 size={15} color="#059669" /> Mobile Verified (+91{' '}
+                  {selectedCust.phone})
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
-                  <div>
-                    <div className="mkt-form-help">Company Legal Name</div>
-                    <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--adm-text-primary, #0f172a)' }}>
-                      {selectedCustomer.companyName || selectedCustomer.name}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">Authorized Owner / Signatory</div>
-                    <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--adm-text-primary, #0f172a)' }}>
-                      {selectedCustomer.contactPerson || selectedCustomer.owner || 'N/A'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">Business Category</div>
-                    <span className="mkt-pill mkt-pill-slate">{selectedCustomer.category || 'IT & Software'}</span>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">Industry / Target Niche</div>
-                    <div style={{ fontWeight: 600, color: 'var(--adm-text-body, #334155)' }}>
-                      {selectedCustomer.industry || 'General Business'}
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ marginTop: '14px', paddingTop: '10px', borderTop: '1px dashed var(--adm-border, #e2e8f0)' }}>
-                  <div className="mkt-form-help">Website / Landing Page</div>
-                  {selectedCustomer.website ? (
-                    <a
-                      href={selectedCustomer.website.startsWith('http') ? selectedCustomer.website : `https://${selectedCustomer.website}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ color: '#6366f1', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '5px', wordBreak: 'break-all' }}
-                    >
-                      <Globe size={13} />
-                      {selectedCustomer.website} <ExternalLink size={12} />
-                    </a>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
+                  {(selectedCust.kycPercent || 0) >= 50 ? (
+                    <CheckCircle2 size={15} color="#059669" />
                   ) : (
-                    <span style={{ color: 'var(--adm-text-muted, #94a3b8)', fontStyle: 'italic', fontSize: '0.85rem' }}>
-                      Not Provided
-                    </span>
+                    <Clock size={15} color="#d97706" />
                   )}
+                  Business Name &amp; Category ({selectedCust.category || 'Pending'})
                 </div>
-              </div>
-
-              {/* Section 2: Contact Information & Identity */}
-              <div
-                style={{
-                  background: 'var(--adm-bg-card, #ffffff)',
-                  border: '1px solid var(--adm-border, #e2e8f0)',
-                  borderRadius: '10px',
-                  padding: '16px',
-                  marginBottom: '16px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '14px', borderBottom: '1px solid var(--adm-border-subtle, #f1f5f9)', paddingBottom: '8px' }}>
-                  <User size={16} style={{ color: '#059669' }} />
-                  <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)' }}>
-                    Primary Contact &amp; Account Identity
-                  </h4>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
-                  <div>
-                    <div className="mkt-form-help">Direct Mobile / WhatsApp</div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <a
-                        href={`tel:${selectedCustomer.phone}`}
-                        style={{ fontWeight: 700, fontFamily: 'monospace', color: 'var(--adm-text-primary, #0f172a)', textDecoration: 'none' }}
-                      >
-                        +91 {selectedCustomer.phone}
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard(selectedCustomer.phone, 'phone')}
-                        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, color: copiedField === 'phone' ? '#059669' : 'var(--adm-text-muted, #94a3b8)' }}
-                        title="Copy Phone Number"
-                      >
-                        {copiedField === 'phone' ? <Check size={13} style={{ color: '#059669' }} /> : <Copy size={13} />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="mkt-form-help">Registered Work Email</div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      {selectedCustomer.email ? (
-                        <>
-                          <a
-                            href={`mailto:${selectedCustomer.email}`}
-                            style={{ fontWeight: 600, color: '#6366f1', textDecoration: 'none', wordBreak: 'break-all' }}
-                          >
-                            {selectedCustomer.email}
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => copyToClipboard(selectedCustomer.email, 'email')}
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, color: copiedField === 'email' ? '#059669' : 'var(--adm-text-muted, #94a3b8)' }}
-                            title="Copy Work Email"
-                          >
-                            {copiedField === 'email' ? <Check size={13} style={{ color: '#059669' }} /> : <Copy size={13} />}
-                          </button>
-                        </>
-                      ) : (
-                        <span style={{ color: 'var(--adm-text-muted, #94a3b8)', fontStyle: 'italic', fontSize: '0.85rem' }}>N/A</span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="mkt-form-help">Personal / Alternate Email</div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      {selectedCustomer.personalEmail ? (
-                        <>
-                          <a
-                            href={`mailto:${selectedCustomer.personalEmail}`}
-                            style={{ fontWeight: 600, color: '#6366f1', textDecoration: 'none', wordBreak: 'break-all' }}
-                          >
-                            {selectedCustomer.personalEmail}
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => copyToClipboard(selectedCustomer.personalEmail, 'pemail')}
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, color: copiedField === 'pemail' ? '#059669' : 'var(--adm-text-muted, #94a3b8)' }}
-                            title="Copy Personal Email"
-                          >
-                            {copiedField === 'pemail' ? <Check size={13} style={{ color: '#059669' }} /> : <Copy size={13} />}
-                          </button>
-                        </>
-                      ) : (
-                        <span style={{ color: 'var(--adm-text-muted, #94a3b8)', fontStyle: 'italic', fontSize: '0.85rem' }}>Not Provided</span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="mkt-form-help">Login Username</div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)' }}>
-                        @{selectedCustomer.username || 'user'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard(selectedCustomer.username, 'username')}
-                        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, color: copiedField === 'username' ? '#059669' : 'var(--adm-text-muted, #94a3b8)' }}
-                        title="Copy Username"
-                      >
-                        {copiedField === 'username' ? <Check size={13} style={{ color: '#059669' }} /> : <Copy size={13} />}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 3: Headquarters & Location Territory */}
-              <div
-                style={{
-                  background: 'var(--adm-bg-card, #ffffff)',
-                  border: '1px solid var(--adm-border, #e2e8f0)',
-                  borderRadius: '10px',
-                  padding: '16px',
-                  marginBottom: '16px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '14px', borderBottom: '1px solid var(--adm-border-subtle, #f1f5f9)', paddingBottom: '8px' }}>
-                  <MapPin size={16} style={{ color: '#d97706' }} />
-                  <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)' }}>
-                    Headquarters &amp; Operating Territory
-                  </h4>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px' }}>
-                  <div>
-                    <div className="mkt-form-help">City / Territory</div>
-                    <div style={{ fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)' }}>
-                      {selectedCustomer.city || 'Not Provided'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">State / Province</div>
-                    <div style={{ fontWeight: 600, color: 'var(--adm-text-body, #334155)' }}>
-                      {selectedCustomer.state || '—'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">Country</div>
-                    <div style={{ fontWeight: 600, color: 'var(--adm-text-body, #334155)' }}>
-                      {selectedCustomer.country || 'India'}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 4: Marketing Campaign & Weekly Pacing Engine */}
-              <div
-                style={{
-                  background: 'var(--adm-bg-card, #ffffff)',
-                  border: '1px solid var(--adm-border, #e2e8f0)',
-                  borderRadius: '10px',
-                  padding: '16px',
-                  marginBottom: '16px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '14px', borderBottom: '1px solid var(--adm-border-subtle, #f1f5f9)', paddingBottom: '8px' }}>
-                  <Calendar size={16} style={{ color: '#2563eb' }} />
-                  <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)' }}>
-                    Marketing Campaign &amp; Weekly Pacing Control
-                  </h4>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
-                  <div>
-                    <div className="mkt-form-help">Active Campaign Name</div>
-                    <div style={{ fontWeight: 600, color: 'var(--adm-text-primary, #0f172a)' }}>
-                      {selectedCustomer.campaignName || 'No Active Campaign'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">Pacing Schedule Preset</div>
-                    <span className="mkt-pill mkt-pill-slate" style={{ textTransform: 'capitalize' }}>
-                      {selectedCustomer.schedulePreset === 'weekdays'
-                        ? 'Mon - Fri (5 Days)'
-                        : selectedCustomer.schedulePreset === 'all_days'
-                        ? 'All 7 Days'
-                        : selectedCustomer.schedulePreset === 'weekends'
-                        ? 'Sat - Sun (Weekends)'
-                        : selectedCustomer.schedulePreset || 'Custom'}
-                    </span>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">Daily Spend Pacing</div>
-                    <div style={{ fontWeight: 800, color: '#059669', fontFamily: 'monospace' }}>
-                      ₹{selectedCustomer.dailyAdSpend || 300}/day
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">Today&apos;s Deduction Status</div>
-                    <div>
-                      {selectedCustomer.isDeductedToday ? (
-                        <span className="mkt-pill mkt-pill-green">✓ Charged &amp; Settled Today</span>
-                      ) : (
-                        <span className="mkt-pill mkt-pill-slate">Not Deducted Today</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ marginTop: '14px', paddingTop: '10px', borderTop: '1px dashed var(--adm-border, #e2e8f0)' }}>
-                  <div className="mkt-form-help" style={{ marginBottom: '6px' }}>
-                    Active Weekly Marketing Days ({(selectedCustomer.activeDays || []).length} of 7 Days Active)
-                  </div>
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    {ALL_WEEK_DAYS.map((day) => {
-                      const isActive = (selectedCustomer.activeDays || []).includes(day);
-                      return (
-                        <span
-                          key={day}
-                          className={`mkt-pill ${isActive ? 'mkt-pill-green' : 'mkt-pill-slate'}`}
-                          style={{
-                            padding: '4px 10px',
-                            borderRadius: '6px',
-                            fontSize: '0.74rem',
-                          }}
-                        >
-                          {day} {isActive ? '✓' : ''}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 5: Registration & Onboarding Audit Trail */}
-              <div
-                style={{
-                  background: 'var(--adm-bg-card, #ffffff)',
-                  border: '1px solid var(--adm-border, #e2e8f0)',
-                  borderRadius: '10px',
-                  padding: '16px',
-                  marginBottom: '16px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '14px', borderBottom: '1px solid var(--adm-border-subtle, #f1f5f9)', paddingBottom: '8px' }}>
-                  <ShieldCheck size={16} style={{ color: '#059669' }} />
-                  <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)' }}>
-                    Registration &amp; KYC Audit Trail
-                  </h4>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
-                  <div>
-                    <div className="mkt-form-help">Registration Source</div>
-                    <div style={{ fontSize: '0.82rem', fontFamily: 'monospace', color: 'var(--adm-text-body, #475569)', wordBreak: 'break-all' }}>
-                      {selectedCustomer.registeredFrom || 'https://admafia.marketing/#register'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">Registration Date &amp; Time</div>
-                    <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--adm-text-primary, #0f172a)' }}>
-                      {formatISTDate(selectedCustomer.registeredAt)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">Profile Completion Timestamp</div>
-                    <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--adm-text-primary, #0f172a)' }}>
-                      {selectedCustomer.completedAt ? formatISTDate(selectedCustomer.completedAt) : '100% KYC Verified'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">Total Lifetime Deposits</div>
-                    <div style={{ fontWeight: 700, fontFamily: 'monospace', color: 'var(--adm-text-primary, #0f172a)' }}>
-                      ₹{(selectedCustomer.totalPaid || 0).toLocaleString('en-IN')}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">Payment Settlement Status</div>
-                    <div>
-                      {selectedCustomer.paymentStatus === 'paid' ? (
-                        <span className="mkt-pill mkt-pill-green">✓ Settled &amp; Verified</span>
-                      ) : (
-                        <span className="mkt-pill mkt-pill-amber">Pending Payment</span>
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mkt-form-help">Enrollment Method</div>
-                    <span className="mkt-pill mkt-pill-slate">
-                      {selectedCustomer.isSelfRegistered !== false ? 'Customer Self-Registered' : 'Admin Onboarded'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 6: Deliverables Summary */}
-              <div
-                style={{
-                  background: 'var(--adm-bg-subtle, #f8fafc)',
-                  border: '1px solid var(--adm-border, #e2e8f0)',
-                  borderRadius: '10px',
-                  padding: '14px 16px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyItems: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
-                  <div style={{ flex: 1, minWidth: '140px' }}>
-                    <div className="mkt-form-help">Dispatched Leads</div>
-                    <strong style={{ fontSize: '1rem', color: 'var(--adm-text-primary, #0f172a)' }}>
-                      {selectedCustomer.totalLeadsCount || 0} Leads
-                    </strong>
-                  </div>
-                  <div style={{ flex: 1, minWidth: '140px' }}>
-                    <div className="mkt-form-help">Marketing Ideas</div>
-                    <strong style={{ fontSize: '1rem', color: '#6366f1' }}>
-                      {selectedCustomer.ideasCount || 0} Ideas
-                    </strong>
-                  </div>
-                  <div style={{ flex: 1, minWidth: '140px' }}>
-                    <div className="mkt-form-help">Approved Posts</div>
-                    <strong style={{ fontSize: '1rem', color: '#059669' }}>
-                      {selectedCustomer.approvedPostsCount || 0} Creatives
-                    </strong>
-                  </div>
-                  <div style={{ flex: 1, minWidth: '140px' }}>
-                    <div className="mkt-form-help">In Review / Draft</div>
-                    <strong style={{ fontSize: '1rem', color: '#d97706' }}>
-                      {(selectedCustomer.pendingPostsCount || 0) + (selectedCustomer.draftPostsCount || 0)} In Pipeline
-                    </strong>
-                  </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
+                  {(selectedCust.kycPercent || 0) >= 75 ? (
+                    <CheckCircle2 size={15} color="#059669" />
+                  ) : (
+                    <Clock size={15} color="#94a3b8" />
+                  )}
+                  City &amp; Contact Location ({selectedCust.city || 'Pending'})
                 </div>
               </div>
             </div>
 
-            {/* Modal Footer Actions */}
-            <div className="marketing-modal-footer" style={{ padding: '14px 22px', borderTop: '1px solid var(--adm-border, #e2e8f0)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-              <button
-                type="button"
-                className="mkt-btn-table-action primary"
-                onClick={() => {
-                  const cust = selectedCustomer;
-                  setSelectedCustomer(null);
-                  handleOpenWalletDrawer(cust);
-                }}
-                style={{ padding: '8px 14px', fontSize: '0.85rem' }}
-              >
-                <Wallet size={14} />
-                <span>View Wallet Ledger</span>
-              </button>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <button
-                  type="button"
-                  className="marketing-btn-primary"
-                  onClick={() => {
-                    const cust = selectedCustomer;
-                    setSelectedCustomer(null);
-                    onNavigateToDesk && onNavigateToDesk('build_ideas', cust.id);
-                  }}
-                >
-                  <Sparkles size={14} />
-                  <span>+ Build Ideas for this Customer</span>
-                </button>
-                <button
-                  type="button"
-                  className="mkt-btn-table-action"
-                  onClick={() => setSelectedCustomer(null)}
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 6. Wallet Ledger Transactions Drawer */}
-      {walletDrawerCustomer && (
-        <div className="marketing-modal-backdrop" onClick={() => setWalletDrawerCustomer(null)}>
-          <div className="marketing-modal-box" style={{ maxWidth: '780px' }} onClick={(e) => e.stopPropagation()}>
-            <div className="marketing-modal-header">
-              <div>
-                <h3 style={{ margin: 0 }}>Wallet Transactions Ledger</h3>
-                <div className="mkt-cell-sub">
-                  Customer: <strong>{walletDrawerCustomer.name}</strong> (+91 {walletDrawerCustomer.phone})
-                </div>
-              </div>
-              <button
-                type="button"
-                className="marketing-btn-close"
-                onClick={() => setWalletDrawerCustomer(null)}
-              >
-                ✕
-              </button>
-            </div>
-            <div className="marketing-modal-body" style={{ padding: '16px 24px' }}>
+            {/* 4. Sales Remarks & Follow-Up Notes (Read-Only) */}
+            <div className="saas-drawer-section">
               <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '16px',
-                  background: 'var(--adm-bg-subtle, #f8fafc)',
-                  border: '1px solid var(--adm-border, #e2e8f0)',
-                  borderRadius: '12px',
-                  marginBottom: '16px',
-                }}
+                className="saas-drawer-section-title"
+                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
               >
-                <div>
-                  <div className="mkt-form-help">Current Available Ad Balance</div>
-                  <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#059669', fontFamily: 'monospace' }}>
-                    ₹{walletDrawerCustomer.availableBalance.toLocaleString('en-IN')}
-                  </div>
-                </div>
-                <div>
-                  <div className="mkt-form-help">Daily Budget Pacing</div>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)' }}>
-                    ₹{walletDrawerCustomer.dailyAdSpend}/day
-                  </div>
-                </div>
+                <FileText size={13} /> Sales Remarks &amp; Follow-Ups (
+                {Array.isArray(selectedCust.salesRemarks) ? selectedCust.salesRemarks.length : 0})
               </div>
-
-              <h4 style={{ margin: '14px 0 10px 0', fontSize: '0.95rem' }}>Authoritative Transaction History</h4>
-              {loadingWalletTx ? (
-                <div style={{ textAlign: 'center', padding: '30px', color: 'var(--adm-text-muted, #64748b)' }}>
-                  <RefreshCw size={18} className="spin" /> Loading ledger records...
-                </div>
-              ) : walletTransactions.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '30px', color: 'var(--adm-text-muted, #64748b)' }}>
-                  No transaction history recorded yet for this customer.
+              {Array.isArray(selectedCust.salesRemarks) &&
+              selectedCust.salesRemarks.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {selectedCust.salesRemarks.slice(0, 6).map((rem, idx) => (
+                    <div
+                      key={rem.remarkId || idx}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        border: '1px solid var(--adm-border, #e2e8f0)',
+                        background: 'var(--adm-bg-muted, #f8fafc)',
+                        fontSize: '0.8rem',
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontWeight: 600,
+                          color: 'var(--adm-text-primary, #0f172a)',
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        {rem.note}
+                      </div>
+                      <div
+                        style={{
+                          marginTop: 5,
+                          fontSize: '0.71rem',
+                          color: 'var(--adm-text-muted, #64748b)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: 6,
+                        }}
+                      >
+                        <span>By {rem.authorName || 'Sales'}</span>
+                        <span>{formatIndianDateTime(rem.createdAt)}</span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ) : (
-                <SmartTable
-                  title="Authoritative Transaction History"
-                  exportFilename={`customer-wallet-ledger-${walletDrawerCustomer.id || 'export'}`}
-                  defaultPageSize={10}
-                >
-                  <table className="marketing-table" style={{ fontSize: '0.84rem' }}>
-                    <thead>
-                      <tr>
-                        <th>Type</th>
-                        <th>Amount</th>
-                        <th>Balance After</th>
-                        <th>UTR / Reference</th>
-                        <th>Description</th>
-                        <th>Date &amp; Time</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {walletTransactions.map((tx) => (
-                        <tr key={tx.id}>
-                          <td>
-                            <span className={`mkt-pill ${tx.type === 'Credit' ? 'mkt-pill-green' : 'mkt-pill-amber'}`}>
-                              {tx.type}
-                            </span>
-                          </td>
-                          <td style={{ fontWeight: 700, fontFamily: 'monospace' }}>
-                            {tx.type === 'Credit' ? '+' : '-'}₹{tx.amount.toLocaleString('en-IN')}
-                          </td>
-                          <td style={{ fontFamily: 'monospace' }}>
-                            ₹{tx.balanceAfter.toLocaleString('en-IN')}
-                          </td>
-                          <td style={{ fontFamily: 'monospace', fontSize: '0.78rem' }}>{tx.utr}</td>
-                          <td>{tx.description}</td>
-                          <td style={{ whiteSpace: 'nowrap', fontSize: '0.78rem' }}>
-                            {new Date(tx.createdAt).toLocaleString('en-IN', {
-                              timeZone: 'Asia/Kolkata',
-                              day: '2-digit',
-                              month: 'short',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                              hour12: true,
-                            })}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </SmartTable>
+                <div style={{ fontSize: '0.8rem', color: 'var(--adm-text-muted, #64748b)' }}>
+                  No Sales remarks logged yet.
+                </div>
               )}
             </div>
-            <div className="marketing-modal-footer">
-              <button
-                type="button"
-                className="marketing-btn-primary"
-                onClick={() => setWalletDrawerCustomer(null)}
+
+            {/* 5. Recent Assigned Leads & Wallet Ledger Preview (Read-Only) */}
+            <div className="saas-drawer-section">
+              <div
+                className="saas-drawer-section-title"
+                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
               >
-                Done
-              </button>
+                <Layers size={13} /> Recent Assigned Leads ({drawerLeads.length})
+              </div>
+              {drawerLoadingExtra ? (
+                <div style={{ fontSize: '0.79rem', color: 'var(--adm-text-muted, #64748b)' }}>
+                  Loading leads...
+                </div>
+              ) : drawerLeads.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {drawerLeads.slice(0, 5).map((ld) => (
+                    <div
+                      key={ld.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '7px 10px',
+                        borderRadius: 8,
+                        border: '1px solid var(--adm-border, #e2e8f0)',
+                        fontSize: '0.79rem',
+                      }}
+                    >
+                      <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>
+                        {ld.displayPhone || `+91 ${ld.phone}`}
+                      </span>
+                      <span style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)' }}>
+                        {formatIndianDateTime(ld.createdAt, ld.createdAtRaw)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: '0.8rem', color: 'var(--adm-text-muted, #64748b)' }}>
+                  No leads dispatched to this client yet.
+                </div>
+              )}
             </div>
-          </div>
-        </div>
-      )}
-      <MarketingAdCopyModal
-        customer={adCopyCustomer}
-        marketingCode={adCopyCustomer?.marketingCode || ''}
-        onClose={() => setAdCopyCustomer(null)}
-      />
+
+            {drawerTxs.length > 0 && (
+              <div className="saas-drawer-section">
+                <div
+                  className="saas-drawer-section-title"
+                  style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                >
+                  <Wallet size={13} /> Recent Wallet Activity ({drawerTxs.length})
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {drawerTxs.slice(0, 5).map((tx) => (
+                    <div
+                      key={tx.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '7px 10px',
+                        borderRadius: 8,
+                        border: '1px solid var(--adm-border, #e2e8f0)',
+                        fontSize: '0.78rem',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontWeight: 700,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {tx.description || tx.method || tx.type}
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--adm-text-muted, #64748b)' }}>
+                          {formatIndianDateTime(tx.createdAt)}
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          fontWeight: 800,
+                          color: String(tx.type).toLowerCase() === 'debit' ? '#e11d48' : '#059669',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {String(tx.type).toLowerCase() === 'debit' ? '-' : '+'}
+                        {formatINR(tx.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </CleanSlideDrawer>
     </div>
   );
 }
-
