@@ -4,24 +4,11 @@ import {
   RefreshCw,
   Play,
   Square,
-  Wallet,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import marketingApi from '../services/marketingApi';
 import adminAuthApi from '../services/adminAuthApi';
 import '../sales/sales.css';
-
-const formatMoney = (amount, currency = 'INR') => {
-  const code = String(currency || 'INR').toUpperCase();
-  if (code === 'USD') {
-    return `$${Number(amount || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
-  }
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(amount || 0);
-};
 
 export default function MarketingPostControlDesk() {
   const [customers, setCustomers] = useState([]);
@@ -30,7 +17,6 @@ export default function MarketingPostControlDesk() {
   const [togglingId, setTogglingId] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'running' | 'stopped'
-  const [lastSyncedAt, setLastSyncedAt] = useState('');
 
   const loadPostControl = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -39,15 +25,6 @@ export default function MarketingPostControlDesk() {
       const res = await marketingApi.getPostControlList({ force: true });
       if (res?.ok && Array.isArray(res.customers)) {
         setCustomers(res.customers);
-        setLastSyncedAt(
-          new Date().toLocaleTimeString('en-IN', {
-            timeZone: 'Asia/Kolkata',
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-            hour12: true,
-          })
-        );
       }
     } catch (err) {
       console.error('[MarketingPostControlDesk] Load error:', err);
@@ -57,7 +34,7 @@ export default function MarketingPostControlDesk() {
     }
   }, []);
 
-  // Live auto-sync every 8 seconds so wallet balances & post states stay live
+  // Auto-sync every 8 seconds so post states stay live across operators
   useEffect(() => {
     loadPostControl(false);
     const timer = setInterval(() => {
@@ -83,16 +60,6 @@ export default function MarketingPostControlDesk() {
               ? {
                   ...item,
                   isPostRunning: Boolean(res.isPostRunning),
-                  walletBalance:
-                    res.walletBalance !== undefined ? res.walletBalance : item.walletBalance,
-                  promoBalance:
-                    res.promoBalance !== undefined ? res.promoBalance : item.promoBalance,
-                  spendableBalance:
-                    res.spendableBalance !== undefined
-                      ? res.spendableBalance
-                      : item.spendableBalance,
-                  isDeductedToday:
-                    res.isDeductedToday !== undefined ? res.isDeductedToday : item.isDeductedToday,
                   marketingCode: res.marketingCode || item.marketingCode,
                 }
               : item
@@ -104,9 +71,9 @@ export default function MarketingPostControlDesk() {
           position: 'top-end',
           icon: 'success',
           title: res.isPostRunning ? 'Post Started' : 'Post Stopped',
-          text: `${cust.name} • Wallet: ${formatMoney(res.walletBalance ?? cust.walletBalance, cust.currency)}`,
+          text: cust.name,
           showConfirmButton: false,
-          timer: 2000,
+          timer: 1800,
         });
       }
     } catch (err) {
@@ -114,10 +81,10 @@ export default function MarketingPostControlDesk() {
         toast: true,
         position: 'top-end',
         icon: 'error',
-        title: 'Cannot Start Post',
+        title: 'Action Failed',
         text: err?.message || 'Could not update post status.',
         showConfirmButton: false,
-        timer: 3200,
+        timer: 2800,
       });
     } finally {
       setTogglingId('');
@@ -150,32 +117,9 @@ export default function MarketingPostControlDesk() {
       {/* Minimal Header */}
       <div className="saas-page-head" style={{ marginBottom: 16 }}>
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <h1 style={{ margin: 0 }}>Start / Stop Post</h1>
-            <span
-              className="desk-pill pill-emerald"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                fontSize: '0.72rem',
-                fontWeight: 800,
-              }}
-            >
-              <span
-                style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: '50%',
-                  background: '#10b981',
-                  display: 'inline-block',
-                }}
-              />
-              Live Wallet Balance {lastSyncedAt ? `· ${lastSyncedAt}` : ''}
-            </span>
-          </div>
+          <h1 style={{ margin: 0 }}>Start / Stop Post</h1>
           <p style={{ marginTop: 4 }}>
-            All customers with live updated wallet balance and 1-click Start Post / Stop Post toggle.
+            All customers with 1-click Start Post / Stop Post toggle.
           </p>
         </div>
 
@@ -231,14 +175,13 @@ export default function MarketingPostControlDesk() {
         </div>
       </div>
 
-      {/* Ultra-Clean 3-Column Table: Customer Name | Live Wallet Balance | Start / Stop Post Toggle */}
+      {/* Ultra-Clean 2-Column Table: Customer Name | Post Toggle */}
       <div className="desk-table-card">
         <div style={{ overflowX: 'auto' }}>
           <table className="desk-table" style={{ width: '100%' }}>
             <thead>
               <tr>
                 <th>Customer Name</th>
-                <th>Live Wallet Balance</th>
                 <th style={{ textAlign: 'right' }}>Post Toggle</th>
               </tr>
             </thead>
@@ -246,20 +189,20 @@ export default function MarketingPostControlDesk() {
               {loading ? (
                 <tr>
                   <td
-                    colSpan={3}
+                    colSpan={2}
                     style={{
                       textAlign: 'center',
                       padding: '40px 20px',
                       color: 'var(--adm-text-muted, #64748b)',
                     }}
                   >
-                    Loading customers &amp; live wallet balances...
+                    Loading customers...
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={3}
+                    colSpan={2}
                     style={{
                       textAlign: 'center',
                       padding: '40px 20px',
@@ -273,10 +216,6 @@ export default function MarketingPostControlDesk() {
                 filtered.map((c) => {
                   const isBusy = togglingId === c.id;
                   const isRunning = Boolean(c.isPostRunning);
-                  const hasFundsOrSettled =
-                    c.isDeductedToday ||
-                    c.hasFutureBooked ||
-                    (c.spendableBalance || 0) >= (c.dailyBudget || 300);
 
                   return (
                     <tr key={c.id}>
@@ -330,53 +269,7 @@ export default function MarketingPostControlDesk() {
                         </div>
                       </td>
 
-                      {/* 2. Live Updated Wallet Balance */}
-                      <td>
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 8,
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <Wallet
-                            size={15}
-                            color={hasFundsOrSettled ? '#059669' : '#e11d48'}
-                            style={{ flexShrink: 0 }}
-                          />
-                          <span
-                            style={{
-                              fontWeight: 900,
-                              fontSize: '1.04rem',
-                              fontVariantNumeric: 'tabular-nums',
-                              color: hasFundsOrSettled
-                                ? 'var(--adm-text-primary, #0f172a)'
-                                : '#e11d48',
-                            }}
-                          >
-                            {formatMoney(c.walletBalance, c.currency)}
-                          </span>
-                          {(c.promoBalance || 0) > 0 && (
-                            <span
-                              className="desk-pill pill-emerald"
-                              style={{ fontSize: '0.68rem', fontWeight: 800 }}
-                            >
-                              +{formatMoney(c.promoBalance, c.currency)} Promo
-                            </span>
-                          )}
-                          {c.isDeductedToday && (
-                            <span
-                              className="desk-pill pill-indigo"
-                              style={{ fontSize: '0.68rem', fontWeight: 700 }}
-                            >
-                              ✓ Paid Today
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* 3. Single Toggle: Start Post / Stop Post */}
+                      {/* 2. Single Toggle: Start Post / Stop Post */}
                       <td style={{ textAlign: 'right' }}>
                         <div
                           style={{

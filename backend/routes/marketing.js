@@ -2515,16 +2515,9 @@ marketingRouter.post('/customers/:id/toggle-post', async (req, res) => {
       let curCashBal = roundMoney(wallet.availableBalance || 0);
       let curPromoBal = roundMoney(getActivePromoBalance(wallet, now));
       let deductedAmount = 0;
+      const totalSpendable = roundMoney(curCashBal + curPromoBal);
 
-      if (!alreadySettledToday && !hasFutureBookedOnly) {
-        const totalSpendable = roundMoney(curCashBal + curPromoBal);
-        if (totalSpendable < dailySpend) {
-          throw new HttpError(
-            400,
-            `Insufficient wallet balance (${currencySym}${totalSpendable}). Minimum ${currencySym}${dailySpend} required to Start Post.`
-          );
-        }
-
+      if (!alreadySettledToday && !hasFutureBookedOnly && totalSpendable >= dailySpend) {
         const promoUse = Math.min(curPromoBal, dailySpend);
         const cashUse = roundMoney(dailySpend - promoUse);
 
@@ -2603,7 +2596,13 @@ marketingRouter.post('/customers/:id/toggle-post', async (req, res) => {
       } else {
         await Wallet.updateOne(
           { customerId: custId },
-          { $set: { adCampaignActive: true, marketingCode: effectiveCode, updatedAt: now } },
+          {
+            $set: {
+              ...(alreadySettledToday || hasFutureBookedOnly ? { adCampaignActive: true } : {}),
+              marketingCode: effectiveCode,
+              updatedAt: now,
+            },
+          },
           { session }
         );
       }
