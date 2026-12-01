@@ -3733,6 +3733,77 @@ app.post('/api/sales/customers/:id/remarks', requireStaff(['sales', 'super admin
   }
 });
 
+app.patch('/api/sales/customers/:id/name', requireStaff(['sales', 'super admin', 'marketing']), async (req, res) => {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    const cleanPhone = rawId.replace(/\D/g, '').slice(-10);
+    const cust = await findCustomerByIdOrPhone(rawId, cleanPhone);
+    if (!cust) {
+      return res.status(404).json({ ok: false, error: 'Customer not found.' });
+    }
+
+    const { companyName, name, contactPerson, contact } = req.body || {};
+    const cleanCompany = String(companyName ?? name ?? '').trim();
+    if (cleanCompany.length < 2) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Please enter a valid customer / business name (at least 2 characters).',
+      });
+    }
+    if (cleanCompany.length > 120) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Customer name must be 120 characters or fewer.',
+      });
+    }
+
+    const rawContactInput = contactPerson !== undefined ? contactPerson : contact;
+    const cleanContact =
+      rawContactInput !== undefined
+        ? (String(rawContactInput || '').trim().slice(0, 120) || cleanCompany)
+        : (String(cust.contactPerson || '').trim() || cleanCompany);
+
+    const now = new Date();
+
+    // Surgical $set ONLY on companyName & contactPerson — phone, username, passwordHash,
+    // wallet balances, bookedDates, leads, remarks, and profile status remain 100% untouched.
+    await Customer.updateOne(
+      { _id: cust._id },
+      {
+        $set: {
+          companyName: cleanCompany,
+          contactPerson: cleanContact,
+          updatedAt: now,
+        },
+      }
+    );
+
+    // Non-destructive display-label sync across linked operational records
+    await Promise.all([
+      Lead.updateMany({ customerId: cust._id }, { $set: { companyName: cleanCompany } }).catch(() => {}),
+      PendingVerification.updateMany(
+        { customerId: cust._id },
+        { $set: { companyName: cleanCompany, contactPerson: cleanContact } }
+      ).catch(() => {}),
+      cust.phone
+        ? SystemUser.updateMany(
+            { role: 'Client User', phone: cust.phone },
+            { $set: { fullName: cleanContact } }
+          ).catch(() => {})
+        : Promise.resolve(),
+    ]);
+
+    const viewRow = await getCustomerViewRowById(cust._id);
+    return res.json({
+      ok: true,
+      customer: mapCustomerRow(viewRow),
+    });
+  } catch (err) {
+    console.error('[PATCH /api/sales/customers/:id/name]', err);
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.patch('/api/sales/customers/:id/followup-status', requireStaff(['sales', 'super admin', 'marketing']), async (req, res) => {
   try {
     const rawId = String(req.params.id || '').trim();

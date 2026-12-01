@@ -45,6 +45,7 @@ import CleanSlideDrawer from '../components/CleanSlideDrawer';
 import SalesAddMoneyModal from './SalesAddMoneyModal';
 import SalesRegisterCustomerModal from './SalesRegisterCustomerModal';
 import SalesEditLeadModal from './SalesEditLeadModal';
+import SalesEditCustomerNameModal from './SalesEditCustomerNameModal';
 import SalesCustomerRemarkModal, {
   SalesRemarkInlineBadge,
   getCustomerFollowUpState,
@@ -1025,6 +1026,7 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
   const [selectedCust, setSelectedCust] = useState(null);
   const [addMoneyCust, setAddMoneyCust] = useState(null);
   const [remarkCust, setRemarkCust] = useState(null);
+  const [editNameCust, setEditNameCust] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
   const [passwordLoading, setPasswordLoading] = useState(false);
   const [passwordError, setPasswordError] = useState('');
@@ -1641,6 +1643,23 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
                     {/* 5. Clean Row Actions (All secondary actions live inside Slide-Over Drawer!) */}
                     <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                       <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          className="desk-action-btn"
+                          onClick={() => setEditNameCust(c)}
+                          style={{
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            background: 'var(--adm-soft-amber-bg, #fffbeb)',
+                            color: 'var(--adm-soft-amber-text, #b45309)',
+                            borderColor: 'var(--adm-soft-amber-border, #fde68a)',
+                          }}
+                          title="Edit customer name (same mobile & login kept intact)"
+                        >
+                          <Edit3 size={12} /> Edit
+                        </button>
                         <a
                           href={buildCustomerLeadHref(c, 'add', 'customers')}
                           onClick={(e) => navigateToCustomerLeadPage(c, 'add', 'customers', e)}
@@ -1770,6 +1789,13 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
                 <button
                   type="button"
                   className="saas-drawer-action-btn"
+                  onClick={() => setEditNameCust(selectedCust)}
+                >
+                  <Edit3 size={14} /> Edit Name
+                </button>
+                <button
+                  type="button"
+                  className="saas-drawer-action-btn"
                   onClick={() => setAddMoneyCust(selectedCust)}
                 >
                   <Wallet size={14} /> + Add Money
@@ -1887,6 +1913,29 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
           </>
         )}
       </CleanSlideDrawer>
+
+      {/* SALES EDIT CUSTOMER NAME MODAL (Surgical Rename — Zero Data Loss, Same Login) */}
+      <SalesEditCustomerNameModal
+        customer={editNameCust}
+        onClose={() => setEditNameCust(null)}
+        onSaved={(updatedCust) => {
+          if (setCustomers && updatedCust) {
+            setCustomers((prev) =>
+              prev.map((item) =>
+                item.id === updatedCust.id || item.phone === updatedCust.phone
+                  ? { ...item, ...updatedCust }
+                  : item
+              )
+            );
+          }
+          if (
+            selectedCust &&
+            (selectedCust.id === updatedCust.id || selectedCust.phone === updatedCust.phone)
+          ) {
+            setSelectedCust((prev) => ({ ...prev, ...updatedCust }));
+          }
+        }}
+      />
 
       {/* SALES CUSTOMER REMARK & FOLLOW-UP MODAL */}
       <SalesCustomerRemarkModal

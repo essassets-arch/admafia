@@ -400,6 +400,17 @@ export const crmApi = {
   },
 
   /**
+   * Surgical Customer Name Rename (Staff-Only — preserves phone, username, password, wallet & leads)
+   */
+  async updateCustomerName(idOrPhone, payload) {
+    const res = await apiRequest(`/sales/customers/${encodeURIComponent(idOrPhone)}/name`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    return res.customer;
+  },
+
+  /**
    * Sales Executive Remarks & Next Follow-Up Schedule (Staff-Only)
    */
   async addCustomerSalesRemark(idOrPhone, payload) {
