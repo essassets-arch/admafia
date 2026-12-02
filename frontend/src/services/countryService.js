@@ -1,6 +1,29 @@
+export const DEFAULT_COUNTRY_PRICING = {
+  id: 'ip_price_in',
+  country_code: 'IN',
+  country_name: 'India',
+  currency_code: 'INR',
+  currency_symbol: '₹',
+  currency_position: 'before',
+  decimal_precision: 0,
+  daily_min_budget: 300,
+  monthly_budget: 9000,
+  min_wallet_topup: 300,
+  tax_name: 'GST',
+  tax_rate: 18,
+  payment_gateway: 'razorpay',
+  phone_code: '+91',
+  flag_emoji: '',
+  is_active: true,
+  is_default: true,
+  is_auto_detected: false,
+  is_fallback: true,
+  is_manual_override: false,
+};
+
 let currentCountry = typeof window !== 'undefined' && window.__ADMAFIA_COUNTRY__
   ? { ...window.__ADMAFIA_COUNTRY__, is_auto_detected: true, is_manual_override: false }
-  : null;
+  : { ...DEFAULT_COUNTRY_PRICING };
 let allAvailableCountries = [];
 let listeners = new Set();
 let isInitialized = false;
@@ -63,8 +86,8 @@ function notifyListeners() {
   listeners.forEach((listener) => {
     try {
       listener(typeof window !== 'undefined' && window.__ADMAFIA_IS_SERVER_RENDER__
-        ? window.__ADMAFIA_COUNTRY__ || null
-        : currentCountry, allAvailableCountries);
+        ? window.__ADMAFIA_COUNTRY__ || DEFAULT_COUNTRY_PRICING
+        : (currentCountry || DEFAULT_COUNTRY_PRICING), allAvailableCountries);
     } catch (e) {
       console.error('[countryService] Listener error:', e);
     }
@@ -73,7 +96,10 @@ function notifyListeners() {
 
 export const countryService = {
   getCurrentCountry() {
-    return currentCountry;
+    if (typeof window !== 'undefined' && window.__ADMAFIA_IS_SERVER_RENDER__) {
+      return window.__ADMAFIA_COUNTRY__ || DEFAULT_COUNTRY_PRICING;
+    }
+    return currentCountry || DEFAULT_COUNTRY_PRICING;
   },
 
   getAllCountries() {
@@ -87,8 +113,8 @@ export const countryService = {
     listeners.add(listener);
     // Call immediately with current state
     listener(typeof window !== 'undefined' && window.__ADMAFIA_IS_SERVER_RENDER__
-      ? window.__ADMAFIA_COUNTRY__ || null
-      : currentCountry, allAvailableCountries);
+      ? window.__ADMAFIA_COUNTRY__ || DEFAULT_COUNTRY_PRICING
+      : (currentCountry || DEFAULT_COUNTRY_PRICING), allAvailableCountries);
     return () => {
       listeners.delete(listener);
     };
@@ -98,8 +124,8 @@ export const countryService = {
    * Initialize country detection from backend API
    */
   async init() {
-    if (typeof window === 'undefined' || window.__ADMAFIA_IS_SERVER_RENDER__) {
-      return currentCountry;
+    if (typeof window === 'undefined' || typeof document === 'undefined' || window.__ADMAFIA_IS_SERVER_RENDER__) {
+      return currentCountry || DEFAULT_COUNTRY_PRICING;
     }
     if (initPromise) return initPromise;
 
@@ -117,7 +143,6 @@ export const countryService = {
               allAvailableCountries = data.countries;
             }
 
-            // Otherwise, adopt the server-side auto-detected country
             currentCountry = {
               ...data.country,
               is_auto_detected: data.isAutoDetected,
@@ -128,16 +153,15 @@ export const countryService = {
             isInitialized = true;
             return currentCountry;
           }
-          currentCountry = null;
-          notifyListeners();
-        } else {
-          currentCountry = null;
-          notifyListeners();
         }
       } catch (err) {
-      console.warn('[countryService] Network error during country detection:', err.message);
+        console.warn('[countryService] Network error during country detection:', err.message);
       }
 
+      if (!currentCountry) {
+        currentCountry = { ...DEFAULT_COUNTRY_PRICING };
+        notifyListeners();
+      }
       isInitialized = true;
       return currentCountry;
     })();
@@ -147,8 +171,8 @@ export const countryService = {
 
 };
 
-// Start background initialization immediately
-if (typeof window !== 'undefined' && !window.__ADMAFIA_IS_SERVER_RENDER__) {
+// Start background initialization immediately in real browsers only (skip Node SSR)
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__ADMAFIA_IS_SERVER_RENDER__) {
   countryService.init().catch(() => {});
 }
 

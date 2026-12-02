@@ -8,7 +8,6 @@ if (!globalThis.window) {
 }
 
 export async function renderHomepage(country) {
-  const { default: App } = await import('./App.jsx');
   const previous = {
     rendering: globalThis.window.__ADMAFIA_IS_SERVER_RENDER__,
     country: globalThis.window.__ADMAFIA_COUNTRY__,
@@ -16,6 +15,7 @@ export async function renderHomepage(country) {
   globalThis.window.__ADMAFIA_IS_SERVER_RENDER__ = true;
   globalThis.window.__ADMAFIA_COUNTRY__ = country;
   try {
+    const { default: App } = await import('./App.jsx');
     return renderToString(React.createElement(App, { initialCountry: country }));
   } finally {
     globalThis.window.__ADMAFIA_IS_SERVER_RENDER__ = previous.rendering;

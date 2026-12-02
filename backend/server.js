@@ -1330,13 +1330,10 @@ app.post('/api/auth/register', registerAbuseLimiter, async (req, res) => {
       });
     }
 
-    // New accounts use the server-detected IP pricing. Browser submitted country
-    // and currency are not authoritative. Existing accounts retain their billing currency.
+    // New accounts use the server-detected IP pricing (falling back safely to default IN pricing if ISP subnet is unlisted).
+    // Browser submitted country and currency are not authoritative. Existing accounts retain their billing currency.
     const visitorPricing = await resolveVisitorCountry(req);
-    if (!visitorPricing.country) {
-      return res.status(400).json({ ok: false, error: 'We could not verify your location for billing. Please retry from a network with a public IP.' });
-    }
-    const detectedCountryCode = visitorPricing.detectedCode;
+    const detectedCountryCode = visitorPricing.detectedCode || 'IN';
     const cleanCountryCode = detectedCountryCode;
     const rawPhone = String(phone || mobile || '').trim();
     const cleanDigits = rawPhone.replace(/\D/g, '');
@@ -5932,14 +5929,8 @@ if (fs.existsSync(frontendDistPath)) {
     try {
       if (databaseReady) await databaseReady;
       const detection = await resolveVisitorCountry(req);
-      const country = getPricingForCountryCode(detection.detectedCode);
-      if (!country) {
-        let html = await fs.promises.readFile(path.join(frontendDistPath, 'index.html'), 'utf8');
-        const notice = '<div class="country-pricing-unavailable" role="status">We could not determine country pricing for your location.</div>';
-        html = html.replace('<div id="root"></div>', `<div id="root">${notice}</div>`);
-        res.set({ 'Cache-Control': 'private, no-store', 'CDN-Cache-Control': 'no-store', 'Surrogate-Control': 'no-store', 'Content-Type': 'text/html; charset=utf-8' });
-        return res.status(503).send(html);
-      }
+      const effectiveCode = detection.detectedCode || 'IN';
+      const country = detection.country || getPricingForCountryCode(effectiveCode);
       const dailyAmount = Number(country.daily_min_budget);
       const priceNumber = new Intl.NumberFormat('en-US', {
         maximumFractionDigits: Number(country.decimal_precision || 0),
@@ -5961,7 +5952,7 @@ if (fs.existsSync(frontendDistPath)) {
         'Vary': 'CF-IPCountry, CF-Connecting-IP, X-Forwarded-For',
         'Content-Type': 'text/html; charset=utf-8',
       });
-      res.set('X-GeoIP-Country', detection.detectedCode);
+      res.set('X-GeoIP-Country', effectiveCode);
       return res.status(200).send(html);
     } catch (error) {
       return next(error);

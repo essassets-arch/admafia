@@ -477,7 +477,7 @@ export default function App({ initialCountry = null } = {}) {
 
   useEffect(() => {
     return countryService.subscribe((country) => {
-      setActiveCountry(country || null);
+      setActiveCountry(country || countryService.getCurrentCountry());
     });
   }, []);
 
@@ -915,18 +915,6 @@ export default function App({ initialCountry = null } = {}) {
           }}
         />
       </Suspense>
-    );
-  }
-
-  // Landing Page: If activeCountry could not be resolved, display safe notice
-  if (currentView === 'landing' && !activeCountry) {
-    return (
-      <main className="country-pricing-unavailable" role="status" style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '2rem' }}>
-        <div>
-          <h2 style={{ fontSize: '1.5rem', fontWeight: 700, marginBottom: '0.75rem', color: '#111827' }}>Pricing Unavailable</h2>
-          <p style={{ color: '#4b5563', maxWidth: '500px', lineHeight: 1.6 }}>Pricing is unavailable because we could not determine your location. Please try again from a network with a public IP.</p>
-        </div>
-      </main>
     );
   }
 

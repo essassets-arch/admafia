@@ -36,16 +36,19 @@ countryPricingRouter.get('/country-detection', async (req, res) => {
       'Vary': 'CF-IPCountry, CF-Connecting-IP, X-Forwarded-For',
     });
 
+    const resolvedCode = detection.detectedCode || 'IN';
+    const resolvedCountry = detection.country || getPricingForCountryCode(resolvedCode);
+
     return res.json({
       ok: true,
       success: true,
-      country: getPricingForCountryCode(detection.detectedCode),
-      detectedCode: detection.detectedCode,
-      isAutoDetected: detection.isAutoDetected,
-      isFallback: false,
-      pricingUnavailable: !detection.country,
-      pricing: detection.country ? getPricingForCountryCode(detection.detectedCode) : null,
-      defaultCountry: detection.defaultCountry,
+      country: resolvedCountry,
+      detectedCode: resolvedCode,
+      isAutoDetected: Boolean(detection.isAutoDetected),
+      isFallback: Boolean(detection.isFallback),
+      pricingUnavailable: false,
+      pricing: resolvedCountry,
+      defaultCountry: detection.defaultCountry || getPricingForCountryCode('IN'),
       countries: [],
     });
   } catch (err) {

@@ -7,6 +7,11 @@ let cachedPricing = null;
 let cachedPricingExpiresAt = 0;
 const CACHE_TTL_MS = 60 * 1000; // 60 seconds
 
+// Bounded in-memory cache for secondary MaxMind IP lookups (when offline geoip-lite misses newly allocated blocks)
+const remoteGeoCache = new Map();
+const REMOTE_GEO_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const REMOTE_GEO_MAX_ENTRIES = 5000;
+
 /**
  * Invalidate pricing cache when Super Admin updates rates
  */
@@ -16,7 +21,7 @@ export function invalidateCountryPricingCache() {
 }
 
 /**
- * Helper: Determine if an IP address is a private/local/bogon IP
+ * Helper: Determine if an IP address is a private/local/bogon/CGNAT IP
  */
 export function isPrivateOrLocalIp(ip) {
   if (!ip) return true;
@@ -28,7 +33,17 @@ export function isPrivateOrLocalIp(ip) {
     cleanIp.startsWith('10.') ||
     cleanIp.startsWith('192.168.') ||
     /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(cleanIp) ||
+    /^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./.test(cleanIp) ||
+    cleanIp.startsWith('169.254.') ||
+    cleanIp.startsWith('192.0.0.') ||
+    cleanIp.startsWith('192.0.2.') ||
+    cleanIp.startsWith('198.51.100.') ||
+    cleanIp.startsWith('203.0.113.') ||
+    /^198\.1[89]\./.test(cleanIp) ||
+    /^(22[4-9]|23[0-9]|24[0-9]|25[0-5])\./.test(cleanIp) ||
+    cleanIp.startsWith('0.') ||
     cleanIp.startsWith('fc00:') ||
+    cleanIp.startsWith('fd00:') ||
     cleanIp.startsWith('fe80:') ||
     cleanIp.startsWith('::ffff:127.') ||
     cleanIp === '0.0.0.0' ||
@@ -113,7 +128,7 @@ function isTrustedProxy(ip) {
 
 /**
  * Extract public client IP address from request headers & socket.
- * Strict security: Only trusts CF-Connecting-IP if upstream peer is verified Cloudflare.
+ * Strict security: Only trusts CF-Connecting-IP if upstream public hop is verified Cloudflare.
  */
 export function extractClientIp(req) {
   if (!req) return '127.0.0.1';
@@ -122,14 +137,22 @@ export function extractClientIp(req) {
 
   if (isTrustedProxy(peer)) {
     const xRealIp = normalizeIp(req.headers['x-real-ip']);
-    const upstreamPeer = isValidPublicIp(xRealIp) ? xRealIp : peer;
-    if (isCloudflareIp(upstreamPeer)) {
+    const forwarded = String(req.headers['x-forwarded-for'] || '')
+      .split(',')
+      .map((v) => normalizeIp(v))
+      .filter(isValidPublicIp);
+
+    const lastPublicHop = isValidPublicIp(xRealIp)
+      ? xRealIp
+      : (forwarded.length > 0 ? forwarded[forwarded.length - 1] : peer);
+
+    if (isCloudflareIp(lastPublicHop)) {
       const cfIp = normalizeIp(req.headers['cf-connecting-ip'] || req.headers['true-client-ip']);
       if (isValidPublicIp(cfIp)) return cfIp;
+      if (forwarded.length >= 2) return forwarded[forwarded.length - 2];
     }
-    if (isValidPublicIp(xRealIp)) return xRealIp;
 
-    const forwarded = String(req.headers['x-forwarded-for'] || '').split(',').map((v) => normalizeIp(v)).filter(isValidPublicIp);
+    if (isValidPublicIp(xRealIp)) return xRealIp;
     if (forwarded.length > 0) return forwarded[forwarded.length - 1];
   }
 
@@ -145,13 +168,61 @@ function getTrustedCloudflareCountry(req) {
   const socketIp = req?.socket?.remoteAddress || req?.connection?.remoteAddress;
   const peer = normalizeIp(socketIp);
   const xRealIp = normalizeIp(req?.headers?.['x-real-ip']);
-  const upstreamPeer = isTrustedProxy(peer) && isValidPublicIp(xRealIp) ? xRealIp : peer;
+  const forwarded = String(req?.headers?.['x-forwarded-for'] || '')
+    .split(',')
+    .map((v) => normalizeIp(v))
+    .filter(isValidPublicIp);
+  const lastPublicHop = isValidPublicIp(xRealIp)
+    ? xRealIp
+    : (forwarded.length > 0 ? forwarded[forwarded.length - 1] : peer);
+  const upstreamPeer = isTrustedProxy(peer) ? lastPublicHop : peer;
 
-  // STRICT: Only trust CF-IPCountry if the upstream connection is verified from Cloudflare
+  // STRICT: Only trust CF-IPCountry if the upstream public hop is verified from Cloudflare
   if (!isCloudflareIp(upstreamPeer)) return null;
 
   const value = String(req?.headers?.['cf-ipcountry'] || '').toUpperCase();
   return /^[A-Z]{2}$/.test(value) && !['XX', 'T1'].includes(value) ? value : null;
+}
+
+/**
+ * Secondary cached MaxMind lookup via api.country.is when offline geoip-lite
+ * lacks newly allocated APNIC/ISP subnets (e.g. 103.176.11.0/24).
+ */
+async function lookupRemoteCountryCode(clientIp) {
+  if (!isValidPublicIp(clientIp)) return null;
+  const now = Date.now();
+  const cached = remoteGeoCache.get(clientIp);
+  if (cached && now < cached.expiresAt) {
+    return cached.country;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1200);
+    try {
+      const res = await fetch(`https://api.country.is/${encodeURIComponent(clientIp)}`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const code = String(data?.country || '').trim().toUpperCase();
+        if (/^[A-Z]{2}$/.test(code) && !['XX', 'T1', 'ZZ'].includes(code)) {
+          if (remoteGeoCache.size >= REMOTE_GEO_MAX_ENTRIES) {
+            const oldestKey = remoteGeoCache.keys().next().value;
+            if (oldestKey) remoteGeoCache.delete(oldestKey);
+          }
+          remoteGeoCache.set(clientIp, { country: code, expiresAt: now + REMOTE_GEO_TTL_MS });
+          return code;
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // Non-fatal timeout or network hiccup; caller falls back cleanly to default IN pricing
+  }
+  return null;
 }
 
 /**
@@ -251,29 +322,46 @@ export function getPricingForCountryCode(countryCode) {
 }
 
 /**
- * Full detection handler: returns active country pricing for visitor
+ * Full detection handler: returns active country pricing for visitor.
+ * Priority:
+ *  1) Verified Cloudflare CF-IPCountry / local geoip-lite (0ms)
+ *  2) Secondary cached MaxMind lookup via api.country.is for unlisted ISP blocks (e.g. 103.176.11.x)
+ *  3) Safe default fallback to India ('IN' ₹300/Day) so public visitors are never locked out with 503 / Pricing Unavailable
  */
 export async function resolveVisitorCountry(req) {
-  const detectedCode = detectCountryCode(req);
+  let detectedCode = detectCountryCode(req);
+
+  if (!detectedCode) {
+    const clientIp = extractClientIp(req);
+    if (clientIp && !isPrivateOrLocalIp(clientIp)) {
+      detectedCode = await lookupRemoteCountryCode(clientIp);
+    }
+  }
+
   const pricing = getPricingForCountryCode(detectedCode);
   if (pricing) {
     return {
       success: true,
       country: pricing,
       isAutoDetected: true,
+      isFallback: false,
       detectedCode,
-      defaultCountry: null,
+      defaultCountry: getPricingForCountryCode('IN'),
     };
   }
 
-  // Do not misidentify unsupported countries or visitors whose IP cannot be resolved.
+  const fallbackCountry = {
+    ...getPricingForCountryCode('IN'),
+    is_auto_detected: false,
+    is_fallback: true,
+  };
   return {
-    success: false,
-    country: null,
+    success: true,
+    country: fallbackCountry,
     isAutoDetected: false,
-    isFallback: false,
-    detectedCode,
-    defaultCountry: null,
+    isFallback: true,
+    detectedCode: 'IN',
+    defaultCountry: fallbackCountry,
   };
 }
 

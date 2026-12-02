@@ -262,18 +262,11 @@ export function CustomerRegisterPage({ onRegistered, onSwitchToLogin, onBackToWe
     };
   }, [formData.username]);
 
-  if (!selectedCountry) {
-    return (
-      <main role="status">
-        Registration is unavailable because we could not determine your billing country. Please retry from a network with a public IP.
-      </main>
-    );
-  }
-
-  const isIndia = selectedCountry?.country_code === 'IN';
+  const activeRegistrationCountry = selectedCountry || countryService.getCurrentCountry();
+  const isIndia = activeRegistrationCountry?.country_code === 'IN';
   const phoneCode = isIndia ? '+91' : '';
-  const dailyRateText = formatDailyRate(selectedCountry);
-  const dailyBudgetText = formatDailyBudget(selectedCountry);
+  const dailyRateText = formatDailyRate(activeRegistrationCountry);
+  const dailyBudgetText = formatDailyBudget(activeRegistrationCountry);
 
   const cleanMobile = formData.mobile.trim();
   const isPhoneValid = isIndia
