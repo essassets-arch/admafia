@@ -2005,7 +2005,12 @@ app.get('/api/auth/admin-session', requireStaff(), async (req, res) => {
 app.get('/api/customers', requireStaff(), async (req, res) => {
   try {
     const rows = await getCustomerViewRows({});
-    res.json({ ok: true, customers: rows.map((r) => mapCustomerRow(r)) });
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.json({
+      ok: true,
+      customers: rows.map((r) => mapCustomerRow(r)),
+      syncedAt: new Date().toISOString(),
+    });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }

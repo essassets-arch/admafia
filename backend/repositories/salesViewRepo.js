@@ -148,17 +148,18 @@ async function buildViewRowsFor(customers, loadAll = false) {
       },
     ]),
   ]);
-  const walletByCust = new Map(wallets.map((w) => [w.customerId, w]));
-  const leadCountByCust = new Map(leadCounts.map((l) => [l._id, l.deliveredCount || 0]));
-  const heldCountByCust = new Map(leadCounts.map((l) => [l._id, l.heldCount || 0]));
-  return customers.map((c) =>
-    buildCustomerViewRow(
+  const walletByCust = new Map(wallets.map((w) => [String(w.customerId), w]));
+  const leadCountByCust = new Map(leadCounts.map((l) => [String(l._id), l.deliveredCount || 0]));
+  const heldCountByCust = new Map(leadCounts.map((l) => [String(l._id), l.heldCount || 0]));
+  return customers.map((c) => {
+    const cid = String(c._id);
+    return buildCustomerViewRow(
       c,
-      walletByCust.get(c._id),
-      leadCountByCust.get(c._id) || 0,
-      heldCountByCust.get(c._id) || 0
-    )
-  );
+      walletByCust.get(cid),
+      leadCountByCust.get(cid) || 0,
+      heldCountByCust.get(cid) || 0
+    );
+  });
 }
 
 /** Single customer view row by exact customer id (or null). */

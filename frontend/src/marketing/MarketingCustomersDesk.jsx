@@ -29,6 +29,24 @@ const formatINR = (val) =>
     maximumFractionDigits: 0,
   }).format(val || 0);
 
+const formatMoney = (val, currency = 'INR') => {
+  const code = String(currency || 'INR').toUpperCase();
+  const num = Number(val || 0);
+  if (code === 'USD') {
+    return `$${num.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  }
+  if (code === 'AED') {
+    return `AED ${num.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  }
+  if (code === 'GBP') {
+    return `£${num.toLocaleString('en-GB', { maximumFractionDigits: 2 })}`;
+  }
+  if (code === 'SAR') {
+    return `SAR ${num.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  }
+  return formatINR(num);
+};
+
 const formatIndianDateTime = (val, rawVal) => {
   const target = rawVal || val;
   if (!target) return '—';
@@ -194,6 +212,7 @@ export default function MarketingCustomersDesk() {
   const [rawCustomers, setRawCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState('');
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [selectedCust, setSelectedCust] = useState(null);
@@ -208,9 +227,18 @@ export default function MarketingCustomersDesk() {
     if (!silent) setLoading(true);
     else setRefreshing(true);
     try {
-      const list = await crmApi.getAllCustomers({ force: silent });
+      const list = await crmApi.getAllCustomers({ force: true, noCache: true });
       if (Array.isArray(list)) {
         setRawCustomers(list);
+        setLastSyncedAt(
+          new Date().toLocaleTimeString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: true,
+          })
+        );
         setSelectedCust((prev) => {
           if (!prev) return null;
           const fresh = list.find((c) => c.id === prev.id || c.phone === prev.phone);
@@ -225,13 +253,26 @@ export default function MarketingCustomersDesk() {
     }
   }, []);
 
+  // Real-time live wallet sync: 5s visible poll + instant focus/visibility/SSE triggers
   useEffect(() => {
     loadAllCustomers(false);
     const poll = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       loadAllCustomers(true);
-    }, 20000);
-    return () => clearInterval(poll);
+    }, 5000);
+    const handleLiveRefresh = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadAllCustomers(true);
+    };
+    window.addEventListener('focus', handleLiveRefresh);
+    window.addEventListener('admafia:live-wallet-update', handleLiveRefresh);
+    document.addEventListener('visibilitychange', handleLiveRefresh);
+    return () => {
+      clearInterval(poll);
+      window.removeEventListener('focus', handleLiveRefresh);
+      window.removeEventListener('admafia:live-wallet-update', handleLiveRefresh);
+      document.removeEventListener('visibilitychange', handleLiveRefresh);
+    };
   }, [loadAllCustomers]);
 
   const handleOpenDetails = useCallback(async (cust) => {
@@ -324,6 +365,27 @@ export default function MarketingCustomersDesk() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <h1 style={{ margin: 0 }}>Customers</h1>
             <span
+              className="desk-pill pill-emerald"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: '0.72rem',
+                fontWeight: 800,
+              }}
+            >
+              <span
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: '50%',
+                  background: '#10b981',
+                  boxShadow: '0 0 0 3px rgba(16, 185, 129, 0.22)',
+                }}
+              />
+              Live Wallet Balance {lastSyncedAt ? `· ${lastSyncedAt}` : ''}
+            </span>
+            <span
               className="desk-pill pill-indigo"
               style={{
                 display: 'inline-flex',
@@ -337,7 +399,7 @@ export default function MarketingCustomersDesk() {
             </span>
           </div>
           <p style={{ marginTop: 4 }}>
-            Complete view of all registered customers — click any row to inspect profile, wallet balance, leads, and Sales remarks (read-only).
+            Complete view of all registered customers with live wallet balances — click any row to inspect profile, transactions, leads, and Sales remarks (read-only).
           </p>
         </div>
         <div className="saas-page-actions">
@@ -485,7 +547,7 @@ export default function MarketingCustomersDesk() {
                 <th>Client</th>
                 <th>Contact</th>
                 <th>Readiness</th>
-                <th>Wallet</th>
+                <th>Live Wallet Balance</th>
                 <th style={{ textAlign: 'right' }}>Details</th>
               </tr>
             </thead>
@@ -521,9 +583,17 @@ export default function MarketingCustomersDesk() {
                   const identity = resolveCustomerIdentity(c);
                   const isProfileDone =
                     c.profileStatus === 'complete' || (c.kycPercent || 0) >= 100 || c.verified;
-                  const isPaid = c.paymentStatus === 'paid' || (c.balance || 0) > 0;
-                  const isLowBal =
-                    (c.balance || 0) < (c.dailyPacing || 300) || (c.runwayDays || 0) <= 1;
+                  const cashBalance = Number(c.balance ?? c.walletBalance ?? 0);
+                  const promoBalance = Number(c.promoBalance || 0);
+                  const spendableBalance = Number(c.spendableBalance ?? (cashBalance + promoBalance));
+                  const dailyBudget = Number(c.dailyPacing || c.dailyAdSpend || 300);
+                  const runwayDays = Number(
+                    c.runwayDays ?? Math.floor(spendableBalance / Math.max(dailyBudget, 1))
+                  );
+                  const isPaidToday = Boolean(c.isDeductedToday);
+                  const hasFundsOrSettled = isPaidToday || spendableBalance >= dailyBudget;
+                  const isPaid = c.paymentStatus === 'paid' || spendableBalance > 0;
+                  const isLowBal = !hasFundsOrSettled;
                   const fState = getCustomerFollowUpState(c);
                   const ammCode = normalizeDisplayAmmCode(c);
 
@@ -697,31 +767,67 @@ export default function MarketingCustomersDesk() {
                             }}
                           >
                             {isPaid
-                              ? `Paid (${formatINR(c.amountPaid || c.balance || 0)})`
+                              ? `Paid (${formatMoney(c.amountPaid || spendableBalance || 0, c.currency)})`
                               : 'Payment Pending'}
                           </span>
                         </div>
                       </td>
 
-                      {/* 4. Wallet */}
+                      {/* 4. Live Wallet Balance */}
                       <td>
                         <div
                           style={{
-                            fontWeight: 800,
-                            fontSize: '0.9rem',
-                            color: isLowBal ? '#e11d48' : 'var(--adm-text-primary, #0f172a)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            flexWrap: 'wrap',
                           }}
                         >
-                          {formatINR(c.balance || 0)}
+                          <Wallet
+                            size={14}
+                            color={hasFundsOrSettled ? '#059669' : '#e11d48'}
+                            style={{ flexShrink: 0 }}
+                          />
+                          <span
+                            style={{
+                              fontWeight: 900,
+                              fontSize: '0.96rem',
+                              fontVariantNumeric: 'tabular-nums',
+                              color: isLowBal
+                                ? '#e11d48'
+                                : cashBalance > 0
+                                  ? '#059669'
+                                  : 'var(--adm-text-primary, #0f172a)',
+                            }}
+                          >
+                            {formatMoney(cashBalance, c.currency)}
+                          </span>
+                          {promoBalance > 0 && (
+                            <span
+                              className="desk-pill pill-emerald"
+                              style={{ fontSize: '0.66rem', fontWeight: 800, padding: '1px 6px' }}
+                            >
+                              +{formatMoney(promoBalance, c.currency)} Promo
+                            </span>
+                          )}
+                          {isPaidToday && (
+                            <span
+                              className="desk-pill pill-indigo"
+                              style={{ fontSize: '0.66rem', fontWeight: 700, padding: '1px 6px' }}
+                            >
+                              ✓ Paid Today
+                            </span>
+                          )}
                         </div>
                         <div
                           style={{
                             fontSize: '0.72rem',
                             color: isLowBal ? '#e11d48' : 'var(--adm-text-muted, #64748b)',
                             fontWeight: 600,
+                            marginTop: 2,
                           }}
                         >
-                          {c.runwayDays || 0}d @ ₹{c.dailyPacing || 300}/d
+                          {runwayDays}d @ {formatMoney(dailyBudget, c.currency)}/d
                           {(c.totalLeadsDispatched || 0) > 0
                             ? ` · ${c.totalLeadsDispatched} leads`
                             : ''}
@@ -810,45 +916,68 @@ export default function MarketingCustomersDesk() {
               <div className="saas-drawer-section-title">Wallet &amp; Billing</div>
               <div className="saas-drawer-kv-grid">
                 <div>
-                  <div className="saas-drawer-kv-label">Wallet Balance</div>
+                  <div className="saas-drawer-kv-label">Live Wallet Balance</div>
                   <div
                     className="saas-drawer-kv-val"
                     style={{
                       fontSize: '1.1rem',
+                      fontVariantNumeric: 'tabular-nums',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      flexWrap: 'wrap',
                       color:
-                        (selectedCust.balance || 0) >= (selectedCust.dailyPacing || 300)
+                        selectedCust.isDeductedToday ||
+                        Number(selectedCust.spendableBalance ?? selectedCust.balance ?? 0) >=
+                          Number(selectedCust.dailyPacing || 300)
                           ? '#059669'
                           : '#e11d48',
                     }}
                   >
-                    {formatINR(selectedCust.balance || 0)}
+                    <span>{formatMoney(selectedCust.balance || 0, selectedCust.currency)}</span>
+                    {selectedCust.isDeductedToday && (
+                      <span
+                        className="desk-pill pill-indigo"
+                        style={{ fontSize: '0.66rem', fontWeight: 700, padding: '1px 6px' }}
+                      >
+                        ✓ Paid Today
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div>
                   <div className="saas-drawer-kv-label">Daily Budget / Runway</div>
                   <div className="saas-drawer-kv-val">
-                    ₹{selectedCust.dailyPacing || 300}/day ({selectedCust.runwayDays || 0} days)
+                    {formatMoney(selectedCust.dailyPacing || 300, selectedCust.currency)}/day ({selectedCust.runwayDays || 0} days)
                   </div>
                 </div>
                 <div>
                   <div className="saas-drawer-kv-label">Total Settled</div>
                   <div className="saas-drawer-kv-val">
-                    {formatINR(selectedCust.amountPaid || selectedCust.balance || 0)}
+                    {formatMoney(selectedCust.amountPaid || selectedCust.balance || 0, selectedCust.currency)}
                   </div>
                 </div>
                 <div>
                   <div className="saas-drawer-kv-label">Payment Status</div>
                   <div className="saas-drawer-kv-val">
-                    {selectedCust.paymentStatus === 'paid' || (selectedCust.balance || 0) > 0
+                    {selectedCust.paymentStatus === 'paid' ||
+                    Number(selectedCust.spendableBalance ?? selectedCust.balance ?? 0) > 0
                       ? 'Paid'
                       : 'Pending'}
                   </div>
                 </div>
                 {(selectedCust.promoBalance || 0) > 0 && (
                   <div>
-                    <div className="saas-drawer-kv-label">Promotional Credit</div>
+                    <div className="saas-drawer-kv-label">Promotional Credit (Live)</div>
                     <div className="saas-drawer-kv-val" style={{ color: '#059669' }}>
-                      {formatINR(selectedCust.promoBalance)}
+                      +{formatMoney(selectedCust.promoBalance, selectedCust.currency)}
+                      {' · '}
+                      Total Spendable:{' '}
+                      {formatMoney(
+                        selectedCust.spendableBalance ??
+                          Number(selectedCust.balance || 0) + Number(selectedCust.promoBalance || 0),
+                        selectedCust.currency
+                      )}
                     </div>
                   </div>
                 )}
@@ -1179,7 +1308,7 @@ export default function MarketingCustomersDesk() {
                         }}
                       >
                         {String(tx.type).toLowerCase() === 'debit' ? '-' : '+'}
-                        {formatINR(tx.amount)}
+                        {formatMoney(tx.amount, selectedCust.currency)}
                       </span>
                     </div>
                   ))}

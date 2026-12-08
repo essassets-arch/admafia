@@ -207,9 +207,18 @@ export function subscribeToRealtimeNotifications({ onNotification, onStatusChang
       evtType.includes('WALLET') ||
       evtType.includes('PAYMENT') ||
       evtType.includes('LEAD') ||
-      evtType.includes('CAMPAIGN')
+      evtType.includes('CAMPAIGN') ||
+      evtType.includes('SCHEDULE') ||
+      evtType.includes('POST') ||
+      evtType.includes('REFUND') ||
+      evtType.includes('TOPUP')
     ) {
       crmApi.syncStateFromPostgres().catch(() => {});
+      if (typeof window !== 'undefined') {
+        try {
+          window.dispatchEvent(new CustomEvent('admafia:live-wallet-update', { detail: data }));
+        } catch {}
+      }
     }
 
     // If this arrived via SSE (not already shown by Service Worker push), also surface OS notification!
