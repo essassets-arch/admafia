@@ -8,8 +8,6 @@ import {
   Search,
   Building,
   History,
-  Calendar,
-  Settings,
   Check,
   Copy,
   Edit3,
@@ -23,16 +21,6 @@ import {
   promptEditCampaignTiming,
 } from '../utils/campaignTimerFormat';
 import TargetCustomerSmartSearch from './TargetCustomerSmartSearch';
-
-const DAYS_OF_WEEK = [
-  { code: 'MON', label: 'Monday', short: 'Mon', initial: 'M' },
-  { code: 'TUE', label: 'Tuesday', short: 'Tue', initial: 'T' },
-  { code: 'WED', label: 'Wednesday', short: 'Wed', initial: 'W' },
-  { code: 'THU', label: 'Thursday', short: 'Thu', initial: 'T' },
-  { code: 'FRI', label: 'Friday', short: 'Fri', initial: 'F' },
-  { code: 'SAT', label: 'Saturday', short: 'Sat', initial: 'S' },
-  { code: 'SUN', label: 'Sunday', short: 'Sun', initial: 'S' },
-];
 
 export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
   const [customers, setCustomers] = useState([]);
@@ -53,14 +41,6 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
   const [campaignName, setCampaignName] = useState('');
   const [createMarketingCode, setCreateMarketingCode] = useState('');
   const [submitMode, setSubmitMode] = useState('start'); // 'start' or 'draft'
-
-  // Pacing & Active Days Schedule Modal State
-  const [isPacingModalOpen, setIsPacingModalOpen] = useState(false);
-  const [pacingCustomer, setPacingCustomer] = useState(null);
-  const [editDailySpend, setEditDailySpend] = useState(300);
-  const [editActiveDays, setEditActiveDays] = useState(['MON', 'TUE', 'WED', 'THU', 'FRI']);
-  const [editPreset, setEditPreset] = useState('weekdays');
-  const [savingPacing, setSavingPacing] = useState(false);
   const [copiedCellKey, setCopiedCellKey] = useState('');
 
   const handleQuickCopy = (text, key) => {
@@ -73,10 +53,6 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
   // Campaign History Modal State
   const [historyModalCustomer, setHistoryModalCustomer] = useState(null);
   const [historyCampaigns, setHistoryCampaigns] = useState([]);
-
-  // Today calculation (Monday = 0 ... Sunday = 6)
-  const currentDayIdx = (new Date().getDay() + 6) % 7;
-  const todayItem = DAYS_OF_WEEK[currentDayIdx] || DAYS_OF_WEEK[0];
 
   // Load Customers & Campaigns
   const fetchData = useCallback(async (isSilent = false) => {
@@ -166,79 +142,6 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
       setCreateMarketingCode('');
     }
     setIsCreateModalOpen(true);
-  };
-
-  // Open Pacing & Schedule Modal
-  const handleOpenPacingModal = (customer) => {
-    setPacingCustomer(customer);
-    setEditDailySpend(customer.dailyAdSpend || 300);
-    const days = customer.activeDays && customer.activeDays.length > 0
-      ? customer.activeDays
-      : ['MON', 'TUE', 'WED', 'THU', 'FRI'];
-    setEditActiveDays(days);
-    setEditPreset(customer.schedulePreset || (days.length === 7 ? 'all' : days.length === 5 ? 'weekdays' : 'custom'));
-    setIsPacingModalOpen(true);
-  };
-
-  // Preset Days Selection
-  const handleSelectPresetDays = (preset) => {
-    setEditPreset(preset);
-    if (preset === 'all') {
-      setEditActiveDays(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']);
-    } else if (preset === 'weekdays') {
-      setEditActiveDays(['MON', 'TUE', 'WED', 'THU', 'FRI']);
-    } else if (preset === 'weekends') {
-      setEditActiveDays(['SAT', 'SUN']);
-    } else if (preset === 'clear') {
-      setEditActiveDays([]);
-    }
-  };
-
-  // Toggle single day
-  const handleToggleDay = (code) => {
-    setEditPreset('custom');
-    if (editActiveDays.includes(code)) {
-      setEditActiveDays(editActiveDays.filter((d) => d !== code));
-    } else {
-      setEditActiveDays([...editActiveDays, code]);
-    }
-  };
-
-  // Save Pacing & Active Days
-  const handleSavePacing = async () => {
-    if (!pacingCustomer) return;
-    if (Number(editDailySpend) < 300) {
-      Swal.fire({ icon: 'warning', title: 'Minimum daily budget is ₹300/day.' });
-      return;
-    }
-
-    setSavingPacing(true);
-    try {
-      const res = await marketingApi.updateCustomerPacing(pacingCustomer.id, {
-        dailyAdSpend: Number(editDailySpend),
-        activeDays: editActiveDays,
-        schedulePreset: editPreset,
-      });
-
-      if (res && res.ok) {
-        setIsPacingModalOpen(false);
-        await Swal.fire({
-          icon: 'success',
-          title: 'Pacing Schedule Saved!',
-          text: `Daily spend set to ₹${editDailySpend}/day across ${editActiveDays.length} scheduled days. Synced with customer portal!`,
-          confirmButtonColor: '#4f46e5',
-        });
-        fetchData(true);
-      }
-    } catch (err) {
-      Swal.fire({
-        icon: 'error',
-        title: 'Save Failed',
-        text: err.message,
-      });
-    } finally {
-      setSavingPacing(false);
-    }
   };
 
   // Create Campaign Submit
@@ -612,18 +515,16 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
           <table className="marketing-table">
             <thead>
               <tr>
-                <th style={{ width: '22%' }}>Customer / Business</th>
-                <th style={{ width: '11%' }}>Category</th>
-                <th style={{ width: '14%' }}>Marketing Code</th>
-                <th style={{ width: '27%' }}>Marketing Pacing &amp; Schedule</th>
-                <th style={{ width: '12%' }}>Ad Wallet</th>
-                <th style={{ width: '14%' }}>Marketing Actions</th>
+                <th style={{ width: '36%' }}>Customer / Business</th>
+                <th style={{ width: '16%' }}>Category</th>
+                <th style={{ width: '22%' }}>Marketing Code</th>
+                <th style={{ width: '26%' }}>Marketing Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', padding: '40px' }}>
+                  <td colSpan={4} style={{ textAlign: 'center', padding: '40px' }}>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', color: 'var(--adm-text-muted, #64748b)' }}>
                       <RefreshCw size={18} className="spin" />
                       <span>Loading marketing control dashboard...</span>
@@ -643,7 +544,7 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
                 if (displayedCustomers.length === 0) {
                   return (
                     <tr>
-                      <td colSpan={6} style={{ textAlign: 'center', padding: '50px 20px', color: 'var(--adm-text-muted, #64748b)' }}>
+                      <td colSpan={4} style={{ textAlign: 'center', padding: '50px 20px', color: 'var(--adm-text-muted, #64748b)' }}>
                         <Building size={36} style={{ color: 'var(--adm-border-strong, #cbd5e1)', marginBottom: '8px' }} />
                         <h4 style={{ margin: '0 0 6px 0', color: 'var(--adm-text-primary, #0f172a)' }}>No customers found</h4>
                         <p style={{ fontSize: '0.84rem', margin: 0 }}>
@@ -671,11 +572,8 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
                     '';
                   const resolvedCode = normalizeDisplayAmmCode(rawResolvedCode);
                   const isCodeFilled = Boolean(resolvedCode);
-                  const activeDays = c.activeDays && c.activeDays.length > 0 ? c.activeDays : ['MON', 'TUE', 'WED', 'THU', 'FRI'];
-                  const isTodayActive = activeDays.includes(todayItem.code);
                   const dailySpend = c.dailyAdSpend || 300;
                   const isLowBalance = !c.isDeductedToday && (c.availableBalance < dailySpend || c.availableBalance <= 0);
-                  const runwayDays = dailySpend > 0 ? Math.floor(c.availableBalance / dailySpend) : 0;
 
                   return (
                     <tr key={c.id}>
@@ -841,120 +739,7 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
                         </div>
                       </td>
 
-                      {/* 4. Marketing Pacing & Scheduled Days (Synced with /app/lead#app/dashboard) */}
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
-                          <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', flexWrap: 'wrap' }}>
-                            <strong style={{ fontSize: '0.96rem', color: 'var(--adm-text-primary, #0f172a)' }}>
-                              ₹{dailySpend}
-                            </strong>
-                            <span style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)' }}>/ active day</span>
-                            <span className="mkt-pill mkt-pill-slate" style={{ fontSize: '0.64rem', fontWeight: 800, padding: '1px 5px' }}>
-                              Per-Day Service
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenPacingModal(c)}
-                            className="mkt-btn-table-action"
-                            style={{ fontSize: '0.72rem', padding: '3px 8px', borderRadius: '6px', fontWeight: 700 }}
-                            title="Configure Daily Spend and Scheduled Days"
-                          >
-                            <Calendar size={12} />
-                            <span>Set Amount / Days</span>
-                          </button>
-                        </div>
-
-                        {/* Interactive 7-Day Badges */}
-                        <div style={{ display: 'flex', gap: '4px', alignItems: 'center', marginTop: '6px' }}>
-                          {DAYS_OF_WEEK.map((d) => {
-                            const isSelected = activeDays.includes(d.code);
-                            const isToday = d.code === todayItem.code;
-                            return (
-                              <span
-                                key={d.code}
-                                title={`${d.label}: ${isSelected ? `₹${dailySpend}` : 'Off'}${isToday ? ' (Today)' : ''}`}
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  width: '22px',
-                                  height: '22px',
-                                  borderRadius: '5px',
-                                  fontSize: '0.70rem',
-                                  fontWeight: 800,
-                                  background: isSelected ? '#4f46e5' : 'var(--adm-bg-muted, #f1f5f9)',
-                                  color: isSelected ? '#ffffff' : 'var(--adm-text-muted, #94a3b8)',
-                                  border: isToday ? '1.5px solid #f59e0b' : '1px solid transparent',
-                                  boxShadow: isToday ? '0 0 0 1px rgba(245, 158, 11, 0.35)' : 'none',
-                                }}
-                              >
-                                {d.initial}
-                              </span>
-                            );
-                          })}
-                          <span style={{ fontSize: '0.74rem', color: 'var(--adm-text-body, #475569)', marginLeft: '6px', fontWeight: 700 }}>
-                            {activeDays.length} of 7 Days Active
-                          </span>
-                        </div>
-
-                        {/* Weekly Pacing & Today State */}
-                        <div style={{ fontSize: '0.75rem', color: 'var(--adm-text-muted, #64748b)', marginTop: '6px', lineHeight: 1.4 }}>
-                          Weekly: <strong>₹{(activeDays.length * dailySpend).toLocaleString('en-IN')}</strong> • Today ({todayItem.label}):{' '}
-                          {c.isDeductedToday ? (
-                            <strong style={{ color: '#059669' }}>● Settled for Today (₹{dailySpend}) ✓</strong>
-                          ) : isSpilloverUnpaidToday ? (
-                            <strong style={{ color: '#d97706' }}>● 24h Ad Spillover (User Unpaid Today)</strong>
-                          ) : isLive && isTodayActive ? (
-                            <strong style={{ color: '#0ea5e9' }}>● Active (₹{dailySpend}/day Service)</strong>
-                          ) : isLive ? (
-                            <span style={{ color: 'var(--adm-text-muted, #64748b)' }}>● Scheduled Day Off</span>
-                          ) : (
-                            <span style={{ color: 'var(--adm-text-muted, #94a3b8)' }}>● Campaign Paused</span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* 4. Available Balance & Runway */}
-                      <td>
-                        <div
-                          className="mkt-badge-mono"
-                          style={{
-                            fontSize: '0.96rem',
-                            fontWeight: 800,
-                            color: !isLowBalance ? '#059669' : '#dc2626',
-                          }}
-                        >
-                          ₹{c.availableBalance.toLocaleString('en-IN')}
-                        </div>
-                        <div className="mkt-cell-sub" style={{ marginTop: '4px' }}>
-                          Runway:{' '}
-                          <strong style={{ color: !isLowBalance ? 'var(--adm-text-body, #334155)' : '#dc2626' }}>
-                            {runwayDays} days funded
-                          </strong>
-                        </div>
-                        {isLowBalance && (
-                          <div style={{ marginTop: '6px' }}>
-                            <span
-                              className="mkt-pill mkt-pill-rose"
-                              style={{
-                                fontSize: '0.68rem',
-                                fontWeight: 800,
-                                padding: '3px 7px',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '3px',
-                              }}
-                            >
-                              {c.availableBalance <= 0
-                                ? '⚠️ Balance is Zero'
-                                : '⚠️ Balance is Low (Needs Top Up)'}
-                            </span>
-                          </div>
-                        )}
-                      </td>
-
-                      {/* 5. Marketing Actions */}
+                      {/* 4. Marketing Actions */}
                       <td>
                         <div className="mkt-actions-flex" style={{ gap: '8px', flexWrap: 'wrap' }}>
                           {isLive ? (
@@ -1018,204 +803,7 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
         </SmartTable>
       </div>
 
-      {/* 4. Pacing & Schedule Modal (Set Amount & Days, matching /app/lead#app/dashboard) */}
-      {isPacingModalOpen && pacingCustomer && (
-        <div className="marketing-modal-backdrop" onClick={() => setIsPacingModalOpen(false)}>
-          <div className="marketing-modal-box" style={{ maxWidth: '540px' }} onClick={(e) => e.stopPropagation()}>
-            <div className="marketing-modal-header">
-              <div>
-                <h3 style={{ margin: 0 }}>Marketing Campaign &amp; Pacing Control</h3>
-                <span style={{ fontSize: '0.78rem', color: 'var(--adm-text-muted, #64748b)' }}>
-                  Customer: <strong>{pacingCustomer.name}</strong> • Bal: ₹{pacingCustomer.availableBalance.toLocaleString('en-IN')}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="marketing-btn-close"
-                onClick={() => setIsPacingModalOpen(false)}
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="marketing-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-              {/* Daily Burn Rate / Spend Amount */}
-              <div className="mkt-form-group">
-                <label className="mkt-form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>Daily Burn Rate (Ad Spend Budget) *</span>
-                  <span style={{ fontSize: '0.76rem', color: '#6366f1', fontWeight: 800 }}>Min ₹300/day</span>
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <input
-                    type="number"
-                    min={300}
-                    step={50}
-                    className="mkt-form-input"
-                    value={editDailySpend}
-                    onChange={(e) => setEditDailySpend(e.target.value)}
-                    placeholder="300"
-                    style={{ fontSize: '1.05rem', fontWeight: 800, paddingLeft: '32px' }}
-                  />
-                  <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', fontWeight: 800, color: 'var(--adm-text-muted, #64748b)' }}>
-                    ₹
-                  </span>
-                </div>
-                <span className="mkt-form-help">
-                  Daily spend of ₹{editDailySpend || 300} is deducted only on scheduled active days.
-                </span>
-              </div>
-
-              {/* Day Selection Presets */}
-              <div className="mkt-form-group">
-                <label className="mkt-form-label">
-                  Select Marketing Days ({editActiveDays.length} of 7 Days Active)
-                </label>
-
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '12px' }}>
-                  <button
-                    type="button"
-                    className={`mkt-btn-table-action ${editPreset === 'all' ? 'active' : ''}`.trim()}
-                    style={{
-                      fontSize: '0.78rem',
-                      background: editPreset === 'all' ? '#4f46e5' : 'var(--adm-bg-card, #ffffff)',
-                      color: editPreset === 'all' ? '#ffffff' : 'var(--adm-text-body, #334155)',
-                      borderColor: editPreset === 'all' ? '#4f46e5' : 'var(--adm-border-strong, #cbd5e1)',
-                      fontWeight: 700,
-                    }}
-                    onClick={() => handleSelectPresetDays('all')}
-                  >
-                    All 7 Days
-                  </button>
-                  <button
-                    type="button"
-                    className={`mkt-btn-table-action ${editPreset === 'weekdays' ? 'active' : ''}`.trim()}
-                    style={{
-                      fontSize: '0.78rem',
-                      background: editPreset === 'weekdays' ? '#4f46e5' : 'var(--adm-bg-card, #ffffff)',
-                      color: editPreset === 'weekdays' ? '#ffffff' : 'var(--adm-text-body, #334155)',
-                      borderColor: editPreset === 'weekdays' ? '#4f46e5' : 'var(--adm-border-strong, #cbd5e1)',
-                      fontWeight: 700,
-                    }}
-                    onClick={() => handleSelectPresetDays('weekdays')}
-                  >
-                    Mon - Fri (5 Days)
-                  </button>
-                  <button
-                    type="button"
-                    className={`mkt-btn-table-action ${editPreset === 'weekends' ? 'active' : ''}`.trim()}
-                    style={{
-                      fontSize: '0.78rem',
-                      background: editPreset === 'weekends' ? '#4f46e5' : 'var(--adm-bg-card, #ffffff)',
-                      color: editPreset === 'weekends' ? '#ffffff' : 'var(--adm-text-body, #334155)',
-                      borderColor: editPreset === 'weekends' ? '#4f46e5' : 'var(--adm-border-strong, #cbd5e1)',
-                      fontWeight: 700,
-                    }}
-                    onClick={() => handleSelectPresetDays('weekends')}
-                  >
-                    Sat - Sun (Weekends)
-                  </button>
-                  <button
-                    type="button"
-                    className="mkt-btn-table-action"
-                    style={{ fontSize: '0.78rem' }}
-                    onClick={() => handleSelectPresetDays('clear')}
-                  >
-                    Clear
-                  </button>
-                </div>
-
-                {/* 7 Days Cards Grid */}
-                <div className="mkt-days-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '6px' }}>
-                  {DAYS_OF_WEEK.map((day) => {
-                    const isSelected = editActiveDays.includes(day.code);
-                    const isToday = day.code === todayItem.code;
-                    return (
-                      <div
-                        key={day.code}
-                        className={`mkt-day-card ${isSelected ? 'selected' : ''}`.trim()}
-                        onClick={() => handleToggleDay(day.code)}
-                        style={{
-                          cursor: 'pointer',
-                          padding: '10px 4px',
-                          borderRadius: '8px',
-                          textAlign: 'center',
-                          border: isSelected ? '2px solid #4f46e5' : '1.5px solid var(--adm-border, #e2e8f0)',
-                          background: isSelected ? 'var(--mkt-primary-soft, #eef2ff)' : 'var(--adm-bg-subtle, #f8fafc)',
-                          position: 'relative',
-                          transition: 'all 0.15s ease',
-                        }}
-                      >
-                        {isToday && (
-                          <div
-                            style={{
-                              position: 'absolute',
-                              top: '-6px',
-                              left: '50%',
-                              transform: 'translateX(-50%)',
-                              background: '#f59e0b',
-                              color: '#ffffff',
-                              fontSize: '0.58rem',
-                              fontWeight: 900,
-                              padding: '1px 4px',
-                              borderRadius: '4px',
-                            }}
-                          >
-                            TODAY
-                          </div>
-                        )}
-                        <div style={{ fontSize: '0.78rem', fontWeight: 800, color: isSelected ? '#6366f1' : 'var(--adm-text-body, #475569)' }}>
-                          {day.code}
-                        </div>
-                        <div style={{ fontSize: '0.66rem', color: 'var(--adm-text-muted, #64748b)', marginTop: '2px' }}>
-                          {day.short}
-                        </div>
-                        <div style={{ fontSize: '0.72rem', fontWeight: 700, color: isSelected ? '#10b981' : 'var(--adm-text-muted, #94a3b8)', marginTop: '4px' }}>
-                          ₹{editDailySpend || 300}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Summary Stats */}
-              <div style={{ padding: '12px', background: 'var(--adm-bg-subtle, #f8fafc)', border: '1px solid var(--adm-border, #e2e8f0)', borderRadius: '8px', fontSize: '0.84rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                  <span style={{ color: 'var(--adm-text-muted, #64748b)' }}>Weekly Estimated Spend:</span>
-                  <strong>₹{((Number(editDailySpend) || 300) * editActiveDays.length).toLocaleString('en-IN')}</strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--adm-text-muted, #64748b)' }}>Wallet Runway:</span>
-                  <strong style={{ color: '#059669' }}>
-                    {editDailySpend > 0 ? Math.floor(pacingCustomer.availableBalance / Number(editDailySpend)) : 0} days funded
-                  </strong>
-                </div>
-              </div>
-            </div>
-
-            <div className="marketing-modal-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-              <button
-                type="button"
-                className="mkt-btn-table-action"
-                onClick={() => setIsPacingModalOpen(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="marketing-btn-primary"
-                onClick={handleSavePacing}
-                disabled={savingPacing}
-              >
-                <Check size={14} />
-                <span>{savingPacing ? 'Saving...' : 'Save Pacing & Schedule'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 5. Create Campaign Modal */}
+      {/* 4. Create Campaign Modal */}
       {isCreateModalOpen && (
         <div className="marketing-modal-backdrop" onClick={() => setIsCreateModalOpen(false)}>
           <div className="marketing-modal-box" onClick={(e) => e.stopPropagation()}>
