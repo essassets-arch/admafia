@@ -1699,10 +1699,10 @@ marketingRouter.post('/campaigns', async (req, res) => {
       return res.status(400).json({ ok: false, error: `Minimum campaign daily budget is ${savedCurrency === 'INR' ? '₹300' : '$10'}/day.` });
     }
 
-    // 2. Determine and verify creative post
-    let effectivePostId = postId;
+    // 2. Determine optional creative post (strictly verified whenever explicitly provided;
+    //    auto-links latest approved artwork post if one exists, otherwise proceeds with postId: null)
+    let effectivePostId = postId || null;
     if (!effectivePostId) {
-      // Find latest verified and approved post for this customer with valid artwork
       const existingApproved = await MarketingPost.findOne({
         customerId,
         status: 'Approved',
@@ -1716,41 +1716,38 @@ marketingRouter.post('/campaigns', async (req, res) => {
         .lean();
       if (existingApproved) {
         effectivePostId = existingApproved._id;
-      } else {
-        return res.status(400).json({
-          ok: false,
-          error: 'No approved creative posts available for this customer. Only posts that have passed the Verification Audit Queue can be deployed into campaigns.',
-        });
       }
     }
 
     const campaignResult = await withMongoTransaction(async (session) => {
-      // 1. Load the creative post inside the transaction (post-level conflicts surface as write conflicts)
-      const post = await MarketingPost.findOne({ _id: String(effectivePostId), isDeleted: { $ne: true } }).session(session).lean();
-      if (!post) {
-        throw new HttpError(404, 'Selected creative post not found or archived.');
-      }
+      // 1. If a creative post is linked, verify ownership, approval, media & revision inside the transaction
+      if (effectivePostId) {
+        const post = await MarketingPost.findOne({ _id: String(effectivePostId), isDeleted: { $ne: true } }).session(session).lean();
+        if (!post) {
+          throw new HttpError(404, 'Selected creative post not found or archived.');
+        }
 
-      if (post.customerId !== customerId) {
-        throw new HttpError(400, 'Cross-Customer Security Violation: The selected creative post does not belong to this customer.');
-      }
+        if (post.customerId !== customerId) {
+          throw new HttpError(400, 'Cross-Customer Security Violation: The selected creative post does not belong to this customer.');
+        }
 
-      if (post.status !== 'Approved') {
-        throw new HttpError(400, `Only verified and Approved posts can be deployed into marketing campaigns. Current post status: ${post.status}`);
-      }
+        if (post.status !== 'Approved') {
+          throw new HttpError(400, `Only verified and Approved posts can be deployed into marketing campaigns. Current post status: ${post.status}`);
+        }
 
-      const mediaUrlEffective = effectiveMediaUrl(post);
-      if (!mediaUrlEffective || !String(mediaUrlEffective).trim()) {
-        throw new HttpError(400, 'Cannot deploy campaign: The selected post does not have uploaded creative artwork.');
-      }
+        const mediaUrlEffective = effectiveMediaUrl(post);
+        if (!mediaUrlEffective || !String(mediaUrlEffective).trim()) {
+          throw new HttpError(400, 'Cannot deploy campaign: The selected post does not have uploaded creative artwork.');
+        }
 
-      // 2. Revision-level verification
-      const latestRev = latestRevision(post);
-      if (latestRev && latestRev.status !== 'Approved') {
-        throw new HttpError(
-          400,
-          `Campaign Creative Ineligible: The latest revision (Rev #${latestRev.revisionNumber}) is in '${latestRev.status}' status. Only posts whose latest revision is Approved can be deployed.`
-        );
+        // 2. Revision-level verification
+        const latestRev = latestRevision(post);
+        if (latestRev && latestRev.status !== 'Approved') {
+          throw new HttpError(
+            400,
+            `Campaign Creative Ineligible: The latest revision (Rev #${latestRev.revisionNumber}) is in '${latestRev.status}' status. Only posts whose latest revision is Approved can be deployed.`
+          );
+        }
       }
 
       // 3. Verify Customer Wallet Balance from authoritative wallets collection
@@ -1815,7 +1812,7 @@ marketingRouter.post('/campaigns', async (req, res) => {
           customerId,
           campaignName: name.trim(),
           objective: objective || 'Lead Generation',
-          postId: String(effectivePostId),
+          postId: effectivePostId ? String(effectivePostId) : null,
           platform,
           targetAudience,
           startDate: finalStart,
@@ -1876,7 +1873,7 @@ marketingRouter.post('/campaigns', async (req, res) => {
         customerId,
         name: name.trim(),
         status,
-        effectivePostId: String(effectivePostId),
+        effectivePostId: effectivePostId ? String(effectivePostId) : null,
         dailyBudget: resolvedDailyBudget,
         externalStatus,
         newBalanceAfterStart,
