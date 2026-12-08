@@ -23,6 +23,8 @@ import {
   Eye,
   Building2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   FileText,
   Printer,
   DollarSign,
@@ -54,6 +56,14 @@ import {
   buildCustomerLeadHref,
   navigateToCustomerLeadPage,
 } from './customerLeadNavigation';
+import {
+  formatCustomerMoney,
+  getCustomerWalletState,
+  isCustomerPaid,
+  isCustomerProfileComplete,
+  isCustomerApprovedMember,
+  getCustomerProfileCheckpoints,
+} from './customerMetrics';
 
 const formatINR = (val) =>
   new Intl.NumberFormat('en-IN', {
@@ -585,7 +595,7 @@ function QuickBulkLeadDispatchModal({
 
   return (
     <div className="sales-modal-overlay" onClick={() => !isSubmitting && onClose()}>
-      <div className="sales-modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560, width: '95%' }}>
+      <div className="sales-modal-card leads-dispatch-modal-card" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div
@@ -779,45 +789,25 @@ function QuickBulkLeadDispatchModal({
                     )}
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div className="leads-dispatch-mode-grid">
                     <button
                       type="button"
                       onClick={() => setDispatchMode('hold')}
-                      style={{
-                        padding: '8px 10px',
-                        borderRadius: 8,
-                        fontSize: '0.76rem',
-                        fontWeight: 800,
-                        cursor: 'pointer',
-                        border: dispatchMode === 'hold' ? '2px solid #d97706' : '1px solid var(--adm-border-strong, #cbd5e1)',
-                        background: dispatchMode === 'hold' ? '#fef3c7' : 'var(--adm-bg-card, #ffffff)',
-                        color: dispatchMode === 'hold' ? '#92400e' : 'var(--adm-text-body, #475569)',
-                        textAlign: 'left',
-                      }}
+                      className={`leads-dispatch-mode-btn ${dispatchMode === 'hold' ? 'is-hold-active' : ''}`}
                     >
-                      <div>📦 Hold in Line-Up Archive</div>
-                      <div style={{ fontSize: '0.66rem', fontWeight: 600, opacity: 0.85, marginTop: 2 }}>
-                        Hidden from client • Auto-unlocks when paid
+                      <div className="leads-dispatch-mode-title">Hold in Line-Up Archive</div>
+                      <div className="leads-dispatch-mode-sub">
+                        Hidden from client · Auto-unlocks when paid
                       </div>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setDispatchMode('send')}
-                      style={{
-                        padding: '8px 10px',
-                        borderRadius: 8,
-                        fontSize: '0.76rem',
-                        fontWeight: 800,
-                        cursor: 'pointer',
-                        border: dispatchMode === 'send' ? '2px solid #059669' : '1px solid var(--adm-border-strong, #cbd5e1)',
-                        background: dispatchMode === 'send' ? '#ecfdf5' : 'var(--adm-bg-card, #ffffff)',
-                        color: dispatchMode === 'send' ? '#065f46' : 'var(--adm-text-body, #475569)',
-                        textAlign: 'left',
-                      }}
+                      className={`leads-dispatch-mode-btn ${dispatchMode === 'send' ? 'is-send-active' : ''}`}
                     >
-                      <div>🚀 Send Live to User Now</div>
-                      <div style={{ fontSize: '0.66rem', fontWeight: 600, opacity: 0.85, marginTop: 2 }}>
+                      <div className="leads-dispatch-mode-title">Send Live to User Now</div>
+                      <div className="leads-dispatch-mode-sub">
                         Appears immediately in client My Leads
                       </div>
                     </button>
@@ -959,16 +949,7 @@ function QuickBulkLeadDispatchModal({
             </div>
           </div>
 
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'flex-end',
-              gap: 10,
-              marginTop: 18,
-              paddingTop: 14,
-              borderTop: '1px solid var(--adm-border-subtle, #f1f5f9)',
-            }}
-          >
+          <div className="leads-modal-footer">
             <button
               type="button"
               className="sales-btn-secondary"
@@ -1023,7 +1004,8 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
   const customers = useMemo(() => (propsCustomers || []).filter((c) => !isTestUser(c)), [propsCustomers]);
   const [filter, setFilter] = useState(initialSubView || 'all');
   const [search, setSearch] = useState('');
-  const [selectedCust, setSelectedCust] = useState(null);
+  const [selectedCustId, setSelectedCustId] = useState(null);
+  const [revealedPasswords, setRevealedPasswords] = useState({});
   const [addMoneyCust, setAddMoneyCust] = useState(null);
   const [remarkCust, setRemarkCust] = useState(null);
   const [editNameCust, setEditNameCust] = useState(null);
@@ -1034,6 +1016,82 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
   const [isAddLeadModalOpen, setIsAddLeadModalOpen] = useState(false);
   const [addLeadTargetKey, setAddLeadTargetKey] = useState('');
   const [leadSuccessToast, setLeadSuccessToast] = useState(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState('');
+  const [statusUpdatingId, setStatusUpdatingId] = useState('');
+
+  const selectedCust = useMemo(() => {
+    if (!selectedCustId) return null;
+    const found = customers.find((c) => String(c.id) === String(selectedCustId)) || null;
+    if (!found) return null;
+    const revealed = revealedPasswords[found.id];
+    return revealed ? { ...found, password: revealed } : found;
+  }, [customers, selectedCustId, revealedPasswords]);
+
+  const setSelectedCust = (custOrUpdater) => {
+    if (!custOrUpdater) {
+      setSelectedCustId(null);
+      return;
+    }
+    if (typeof custOrUpdater === 'function') {
+      const next = custOrUpdater(selectedCust);
+      setSelectedCustId(next?.id || null);
+      return;
+    }
+    setSelectedCustId(custOrUpdater?.id || null);
+  };
+
+  const hasActiveModalRef = useRef(false);
+  useEffect(() => {
+    hasActiveModalRef.current = Boolean(addMoneyCust || remarkCust || editNameCust || isAddModalOpen || isAddLeadModalOpen);
+  }, [addMoneyCust, remarkCust, editNameCust, isAddModalOpen, isAddLeadModalOpen]);
+
+  const syncLiveCustomers = (showSpinner = false) => {
+    if (showSpinner) setIsSyncing(true);
+    return crmApi
+      .syncStateFromPostgres({ force: true, noCache: true })
+      .then((state) => {
+        if (Array.isArray(state?.customers) && typeof setCustomers === 'function') {
+          setCustomers(state.customers);
+        }
+        setLastSyncedAt(
+          new Date().toLocaleTimeString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: true,
+          })
+        );
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (showSpinner) setTimeout(() => setIsSyncing(false), 300);
+      });
+  };
+
+  useEffect(() => {
+    syncLiveCustomers(false);
+    const timer = setInterval(() => {
+      if (hasActiveModalRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      syncLiveCustomers(false);
+    }, 15000);
+    const onLiveTrigger = () => {
+      if (hasActiveModalRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      syncLiveCustomers(false);
+    };
+    window.addEventListener('focus', onLiveTrigger);
+    window.addEventListener('admafia:live-wallet-update', onLiveTrigger);
+    document.addEventListener('visibilitychange', onLiveTrigger);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onLiveTrigger);
+      window.removeEventListener('admafia:live-wallet-update', onLiveTrigger);
+      document.removeEventListener('visibilitychange', onLiveTrigger);
+    };
+  }, []);
 
   useEffect(() => {
     if (initialSubView) {
@@ -1058,7 +1116,6 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
     try {
       const token = adminAuthApi.getToken();
       if (!token) throw new Error('Your admin session has expired. Please sign in again.');
-      // The backend password lookup accepts a phone number or username, not the CRM row ID.
       const identifier = encodeURIComponent(selectedCust.phone || selectedCust.username || selectedCust.id);
       const response = await fetch(`/api/admin/customer-password/${identifier}`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -1067,11 +1124,12 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
       if (!response.ok || !data.ok || !data.password) {
         throw new Error(data.error || 'Could not retrieve this customer password.');
       }
-      const updatedCustomer = { ...selectedCust, password: data.password };
-      setSelectedCust(updatedCustomer);
-      setCustomers((prev) => prev.map((customer) =>
-        customer.id === updatedCustomer.id ? { ...customer, password: data.password } : customer
-      ));
+      setRevealedPasswords((prev) => ({ ...prev, [selectedCust.id]: data.password }));
+      setCustomers((prev) =>
+        prev.map((customer) =>
+          customer.id === selectedCust.id ? { ...customer, password: data.password } : customer
+        )
+      );
       setShowPassword(true);
     } catch (error) {
       setPasswordError(error.message || 'Could not retrieve this customer password.');
@@ -1113,13 +1171,14 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
     deposit: 0,
   });
 
-  // KPI Calculations based strictly on real registered accounts
+  // Authoritative KPI Calculations (100% consistent with row badges, filter tabs & sibling desks)
   const totalCount = customers.length;
-  const paidCount = customers.filter((c) => c.paymentStatus === 'paid').length;
-  const pendingPaymentCount = customers.filter((c) => c.paymentStatus !== 'paid').length;
-  const profileCompleteCount = customers.filter((c) => c.profileStatus === 'complete' || (c.kycPercent || 0) >= 100 || c.verified).length;
-  const profileIncompleteCount = customers.filter((c) => c.profileStatus !== 'complete' && (c.kycPercent || 0) < 100 && !c.verified).length;
-  const kycCompleteCount = profileCompleteCount;
+  const paidCount = customers.filter(isCustomerPaid).length;
+  const pendingPaymentCount = totalCount - paidCount;
+  const profileCompleteCount = customers.filter(isCustomerProfileComplete).length;
+  const profileIncompleteCount = totalCount - profileCompleteCount;
+  const fundedTodayCount = customers.filter((c) => getCustomerWalletState(c).isFundedToday).length;
+  const suspendedCount = customers.filter((c) => String(c.status || 'active').toLowerCase() !== 'active').length;
   const followUpsDueCount = customers.filter((c) => getCustomerFollowUpState(c).urgency !== 'none').length;
   const withRemarksCount = customers.filter((c) => getCustomerFollowUpState(c).hasRemark).length;
 
@@ -1137,43 +1196,79 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
         ? { ...prev, ...updatedCust }
         : prev
     );
-    if (selectedCust && (selectedCust.id === updatedCust.id || selectedCust.phone === updatedCust.phone)) {
-      setSelectedCust((prev) => ({ ...prev, ...updatedCust }));
-    }
   };
 
   const filtered = customers.filter((c) => {
-    const q = search.toLowerCase();
-    const matchSearch =
-      (c.username && c.username.toLowerCase().includes(q)) ||
-      (c.name && c.name.toLowerCase().includes(q)) ||
-      (c.contact && c.contact.toLowerCase().includes(q)) ||
-      (c.phone && c.phone.includes(q)) ||
-      (c.email && c.email.toLowerCase().includes(q)) ||
-      (c.city && c.city.toLowerCase().includes(q)) ||
-      (c.latestSalesRemark && c.latestSalesRemark.toLowerCase().includes(q));
+    const q = search.trim().toLowerCase();
+    if (q) {
+      const identity = resolveCustomerIdentity(c);
+      const matchSearch =
+        (c.username && c.username.toLowerCase().includes(q)) ||
+        (c.companyName && c.companyName.toLowerCase().includes(q)) ||
+        (c.name && c.name.toLowerCase().includes(q)) ||
+        (identity.displayName && identity.displayName.toLowerCase().includes(q)) ||
+        (c.contactPerson && c.contactPerson.toLowerCase().includes(q)) ||
+        (c.contact && c.contact.toLowerCase().includes(q)) ||
+        (c.phone && String(c.phone).includes(q)) ||
+        (c.email && c.email.toLowerCase().includes(q)) ||
+        (c.city && c.city.toLowerCase().includes(q)) ||
+        (c.category && c.category.toLowerCase().includes(q)) ||
+        (c.marketingCode && c.marketingCode.toLowerCase().includes(q)) ||
+        (c.latestSalesRemark && c.latestSalesRemark.toLowerCase().includes(q));
+      if (!matchSearch) return false;
+    }
 
-    if (!matchSearch) return false;
-    if (filter === 'payment_pending') return c.paymentStatus !== 'paid';
-    if (filter === 'payment_paid') return c.paymentStatus === 'paid';
-    if (filter === 'profile_incomplete') return c.profileStatus !== 'complete' && (c.kycPercent || 0) < 100 && !c.verified;
-    if (filter === 'profile_complete') return c.profileStatus === 'complete' || (c.kycPercent || 0) >= 100 || c.verified;
+    if (filter === 'payment_pending') return !isCustomerPaid(c);
+    if (filter === 'payment_paid') return isCustomerPaid(c);
+    if (filter === 'profile_incomplete') return !isCustomerProfileComplete(c);
+    if (filter === 'profile_complete') return isCustomerProfileComplete(c);
     if (filter === 'followup_due') return getCustomerFollowUpState(c).urgency !== 'none';
     if (filter === 'has_remarks') return getCustomerFollowUpState(c).hasRemark;
-    if (filter === 'active') return c.status === 'active';
-    if (filter === 'suspended') return c.status === 'suspended';
+    if (filter === 'active') return String(c.status || 'active').toLowerCase() === 'active';
+    if (filter === 'suspended') return String(c.status || 'active').toLowerCase() !== 'active';
     return true;
   });
 
-  // Handlers
-  const handleToggleStatus = (id) => {
+  // Handlers (Persisted to MongoDB)
+  const handleToggleStatus = async (id) => {
+    const target = customers.find((c) => c.id === id);
+    if (!target || statusUpdatingId === id) return;
+    const prevStatus = String(target.status || 'active').toLowerCase();
+    const nextStatus = prevStatus === 'active' ? 'suspended' : 'active';
+    setStatusUpdatingId(id);
+
     setCustomers((prev) =>
-      prev.map((c) => {
-        if (c.id !== id) return c;
-        const nextStatus = c.status === 'active' ? 'suspended' : 'active';
-        return { ...c, status: nextStatus };
-      })
+      prev.map((c) => (c.id === id ? { ...c, status: nextStatus } : c))
     );
+
+    try {
+      const updated = await crmApi.patchCustomer(id, { status: nextStatus });
+      if (updated && updated.id) {
+        setCustomers((prev) =>
+          prev.map((c) => (c.id === id ? { ...c, ...updated } : c))
+        );
+      }
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: nextStatus === 'suspended' ? 'Account Suspended' : 'Account Activated',
+        showConfirmButton: false,
+        timer: 2000,
+      });
+    } catch (err) {
+      // Revert optimistic status on failure
+      setCustomers((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, status: prevStatus } : c))
+      );
+      Swal.fire({
+        icon: 'error',
+        title: 'Status Update Failed',
+        text: err?.message || 'Could not update account status.',
+      });
+    } finally {
+      setStatusUpdatingId('');
+    }
   };
 
   const handleToggleProfile = (id) => {
@@ -1350,10 +1445,37 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
       {/* Clean Stripe Header */}
       <div className="saas-page-head" style={{ marginBottom: 18 }}>
         <div>
-          <h1>Clients</h1>
-          <p>Click any client row to inspect credentials, wallet balance, leads, and follow-up remarks.</p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h1 style={{ margin: 0 }}>Clients</h1>
+            <span
+              className="desk-pill pill-emerald"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', fontWeight: 800 }}
+            >
+              <span
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: '50%',
+                  background: '#10b981',
+                  boxShadow: '0 0 0 3px rgba(16, 185, 129, 0.22)',
+                }}
+              />
+              Live {lastSyncedAt ? `· ${lastSyncedAt}` : ''}
+            </span>
+          </div>
+          <p>Click any client row to inspect credentials, live wallet balance, leads, and follow-up remarks.</p>
         </div>
         <div className="saas-page-actions">
+          <button
+            type="button"
+            className="desk-action-btn"
+            onClick={() => syncLiveCustomers(true)}
+            disabled={isSyncing}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
+          >
+            <RefreshCw size={14} className={isSyncing ? 'spin' : ''} />
+            <span>{isSyncing ? 'Syncing…' : 'Refresh'}</span>
+          </button>
           <button
             type="button"
             className="saas-drawer-action-btn emerald"
@@ -1462,23 +1584,37 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
 
       {/* Clickable 4-KPI Strip */}
       <div className="saas-kpi-strip" style={{ marginBottom: 18 }}>
-        <button type="button" className="saas-kpi-card" onClick={() => setFilter('all')}>
+        <button
+          type="button"
+          className={`saas-kpi-card leads-kpi-card ${filter === 'all' ? 'is-active' : ''}`}
+          onClick={() => setFilter('all')}
+        >
           <div className="saas-kpi-top">
             <span className="saas-kpi-label">Total Clients</span>
           </div>
           <div className="saas-kpi-val">{totalCount}</div>
-          <div className="saas-kpi-meta"><span>All registered accounts</span></div>
+          <div className="saas-kpi-meta">
+            <span>{fundedTodayCount} funded / running today</span>
+          </div>
         </button>
 
-        <button type="button" className="saas-kpi-card" onClick={() => setFilter('payment_paid')}>
+        <button
+          type="button"
+          className={`saas-kpi-card leads-kpi-card ${filter === 'payment_paid' ? 'is-active is-emerald' : ''}`}
+          onClick={() => setFilter('payment_paid')}
+        >
           <div className="saas-kpi-top">
             <span className="saas-kpi-label">Paid Accounts</span>
           </div>
           <div className="saas-kpi-val" style={{ color: '#059669' }}>{paidCount}</div>
-          <div className="saas-kpi-meta"><span>Wallet funded</span></div>
+          <div className="saas-kpi-meta"><span>Verified cash settlement</span></div>
         </button>
 
-        <button type="button" className="saas-kpi-card" onClick={() => setFilter('payment_pending')}>
+        <button
+          type="button"
+          className={`saas-kpi-card leads-kpi-card ${filter === 'payment_pending' ? 'is-active is-amber' : ''}`}
+          onClick={() => setFilter('payment_pending')}
+        >
           <div className="saas-kpi-top">
             <span className="saas-kpi-label">Payment Pending</span>
           </div>
@@ -1486,7 +1622,11 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
           <div className="saas-kpi-meta"><span>Needs top-up follow-up</span></div>
         </button>
 
-        <button type="button" className="saas-kpi-card" onClick={() => setFilter('profile_complete')}>
+        <button
+          type="button"
+          className={`saas-kpi-card leads-kpi-card ${filter === 'profile_complete' ? 'is-active is-emerald' : ''}`}
+          onClick={() => setFilter('profile_complete')}
+        >
           <div className="saas-kpi-top">
             <span className="saas-kpi-label">Complete Profiles</span>
           </div>
@@ -1510,6 +1650,9 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
           <button type="button" className={`desk-tab ${filter === 'profile_incomplete' ? 'active' : ''}`} onClick={() => setFilter('profile_incomplete')}>
             Incomplete ({profileIncompleteCount})
           </button>
+          <button type="button" className={`desk-tab ${filter === 'profile_complete' ? 'active' : ''}`} onClick={() => setFilter('profile_complete')}>
+            Profile 100% ({profileCompleteCount})
+          </button>
           <button
             type="button"
             className={`desk-tab ${filter === 'followup_due' ? 'active' : ''}`}
@@ -1520,6 +1663,11 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
           <button type="button" className={`desk-tab ${filter === 'has_remarks' ? 'active' : ''}`} onClick={() => setFilter('has_remarks')}>
             Remarks ({withRemarksCount})
           </button>
+          {suspendedCount > 0 && (
+            <button type="button" className={`desk-tab ${filter === 'suspended' ? 'active' : ''}`} onClick={() => setFilter('suspended')}>
+              Suspended ({suspendedCount})
+            </button>
+          )}
         </div>
         <div className="desk-search-wrap">
           <Search size={15} className="desk-search-icon" />
@@ -1560,10 +1708,17 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
             ) : (
               filtered.map((c) => {
                 const identity = resolveCustomerIdentity(c);
-                const isProfileDone = c.profileStatus === 'complete' || (c.kycPercent || 0) >= 100 || c.verified;
-                const isPaid = c.paymentStatus === 'paid' || (c.balance || 0) > 0;
-                const isLowBal = (c.balance || 0) < (c.dailyPacing || 300) || (c.runwayDays || 0) <= 1;
+                const isProfileDone = isCustomerProfileComplete(c);
+                const isPaid = isCustomerPaid(c);
+                const w = getCustomerWalletState(c);
+                const kycPct = isProfileDone ? 100 : Math.min(99, Math.max(0, Number(c.kycPercent || 0)));
                 const fState = getCustomerFollowUpState(c);
+                const balColor = w.needsRecharge
+                  ? '#e11d48'
+                  : w.walletTier === 'low'
+                    ? '#d97706'
+                    : '#059669';
+                const paidTotalDisplay = w.amountPaid > 0 ? w.amountPaid : w.cashBalance;
                 return (
                   <tr
                     key={c.id}
@@ -1578,7 +1733,7 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
                     <td>
                       <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--adm-text-primary, #0f172a)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <span>{identity.displayName}</span>
-                        {c.status !== 'active' && (
+                        {String(c.status || 'active').toLowerCase() !== 'active' && (
                           <span className="desk-pill pill-rose" style={{ fontSize: '0.65rem', padding: '1px 6px' }}>Suspended</span>
                         )}
                       </div>
@@ -1622,21 +1777,46 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
                     <td>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                         <span className={`desk-pill ${isProfileDone ? 'pill-emerald' : 'pill-amber'}`} style={{ fontSize: '0.71rem' }}>
-                          {isProfileDone ? 'Profile Ready' : 'Profile Incomplete'}
+                          {isProfileDone ? 'Profile 100%' : `Profile ${kycPct}%`}
                         </span>
-                        <span style={{ fontSize: '0.72rem', fontWeight: 600, color: isPaid ? '#059669' : '#d97706' }}>
-                          {isPaid ? `Paid (${formatINR(c.amountPaid || c.balance || 0)})` : 'Payment Pending'}
-                        </span>
+                        {isPaid ? (
+                          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#059669' }}>
+                            {paidTotalDisplay > 0
+                              ? `Paid (${formatCustomerMoney(paidTotalDisplay, w.currency)})`
+                              : 'Paid'}
+                          </span>
+                        ) : w.promoBalance > 0 ? (
+                          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#4f46e5' }}>
+                            Promo ({formatCustomerMoney(w.promoBalance, w.currency)}) · Unpaid
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#d97706' }}>
+                            Payment Pending
+                          </span>
+                        )}
                       </div>
                     </td>
 
-                    {/* 4. Wallet */}
+                    {/* 4. Live Wallet */}
                     <td>
-                      <div style={{ fontWeight: 800, fontSize: '0.9rem', color: isLowBal ? '#e11d48' : 'var(--adm-text-primary, #0f172a)' }}>
-                        {formatINR(c.balance || 0)}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 800, fontSize: '0.9rem', color: balColor }}>
+                          {formatCustomerMoney(w.cashBalance, w.currency)}
+                        </span>
+                        {w.promoBalance > 0 && (
+                          <span className="desk-pill pill-indigo" style={{ fontSize: '0.64rem', padding: '1px 6px', fontWeight: 800 }}>
+                            +{formatCustomerMoney(w.promoBalance, w.currency)} promo
+                          </span>
+                        )}
+                        {w.isDeductedToday && (
+                          <span className="desk-pill pill-emerald" style={{ fontSize: '0.64rem', padding: '1px 6px', fontWeight: 800 }}>
+                            ✓ Paid Today
+                          </span>
+                        )}
                       </div>
-                      <div style={{ fontSize: '0.72rem', color: isLowBal ? '#e11d48' : 'var(--adm-text-muted, #64748b)', fontWeight: 600 }}>
-                        {c.runwayDays || 0}d @ ₹{c.dailyPacing || 300}/d
+                      <div style={{ fontSize: '0.72rem', color: w.needsRecharge ? '#e11d48' : 'var(--adm-text-muted, #64748b)', fontWeight: 600, marginTop: 2 }}>
+                        {w.runwayDays}d @ {formatCustomerMoney(w.dailyPacing, w.currency)}/d
+                        {Number(c.totalLeadsDispatched || 0) > 0 ? ` · ${c.totalLeadsDispatched} leads` : ''}
                       </div>
                     </td>
 
@@ -1728,11 +1908,11 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
         badge={
           selectedCust && (
             <>
-              <span className={`desk-pill ${selectedCust.status === 'active' ? 'pill-emerald' : 'pill-rose'}`}>
-                {selectedCust.status === 'active' ? 'Active' : 'Suspended'}
+              <span className={`desk-pill ${String(selectedCust.status || 'active').toLowerCase() === 'active' ? 'pill-emerald' : 'pill-rose'}`}>
+                {String(selectedCust.status || 'active').toLowerCase() === 'active' ? 'Active' : 'Suspended'}
               </span>
-              <span className={`desk-pill ${selectedCust.profileStatus === 'complete' || (selectedCust.kycPercent || 0) >= 100 ? 'pill-emerald' : 'pill-amber'}`}>
-                Profile {selectedCust.profileStatus === 'complete' ? '100%' : `${selectedCust.kycPercent || 25}%`}
+              <span className={`desk-pill ${isCustomerProfileComplete(selectedCust) ? 'pill-emerald' : 'pill-amber'}`}>
+                Profile {isCustomerProfileComplete(selectedCust) ? '100%' : `${Number(selectedCust.kycPercent || 0)}%`}
               </span>
             </>
           )
@@ -1742,16 +1922,15 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
             <>
               <button
                 type="button"
-                className={`saas-drawer-action-btn ${selectedCust.status === 'active' ? 'danger' : 'emerald'}`}
-                onClick={() => {
-                  handleToggleStatus(selectedCust.id);
-                  setSelectedCust((prev) => ({
-                    ...prev,
-                    status: prev.status === 'active' ? 'suspended' : 'active',
-                  }));
-                }}
+                disabled={statusUpdatingId === selectedCust.id}
+                className={`saas-drawer-action-btn ${String(selectedCust.status || 'active').toLowerCase() === 'active' ? 'danger' : 'emerald'}`}
+                onClick={() => handleToggleStatus(selectedCust.id)}
               >
-                {selectedCust.status === 'active' ? 'Suspend Account' : 'Activate Account'}
+                {statusUpdatingId === selectedCust.id
+                  ? 'Saving…'
+                  : String(selectedCust.status || 'active').toLowerCase() === 'active'
+                    ? 'Suspend Account'
+                    : 'Activate Account'}
               </button>
               <button type="button" className="saas-drawer-action-btn primary" onClick={() => setSelectedCust(null)}>
                 Done
@@ -1822,33 +2001,80 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
             </div>
 
             {/* Wallet & Billing Summary */}
-            <div className="saas-drawer-section">
-              <div className="saas-drawer-section-title">Wallet &amp; Billing</div>
-              <div className="saas-drawer-kv-grid">
-                <div>
-                  <div className="saas-drawer-kv-label">Wallet Balance</div>
-                  <div className="saas-drawer-kv-val" style={{ fontSize: '1.1rem', color: (selectedCust.balance || 0) >= (selectedCust.dailyPacing || 300) ? '#059669' : '#e11d48' }}>
-                    {formatINR(selectedCust.balance || 0)}
+            {(() => {
+              const sw = getCustomerWalletState(selectedCust);
+              const sPaid = isCustomerPaid(selectedCust);
+              return (
+                <div className="saas-drawer-section">
+                  <div className="saas-drawer-section-title">Live Wallet &amp; Billing</div>
+                  <div className="saas-drawer-kv-grid">
+                    <div>
+                      <div className="saas-drawer-kv-label">Cash Wallet Balance</div>
+                      <div
+                        className="saas-drawer-kv-val"
+                        style={{
+                          fontSize: '1.1rem',
+                          color: sw.needsRecharge ? '#e11d48' : sw.walletTier === 'low' ? '#d97706' : '#059669',
+                        }}
+                      >
+                        {formatCustomerMoney(sw.cashBalance, sw.currency)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="saas-drawer-kv-label">Daily Budget / Runway</div>
+                      <div className="saas-drawer-kv-val">
+                        {formatCustomerMoney(sw.dailyPacing, sw.currency)}/day ({sw.runwayDays} days)
+                      </div>
+                    </div>
+                    {sw.promoBalance > 0 && (
+                      <div>
+                        <div className="saas-drawer-kv-label">Active Promo Credit</div>
+                        <div className="saas-drawer-kv-val" style={{ color: '#4f46e5' }}>
+                          +{formatCustomerMoney(sw.promoBalance, sw.currency)}
+                        </div>
+                      </div>
+                    )}
+                    <div>
+                      <div className="saas-drawer-kv-label">Today&apos;s Delivery Slot</div>
+                      <div className="saas-drawer-kv-val" style={{ color: sw.isDeductedToday ? '#059669' : 'var(--adm-text-muted, #64748b)' }}>
+                        {sw.isDeductedToday ? 'Paid & Active Today ✓' : sw.isFundedToday ? 'Funded (Ready)' : 'Needs Recharge'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="saas-drawer-kv-label">Total Settled (Lifetime)</div>
+                      <div className="saas-drawer-kv-val">{formatCustomerMoney(sw.amountPaid, sw.currency)}</div>
+                    </div>
+                    <div>
+                      <div className="saas-drawer-kv-label">Total Ad Spent</div>
+                      <div className="saas-drawer-kv-val">{formatCustomerMoney(sw.totalAdSpent, sw.currency)}</div>
+                    </div>
+                    <div>
+                      <div className="saas-drawer-kv-label">Payment Status</div>
+                      <div className="saas-drawer-kv-val" style={{ color: sPaid ? '#059669' : '#d97706' }}>
+                        {sPaid ? 'Paid' : sw.promoBalance > 0 ? 'Promo Funded (Unpaid)' : 'Pending'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="saas-drawer-kv-label">Leads Delivered</div>
+                      <div className="saas-drawer-kv-val">
+                        {Number(selectedCust.totalLeadsDispatched || 0)} delivered
+                        {Number(selectedCust.heldLeadsCount || 0) > 0
+                          ? ` · ${selectedCust.heldLeadsCount} held`
+                          : ''}
+                      </div>
+                    </div>
+                    {selectedCust.marketingCode && (
+                      <div style={{ gridColumn: '1 / -1' }}>
+                        <div className="saas-drawer-kv-label">Marketing Code</div>
+                        <div className="saas-drawer-kv-val" style={{ fontFamily: 'monospace', color: '#4f46e5' }}>
+                          {selectedCust.marketingCode}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
-                <div>
-                  <div className="saas-drawer-kv-label">Daily Budget / Runway</div>
-                  <div className="saas-drawer-kv-val">
-                    ₹{selectedCust.dailyPacing || 300}/day ({selectedCust.runwayDays || 0} days)
-                  </div>
-                </div>
-                <div>
-                  <div className="saas-drawer-kv-label">Total Settled</div>
-                  <div className="saas-drawer-kv-val">{formatINR(selectedCust.amountPaid || selectedCust.balance || 0)}</div>
-                </div>
-                <div>
-                  <div className="saas-drawer-kv-label">Payment Status</div>
-                  <div className="saas-drawer-kv-val">
-                    {selectedCust.paymentStatus === 'paid' || (selectedCust.balance || 0) > 0 ? 'Paid' : 'Pending'}
-                  </div>
-                </div>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Account Credentials */}
             <div className="saas-drawer-section">
@@ -1893,21 +2119,27 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
               </div>
             </div>
 
-            {/* Profile Readiness Checkpoints */}
+            {/* Profile Readiness Checkpoints (Exact 7 Backend KYC Criteria) */}
             <div className="saas-drawer-section">
-              <div className="saas-drawer-section-title">Profile Verification</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
-                  <CheckCircle2 size={15} color="#059669" /> Mobile Verified (+91 {selectedCust.phone})
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
-                  {selectedCust.kycPercent >= 50 ? <CheckCircle2 size={15} color="#059669" /> : <Clock size={15} color="#d97706" />}
-                  Business Name &amp; Category ({selectedCust.category || 'Pending'})
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem' }}>
-                  {selectedCust.kycPercent >= 75 ? <CheckCircle2 size={15} color="#059669" /> : <Clock size={15} color="#94a3b8" />}
-                  City &amp; Contact Location ({selectedCust.city || 'Pending'})
-                </div>
+              <div className="saas-drawer-section-title">
+                Profile Verification ({isCustomerProfileComplete(selectedCust) ? '100%' : `${Number(selectedCust.kycPercent || 0)}%`})
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                {getCustomerProfileCheckpoints(selectedCust).map((cp) => (
+                  <div key={cp.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: '0.81rem' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      {cp.ok ? (
+                        <CheckCircle2 size={14} color="#059669" style={{ flexShrink: 0 }} />
+                      ) : (
+                        <Clock size={14} color="#d97706" style={{ flexShrink: 0 }} />
+                      )}
+                      <span>{cp.label}</span>
+                    </span>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 700, color: cp.ok ? 'var(--adm-text-body, #334155)' : '#d97706', textAlign: 'right' }}>
+                      {cp.value}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
           </>
@@ -1981,6 +2213,7 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
                 )
               );
             }
+            syncLiveCustomers(false);
           }}
         />
       )}
@@ -2370,6 +2603,11 @@ export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
   const [addLeadInitialKey, setAddLeadInitialKey] = useState('');
   const [leadSuccessToast, setLeadSuccessToast] = useState(null);
   const [editingLead, setEditingLead] = useState(null);
+  const [inspectLeadId, setInspectLeadId] = useState(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [copiedKey, setCopiedKey] = useState('');
+  const [mobilePage, setMobilePage] = useState(1);
+  const MOBILE_PAGE_SIZE = 15;
 
   const [deskCustomers, setDeskCustomers] = useState(() => {
     if (Array.isArray(propsCustomers) && propsCustomers.length > 0) return propsCustomers.filter((c) => !isTestUser(c));
@@ -2389,7 +2627,8 @@ export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
     }
   }, [propsCustomers]);
 
-  const fetchAuthoritativeDeskData = () => {
+  const fetchAuthoritativeDeskData = (showSpinner = false) => {
+    if (showSpinner) setIsSyncing(true);
     crmApi
       .syncStateFromPostgres()
       .then((state) => {
@@ -2414,7 +2653,10 @@ export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
           setLeads(cleaned);
         }
       })
-      .catch(() => { });
+      .catch(() => { })
+      .finally(() => {
+        if (showSpinner) setTimeout(() => setIsSyncing(false), 320);
+      });
   };
 
   const isAddLeadModalOpenRef = useRef(false);
@@ -2791,599 +3033,601 @@ export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
     });
   }, [customerLeads, search, filter, deskCustomers]);
 
+  useEffect(() => {
+    setMobilePage(1);
+  }, [filter, search, selectedCustomerId]);
+
+  const filteredAccountRows = useMemo(() => {
+    const q = search.toLowerCase().trim();
+    return customerFilterOptions.filter((opt) => {
+      if (selectedCustomerId !== 'all' && String(opt.key) !== String(selectedCustomerId)) return false;
+      if (!q) return true;
+      const c = opt.customer || {};
+      const hay = [
+        opt.displayName,
+        c.companyName,
+        c.name,
+        c.username,
+        c.phone,
+        c.email,
+        c.city,
+        c.category,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [customerFilterOptions, selectedCustomerId, search]);
+
+  const inspectLead = useMemo(
+    () => (inspectLeadId ? leads.find((l) => l.id === inspectLeadId) || null : null),
+    [inspectLeadId, leads]
+  );
+
+  const handleCopyPhone = (text, key) => {
+    if (!text) return;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        navigator.clipboard.writeText(text);
+      }
+    } catch (_) {}
+    setCopiedKey(key);
+    setTimeout(() => {
+      setCopiedKey((prev) => (prev === key ? '' : prev));
+    }, 1800);
+  };
+
+  const hasActiveFilters =
+    selectedCustomerId !== 'all' || filter !== 'all' || Boolean(search.trim());
+
+  const handleResetAllFilters = () => {
+    setSelectedCustomerId('all');
+    setFilter('all');
+    setSearch('');
+  };
+
+  const selectedWalletBalance = selectedCustomerObj
+    ? Number(
+        selectedCustomerObj.balance ??
+          selectedCustomerObj.walletBalance ??
+          selectedCustomerObj.wallet_balance ??
+          0
+      )
+    : 0;
+
+  const activeMobileList = filter === 'accounts' ? filteredAccountRows : filtered;
+  const mobileTotalPages = Math.max(1, Math.ceil(activeMobileList.length / MOBILE_PAGE_SIZE));
+  const safeMobilePage = Math.min(mobilePage, mobileTotalPages);
+  const mobileStartIdx = (safeMobilePage - 1) * MOBILE_PAGE_SIZE;
+  const mobilePageItems = activeMobileList.slice(mobileStartIdx, mobileStartIdx + MOBILE_PAGE_SIZE);
+
   return (
-    <div className="desk-page-container">
-      {/* Header */}
-      <div className="desk-header">
-        <div>
-          <div className="desk-breadcrumb">SUB ADMIN &amp; SUPPORT OPERATIONS / DESK 03</div>
-          <h1 className="desk-title">Lead Management</h1>
-          <p className="desk-subtitle">
-            Master inbound lead ingestion, 10-digit phone sanitization, SLA speed-to-lead monitoring, and senior sales handover.
+    <div className="desk-page-container leads-desk-page">
+      {/* 1. CLEAN SAAS PAGE HEADER */}
+      <div className="saas-page-head leads-page-head">
+        <div className="leads-page-title-group">
+          <div className="leads-title-row">
+            <h1>Lead Management</h1>
+            <span className="leads-count-badge">
+              {filter === 'accounts'
+                ? `${filteredAccountRows.length} accounts`
+                : `${filtered.length} ${filtered.length === 1 ? 'lead' : 'leads'}`}
+            </span>
+          </div>
+          <p>
+            Inbound buyer mobile dispatch, live client read tracking, and line-up archive control.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+
+        <div className="saas-page-actions leads-header-actions">
           <button
             type="button"
-            className="sales-btn-secondary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 7,
-              fontWeight: 800,
-              borderColor: 'var(--adm-soft-indigo-border, #c7d2fe)',
-              color: '#6366f1',
-              background: 'var(--adm-soft-indigo-bg, #eef2ff)',
-            }}
-            onClick={() =>
-              selectedCustomerObj
-                ? navigateToCustomerLeadPage(selectedCustomerObj, 'history', 'leads')
-                : setFilter('accounts')
-            }
+            className="desk-action-btn leads-btn-refresh"
+            onClick={() => fetchAuthoritativeDeskData(true)}
+            disabled={isSyncing}
+            title="Sync latest leads and read statuses"
           >
-            <Layers size={15} /> {selectedCustomerObj ? 'Assigned Leads Page' : 'Assign by Client Account'}
+            <RefreshCw size={14} className={isSyncing ? 'spin' : ''} />
+            <span>{isSyncing ? 'Syncing…' : 'Refresh'}</span>
           </button>
           <button
             type="button"
-            className="sales-btn-primary"
-            style={{
-              background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
-              borderColor: '#059669',
-              color: '#ffffff',
-              boxShadow: '0 4px 12px rgba(16, 185, 129, 0.25)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 7,
-              fontWeight: 700
-            }}
+            className="desk-action-btn leads-btn-indigo"
+            onClick={() =>
+              selectedCustomerObj
+                ? navigateToCustomerLeadPage(selectedCustomerObj, 'history', 'leads')
+                : setFilter((prev) => (prev === 'accounts' ? 'all' : 'accounts'))
+            }
+          >
+            <Layers size={14} />
+            <span>
+              {selectedCustomerObj
+                ? 'Assigned Leads'
+                : filter === 'accounts'
+                  ? 'All Leads'
+                  : 'Client Accounts'}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="sales-btn-primary leads-btn-add"
             onClick={() =>
               selectedCustomerObj
                 ? navigateToCustomerLeadPage(selectedCustomerObj, 'add', 'leads')
                 : handleOpenAddLead()
             }
           >
-            <Plus size={16} strokeWidth={2.5} /> Add Lead
+            <Plus size={15} strokeWidth={2.5} />
+            <span>Add Lead</span>
           </button>
         </div>
       </div>
 
-      {/* Lead Dispatched Celebration Banner */}
+      {/* 2. LEAD DISPATCHED CELEBRATION BANNER */}
       {leadSuccessToast && (
-        <div style={{
-          background: 'linear-gradient(135deg, #065f46 0%, #047857 100%)',
-          color: '#ffffff',
-          borderRadius: 14,
-          padding: '16px 20px',
-          marginBottom: 16,
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          boxShadow: '0 10px 25px rgba(5, 150, 105, 0.25)',
-          border: '1px solid #10b981',
-          flexWrap: 'wrap',
-          gap: 12,
-          animation: 'modal-pop-in 0.2s ease'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div style={{
-              width: 38,
-              height: 38,
-              borderRadius: 10,
-              background: 'var(--adm-soft-emerald-bg, #ecfdf5)',
-              color: '#059669',
-              display: 'grid',
-              placeItems: 'center',
-              fontWeight: 900
-            }}>
-              ✓
+        <div className="leads-dispatch-toast">
+          <div className="leads-dispatch-toast-main">
+            <div className="leads-dispatch-toast-icon">
+              <CheckCircle2 size={18} />
             </div>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: '0.98rem' }}>
-                {leadSuccessToast.addedCount > 1
-                  ? `${leadSuccessToast.addedCount} Buyer Mobile Leads Dispatched!`
-                  : 'Lead Dispatched Successfully!'}
+            <div className="leads-dispatch-toast-copy">
+              <div className="leads-dispatch-toast-title">
+                {leadSuccessToast.isHeld
+                  ? `${leadSuccessToast.addedCount || 1} Lead(s) Saved to Line-Up Archive`
+                  : leadSuccessToast.addedCount > 1
+                    ? `${leadSuccessToast.addedCount} Buyer Mobile Leads Dispatched`
+                    : 'Lead Dispatched Successfully'}
               </div>
-              <div style={{ fontSize: '0.84rem', color: '#d1fae5', marginTop: 2 }}>
+              <div className="leads-dispatch-toast-sub">
                 {leadSuccessToast.addedCount > 1 ? (
                   <>
-                    <strong style={{ color: '#fff' }}>{leadSuccessToast.addedCount} verified +91 numbers</strong> have been assigned to{' '}
-                    <strong style={{ color: '#fff' }}>{leadSuccessToast.company}</strong>
+                    <strong>{leadSuccessToast.addedCount} verified +91 numbers</strong> assigned to{' '}
+                    <strong>{leadSuccessToast.company}</strong>
                     {leadSuccessToast.skippedDuplicates?.length > 0
                       ? ` (${leadSuccessToast.skippedDuplicates.length} duplicate skipped)`
-                      : ''}{' '}
-                    and are live in their Customer CRM.
+                      : ''}
+                    {leadSuccessToast.isHeld
+                      ? ' — queued in Line-Up Archive.'
+                      : ' — live in Customer CRM.'}
                   </>
                 ) : (
                   <>
-                    Phone <strong style={{ color: '#fff' }}>+91 {leadSuccessToast.phone}</strong> has been assigned to{' '}
-                    <strong style={{ color: '#fff' }}>{leadSuccessToast.company}</strong> and is live in their Customer CRM.
+                    <strong>+91 {leadSuccessToast.phone}</strong> assigned to{' '}
+                    <strong>{leadSuccessToast.company}</strong>
+                    {leadSuccessToast.isHeld
+                      ? ' — queued in Line-Up Archive.'
+                      : ' — live in Customer CRM.'}
                   </>
                 )}
               </div>
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div className="leads-dispatch-toast-actions">
             <a
               href="/app/lead#app/lead"
               target="_blank"
               rel="noreferrer"
-              style={{
-                background: 'var(--adm-bg-card, #ffffff)',
-                color: 'var(--adm-soft-emerald-text, #047857)',
-                fontWeight: 800,
-                fontSize: '0.86rem',
-                padding: '9px 18px',
-                borderRadius: 9999,
-                textDecoration: 'none',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                boxShadow: '0 4px 10px rgba(0,0,0,0.1)'
-              }}
+              className="leads-dispatch-toast-link"
             >
-              <span>View in Customer CRM (/app/lead#app/lead)</span>
-              <ExternalLink size={14} />
+              <span>Open CRM</span>
+              <ExternalLink size={13} />
             </a>
             <button
               type="button"
+              className="leads-dispatch-toast-close"
               onClick={() => setLeadSuccessToast(null)}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: '#a7f3d0',
-                cursor: 'pointer',
-                fontWeight: 800,
-                fontSize: '1.2rem',
-                padding: '4px 8px'
-              }}
+              aria-label="Dismiss notification"
             >
-              ✕
+              <X size={16} />
             </button>
           </div>
         </div>
       )}
 
-      {/* KPI Quad Grid (Dynamically Calculated for Selected Customer or All Customers) */}
-      <div className="desk-kpi-grid">
-        <div className="desk-kpi-card">
-          <div className="desk-kpi-label">
-            {selectedCustomerObj ? 'CUSTOMER INBOUND LEADS' : 'TOTAL INBOUND LEADS'}
+      {/* 3. INTERACTIVE 4-CARD KPI STRIP */}
+      <div className="saas-kpi-strip leads-kpi-strip">
+        <button
+          type="button"
+          className={`saas-kpi-card leads-kpi-card ${filter === 'all' ? 'is-active' : ''}`}
+          onClick={() => setFilter('all')}
+        >
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">
+              {selectedCustomerObj ? 'Customer Leads' : 'Total Inbound Leads'}
+            </span>
+            <span className="saas-kpi-icon leads-kpi-ico-indigo">
+              <Layers size={15} />
+            </span>
           </div>
-          <div className="desk-kpi-val">{totalLeadsCount}</div>
-          <div className="desk-kpi-sub">
-            {selectedCustomerObj
-              ? `Delivered to ${selectedCustomerObj.companyName || selectedCustomerObj.name}`
-              : `Active across ${customerFilterOptions.length} client accounts`}
+          <div className="saas-kpi-val">{totalLeadsCount.toLocaleString('en-IN')}</div>
+          <div className="saas-kpi-meta">
+            <span>
+              {selectedCustomerObj
+                ? `Delivered to ${selectedCustomerObj.companyName || selectedCustomerObj.name}`
+                : `${customerFilterOptions.length} client accounts`}
+            </span>
+            {heldCount > 0 && <span className="leads-kpi-mini-pill">{heldCount} held</span>}
           </div>
-        </div>
-        <div className="desk-kpi-card">
-          <div className="desk-kpi-label">READ BY CLIENT</div>
-          <div className="desk-kpi-val text-emerald">{readCount}</div>
-          <div className="desk-kpi-sub">
-            {totalLeadsCount > 0 ? `${readRatePct}% client acknowledgment rate` : 'No leads to acknowledge'}
+        </button>
+
+        <button
+          type="button"
+          className={`saas-kpi-card leads-kpi-card ${filter === 'read' ? 'is-active is-emerald' : ''}`}
+          onClick={() => setFilter('read')}
+        >
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Read by Client</span>
+            <span className="saas-kpi-icon leads-kpi-ico-emerald">
+              <CheckCircle2 size={15} />
+            </span>
           </div>
-        </div>
-        <div className="desk-kpi-card">
-          <div className="desk-kpi-label">UNREAD IN CRM</div>
-          <div className="desk-kpi-val text-amber">{unreadCount}</div>
-          <div className="desk-kpi-sub">
-            {unreadCount > 0 ? 'Awaiting client response / action' : 'All leads acknowledged ✓'}
+          <div className="saas-kpi-val leads-val-emerald">{readCount.toLocaleString('en-IN')}</div>
+          <div className="saas-kpi-meta">
+            <span>
+              {totalLeadsCount > 0 ? `${readRatePct}% client read rate` : 'No delivered leads yet'}
+            </span>
           </div>
-        </div>
-        <div className="desk-kpi-card">
-          <div className="desk-kpi-label">
-            {selectedCustomerObj ? 'WALLET BALANCE' : 'CLIENT READ RATE'}
+        </button>
+
+        <button
+          type="button"
+          className={`saas-kpi-card leads-kpi-card ${filter === 'unread' ? 'is-active is-amber' : ''}`}
+          onClick={() => setFilter('unread')}
+        >
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Unread in CRM</span>
+            <span className="saas-kpi-icon leads-kpi-ico-amber">
+              <Clock size={15} />
+            </span>
           </div>
-          <div className={`desk-kpi-val ${selectedCustomerObj ? (Number(selectedCustomerObj.balance || selectedCustomerObj.wallet_balance || 0) > 0 ? 'text-emerald' : 'text-rose') : 'text-indigo'}`}>
-            {selectedCustomerObj
-              ? `₹${Number(selectedCustomerObj.balance || selectedCustomerObj.wallet_balance || 0).toLocaleString('en-IN')}`
-              : `${readRatePct}%`}
+          <div className="saas-kpi-val leads-val-amber">{unreadCount.toLocaleString('en-IN')}</div>
+          <div className="saas-kpi-meta">
+            <span>
+              {unreadCount > 0 ? 'Awaiting client response' : 'All leads acknowledged'}
+            </span>
           </div>
-          <div className="desk-kpi-sub">
-            {selectedCustomerObj
-              ? (Number(selectedCustomerObj.balance || selectedCustomerObj.wallet_balance || 0) > 0 ? 'Ad budget active & funded' : 'Wallet empty — recharge needed')
-              : 'Across all active campaigns'}
-          </div>
-        </div>
+        </button>
+
+        {selectedCustomerObj ? (
+          <button
+            type="button"
+            className="saas-kpi-card leads-kpi-card"
+            onClick={() => navigateToCustomerLeadPage(selectedCustomerObj, 'history', 'leads')}
+          >
+            <div className="saas-kpi-top">
+              <span className="saas-kpi-label">Client Wallet</span>
+              <span
+                className={`saas-kpi-icon ${
+                  selectedWalletBalance > 0 ? 'leads-kpi-ico-emerald' : 'leads-kpi-ico-rose'
+                }`}
+              >
+                <Wallet size={15} />
+              </span>
+            </div>
+            <div
+              className={`saas-kpi-val ${
+                selectedWalletBalance > 0 ? 'leads-val-emerald' : 'leads-val-rose'
+              }`}
+            >
+              {formatINR(selectedWalletBalance)}
+            </div>
+            <div className="saas-kpi-meta">
+              <span>{selectedWalletBalance > 0 ? 'Ad budget funded' : 'Recharge needed'}</span>
+            </div>
+          </button>
+        ) : heldCount > 0 ? (
+          <button
+            type="button"
+            className={`saas-kpi-card leads-kpi-card ${filter === 'held' ? 'is-active is-amber' : ''}`}
+            onClick={() => setFilter('held')}
+          >
+            <div className="saas-kpi-top">
+              <span className="saas-kpi-label">Line-Up Archive</span>
+              <span className="saas-kpi-icon leads-kpi-ico-amber">
+                <FolderTree size={15} />
+              </span>
+            </div>
+            <div className="saas-kpi-val leads-val-amber">{heldCount.toLocaleString('en-IN')}</div>
+            <div className="saas-kpi-meta">
+              <span>Held until payment or release</span>
+            </div>
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={`saas-kpi-card leads-kpi-card ${filter === 'accounts' ? 'is-active' : ''}`}
+            onClick={() => setFilter('accounts')}
+          >
+            <div className="saas-kpi-top">
+              <span className="saas-kpi-label">Client Read Rate</span>
+              <span className="saas-kpi-icon leads-kpi-ico-indigo">
+                <Users size={15} />
+              </span>
+            </div>
+            <div className="saas-kpi-val leads-val-indigo">{readRatePct}%</div>
+            <div className="saas-kpi-meta">
+              <span>Across {customerFilterOptions.length} client accounts</span>
+            </div>
+          </button>
+        )}
       </div>
 
-      {/* Dedicated Customer Profile & Delivery Intelligence KPI Card (Shown when specific customer is selected) */}
-      {selectedCustomerObj && (
-        <div className="desk-customer-kpi-banner">
-          <div className="desk-customer-kpi-header">
-            {/* Customer Details */}
-            {(() => {
-              const custTitle = selectedCustomerObj.companyName || selectedCustomerObj.name || 'Client Account';
-              const rawUser = String(selectedCustomerObj.username || '').trim().replace(/^@/, '');
-              const rawEmail = String(selectedCustomerObj.email || '').trim();
-              const isEmailHandle = rawUser.toLowerCase() === rawEmail.toLowerCase() || rawUser.includes('@');
-              const cleanPhone = String(selectedCustomerObj.phone || '').replace(/\D/g, '').slice(-10);
-              const initialLetter = custTitle.charAt(0).toUpperCase();
+      {/* 4. SELECTED CUSTOMER CONTEXT BAR (Compact, Light & Dark Theme Safe, Zero Duplicate KPIs) */}
+      {selectedCustomerObj && (() => {
+        const custTitle = selectedCustomerObj.companyName || selectedCustomerObj.name || 'Client Account';
+        const rawUser = String(selectedCustomerObj.username || '').trim().replace(/^@/, '');
+        const rawEmail = String(selectedCustomerObj.email || '').trim();
+        const isEmailHandle = rawUser.toLowerCase() === rawEmail.toLowerCase() || rawUser.includes('@');
+        const cleanPhone = String(selectedCustomerObj.phone || '').replace(/\D/g, '').slice(-10);
+        const initialLetter = custTitle.charAt(0).toUpperCase();
 
-              return (
-                <div className="desk-customer-kpi-info">
-                  <div style={{
-                    width: 48,
-                    height: 48,
-                    minWidth: 48,
-                    borderRadius: 12,
-                    background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
-                    color: '#ffffff',
-                    display: 'grid',
-                    placeItems: 'center',
-                    fontSize: '1.35rem',
-                    fontWeight: 900,
-                    boxShadow: '0 4px 14px rgba(99, 102, 241, 0.4)',
-                    border: '2px solid rgba(255, 255, 255, 0.2)',
-                    flexShrink: 0
-                  }}>
-                    {initialLetter}
-                  </div>
-                  <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <h2 style={{
-                        margin: 0,
-                        fontSize: '1.25rem',
-                        fontWeight: 800,
-                        color: '#ffffff',
-                        wordBreak: 'break-word',
-                        overflowWrap: 'anywhere',
-                        lineHeight: 1.3
-                      }}>
-                        {custTitle}
-                      </h2>
-                      <span style={{
-                        background: '#065f46',
-                        color: '#34d399',
-                        fontSize: '0.7rem',
-                        fontWeight: 800,
-                        padding: '3px 8px',
-                        borderRadius: 6,
-                        border: '1px solid #059669',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.04em',
-                        whiteSpace: 'nowrap'
-                      }}>
-                        Active Customer
-                      </span>
-                      {selectedCustomerObj.category && (
-                        <span style={{
-                          background: 'rgba(255,255,255,0.1)',
-                          color: '#cbd5e1',
-                          fontSize: '0.7rem',
-                          fontWeight: 700,
-                          padding: '3px 8px',
-                          borderRadius: 6,
-                          whiteSpace: 'nowrap'
-                        }}>
-                          {selectedCustomerObj.category}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Subline Details with zero email duplication */}
-                    <div style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 12,
-                      marginTop: 6,
-                      flexWrap: 'wrap',
-                      fontSize: '0.82rem',
-                      color: '#cbd5e1'
-                    }}>
-                      {cleanPhone && (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontFamily: 'monospace', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                          <Phone size={13} color="#a5b4fc" /> +91 {cleanPhone}
-                        </span>
-                      )}
-                      {rawUser && !isEmailHandle && (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#a5b4fc', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                          <User size={13} /> @{rawUser}
-                        </span>
-                      )}
-                      {rawEmail && (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#94a3b8', wordBreak: 'break-all' }}>
-                          <Mail size={13} /> {rawEmail}
-                        </span>
-                      )}
-                      {selectedCustomerObj.city && (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#94a3b8', whiteSpace: 'nowrap' }}>
-                          <MapPin size={13} /> {selectedCustomerObj.city}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+        return (
+          <div className="leads-customer-banner">
+            <div className="leads-customer-banner-left">
+              <div className="leads-customer-banner-avatar">{initialLetter}</div>
+              <div className="leads-customer-banner-info">
+                <div className="leads-customer-banner-title-row">
+                  <h2>{custTitle}</h2>
+                  <span className="leads-pill is-emerald">Active Client</span>
+                  {selectedCustomerObj.category && (
+                    <span className="leads-pill is-neutral">{selectedCustomerObj.category}</span>
+                  )}
+                  {heldCount > 0 && (
+                    <span className="leads-pill is-amber">{heldCount} in Line-Up</span>
+                  )}
                 </div>
-              );
-            })()}
+                <div className="leads-customer-banner-meta">
+                  {cleanPhone && (
+                    <span className="leads-mono-inline">
+                      <Phone size={12} /> +91 {cleanPhone}
+                    </span>
+                  )}
+                  {rawUser && !isEmailHandle && (
+                    <span className="leads-username-pill">@{rawUser}</span>
+                  )}
+                  {rawEmail && (
+                    <span className="leads-meta-chip">
+                      <Mail size={12} /> {rawEmail}
+                    </span>
+                  )}
+                  {selectedCustomerObj.city && (
+                    <span className="leads-meta-chip">
+                      <MapPin size={12} /> {selectedCustomerObj.city}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
 
-            {/* Quick Actions */}
-            <div className="desk-customer-kpi-actions">
-              {selectedCustomerObj.phone && (
+            <div className="leads-customer-banner-actions">
+              {cleanPhone && (
                 <a
-                  href={`https://wa.me/91${String(selectedCustomerObj.phone).replace(/\D/g, '').slice(-10)}?text=Hello%20${encodeURIComponent(selectedCustomerObj.companyName || selectedCustomerObj.name || 'Client')},%20this%20is%20Ad%20Mafia%20Growth%20Desk%20regarding%20your%20campaign%20leads.`}
+                  href={`https://wa.me/91${cleanPhone}?text=Hello%20${encodeURIComponent(custTitle)},%20this%20is%20Ad%20Mafia%20Growth%20Desk%20regarding%20your%20campaign%20leads.`}
                   target="_blank"
                   rel="noreferrer"
-                  style={{
-                    background: '#25D366',
-                    color: '#ffffff',
-                    fontWeight: 800,
-                    fontSize: '0.82rem',
-                    padding: '8px 16px',
-                    borderRadius: 8,
-                    textDecoration: 'none',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    boxShadow: '0 4px 10px rgba(37, 211, 102, 0.25)',
-                    whiteSpace: 'nowrap'
-                  }}
+                  className="desk-action-btn leads-banner-wa"
                 >
-                  <MessageSquare size={14} /> WhatsApp Customer
+                  <MessageSquare size={13} />
+                  <span>WhatsApp</span>
                 </a>
               )}
+              <a
+                href={buildCustomerLeadHref(selectedCustomerObj, 'history', 'leads')}
+                onClick={(e) => navigateToCustomerLeadPage(selectedCustomerObj, 'history', 'leads', e)}
+                className="desk-action-btn leads-btn-indigo"
+              >
+                <Layers size={13} />
+                <span>Lead History ({customerLeads.length})</span>
+              </a>
               <a
                 href="/app/lead#app/lead"
                 target="_blank"
                 rel="noreferrer"
-                style={{
-                  background: 'rgba(255, 255, 255, 0.12)',
-                  color: '#ffffff',
-                  border: '1px solid rgba(255, 255, 255, 0.25)',
-                  fontWeight: 800,
-                  fontSize: '0.82rem',
-                  padding: '8px 16px',
-                  borderRadius: 8,
-                  textDecoration: 'none',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  backdropFilter: 'blur(4px)',
-                  whiteSpace: 'nowrap'
-                }}
+                className="desk-action-btn"
               >
-                <span>Open Customer CRM</span>
                 <ExternalLink size={13} />
+                <span>Client CRM</span>
               </a>
               <button
                 type="button"
+                className="desk-action-btn leads-banner-reset"
                 onClick={() => setSelectedCustomerId('all')}
-                style={{
-                  background: 'rgba(255, 255, 255, 0.08)',
-                  color: '#cbd5e1',
-                  border: '1px solid rgba(255, 255, 255, 0.15)',
-                  fontWeight: 700,
-                  fontSize: '0.82rem',
-                  padding: '8px 14px',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  whiteSpace: 'nowrap'
-                }}
               >
-                <X size={14} /> Show All Customers
+                <X size={13} />
+                <span>All Clients</span>
               </button>
             </div>
           </div>
+        );
+      })()}
 
-          {/* Metric Tiles Grid - Fully Responsive */}
-          <div className="desk-customer-kpi-metrics-grid">
-            {/* Tile 1: Customer Wallet Balance */}
-            <div className="desk-customer-kpi-metric-tile">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Customer Wallet Balance
-                </span>
-                <Wallet size={15} color="#34d399" />
-              </div>
-              <div style={{
-                fontSize: '1.35rem',
-                fontWeight: 900,
-                color: (Number(selectedCustomerObj.balance || selectedCustomerObj.wallet_balance || 0) > 0 ? '#34d399' : '#f87171'),
-                marginTop: 2
-              }}>
-                ₹{Number(selectedCustomerObj.balance || selectedCustomerObj.wallet_balance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-              </div>
-              <div style={{ fontSize: '0.74rem', color: '#94a3b8', fontWeight: 600 }}>
-                {Number(selectedCustomerObj.balance || selectedCustomerObj.wallet_balance || 0) > 0 ? '✓ Daily Ad Spend Funded' : '⚠ Recharge Needed'}
-              </div>
-            </div>
-
-            {/* Tile 2: Total Leads Delivered */}
-            <div className="desk-customer-kpi-metric-tile">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Total Leads Delivered
-                </span>
-                <Users size={15} color="#818cf8" />
-              </div>
-              <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#ffffff', marginTop: 2 }}>
-                {totalLeadsCount} <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#cbd5e1' }}>Leads</span>
-              </div>
-              <div style={{ fontSize: '0.74rem', color: '#94a3b8', fontWeight: 600 }}>
-                Routed to Customer CRM
-              </div>
-            </div>
-
-            {/* Tile 3: Read by Client */}
-            <div className="desk-customer-kpi-metric-tile">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Read by Client
-                </span>
-                <CheckCircle2 size={15} color="#34d399" />
-              </div>
-              <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#34d399', marginTop: 2 }}>
-                {readCount} <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#a7f3d0' }}>({readRatePct}%)</span>
-              </div>
-              <div style={{ fontSize: '0.74rem', color: '#94a3b8', fontWeight: 600 }}>
-                Acknowledged in Lead Hub
-              </div>
-            </div>
-
-            {/* Tile 4: Unread / Pending SLA */}
-            <div className="desk-customer-kpi-metric-tile">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Unread / Pending SLA
-                </span>
-                <Clock size={15} color="#fbbf24" />
-              </div>
-              <div style={{
-                fontSize: '1.35rem',
-                fontWeight: 900,
-                color: unreadCount > 0 ? '#fbbf24' : '#94a3b8',
-                marginTop: 2
-              }}>
-                {unreadCount} <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#cbd5e1' }}>Leads</span>
-              </div>
-              <div style={{ fontSize: '0.74rem', color: '#94a3b8', fontWeight: 600 }}>
-                {unreadCount > 0 ? 'Awaiting Client Action' : 'All Leads Read ✓'}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Customer Selector & Search Toolbar (Responsive) */}
-      <div style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        gap: 12,
-        marginBottom: 14,
-        flexWrap: 'wrap',
-        background: 'var(--adm-bg-card, #ffffff)',
-        padding: '12px 16px',
-        borderRadius: 12,
-        border: '1px solid var(--adm-border, #e2e8f0)',
-        boxShadow: '0 1px 3px rgba(0,0,0,0.03)'
-      }}>
-        {/* Customer-Wise Smart Search Dropdown Filter */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', flex: '1 1 340px', minWidth: 'min(260px, 100%)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-            <Building2 size={18} style={{ color: '#4f46e5' }} />
-            <span style={{ fontSize: '0.85rem', fontWeight: 800, color: 'var(--adm-text-secondary, #1e293b)', letterSpacing: '0.02em', whiteSpace: 'nowrap' }}>
-              Customer Account:
-            </span>
-          </div>
-
-          <div ref={customerDropdownRef} style={{ position: 'relative', flex: '1 1 240px', minWidth: 'min(220px, 100%)' }}>
-            {/* Interactive Smart Search Trigger Button */}
+      {/* 5. UNIFIED 2-ROW FILTER & SEARCH BAR */}
+      <div className="leads-filter-bar">
+        {/* Row 1: Scrollable Status Tabs + Line-Up Release Action */}
+        <div className="leads-tabs-row">
+          <div className="leads-tabs-scroll" role="tablist" aria-label="Lead Filters">
             <button
               type="button"
+              role="tab"
+              aria-selected={filter === 'all'}
+              className={`leads-tab-pill ${filter === 'all' ? 'active' : ''}`}
+              onClick={() => setFilter('all')}
+            >
+              <span>All Leads</span>
+              <span className="leads-tab-count">{customerLeads.length}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'held'}
+              className={`leads-tab-pill is-amber ${filter === 'held' ? 'active' : ''} ${heldCount > 0 ? 'has-items' : ''}`}
+              onClick={() => setFilter('held')}
+            >
+              <FolderTree size={13} />
+              <span>Line-Up</span>
+              <span className="leads-tab-count">{heldCount}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'read'}
+              className={`leads-tab-pill is-emerald ${filter === 'read' ? 'active' : ''}`}
+              onClick={() => setFilter('read')}
+            >
+              <span>Read</span>
+              <span className="leads-tab-count">{readCount}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'unread'}
+              className={`leads-tab-pill is-amber ${filter === 'unread' ? 'active' : ''}`}
+              onClick={() => setFilter('unread')}
+            >
+              <span>Unread</span>
+              <span className="leads-tab-count">{unreadCount}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'urgent'}
+              className={`leads-tab-pill is-rose ${filter === 'urgent' ? 'active' : ''}`}
+              onClick={() => setFilter('urgent')}
+            >
+              <span>Urgent</span>
+              <span className="leads-tab-count">{urgentCount}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'new'}
+              className={`leads-tab-pill ${filter === 'new' ? 'active' : ''}`}
+              onClick={() => setFilter('new')}
+            >
+              <span>New</span>
+              <span className="leads-tab-count">{newCount}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'qualified'}
+              className={`leads-tab-pill ${filter === 'qualified' ? 'active' : ''}`}
+              onClick={() => setFilter('qualified')}
+            >
+              <span>Qualified</span>
+              <span className="leads-tab-count">{qualifiedCount}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'accounts'}
+              className={`leads-tab-pill is-indigo ${filter === 'accounts' ? 'active' : ''}`}
+              onClick={() => setFilter('accounts')}
+            >
+              <Building2 size={13} />
+              <span>Client Accounts</span>
+              <span className="leads-tab-count">{customerFilterOptions.length}</span>
+            </button>
+          </div>
+
+          {heldCount > 0 && (
+            <button
+              type="button"
+              disabled={Boolean(releasingKey)}
+              onClick={() =>
+                handleReleaseHeld({
+                  customerId: selectedCustomerObj?.id || '',
+                  leadIds: selectedCustomerObj
+                    ? []
+                    : customerLeads.filter(isLeadHeld).map((x) => x.id),
+                  label:
+                    selectedCustomerObj?.companyName ||
+                    selectedCustomerObj?.name ||
+                    'Active Clients',
+                })
+              }
+              className="leads-release-all-btn"
+            >
+              <Send size={13} />
+              <span>
+                {releasingKey && releasingKey.startsWith('all_')
+                  ? 'Releasing…'
+                  : `Release Held (${heldCount})`}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* Row 2: Smart Searchable Customer Filter + Search Input + Reset */}
+        <div className="leads-controls-row">
+          <div ref={customerDropdownRef} className="leads-cust-dropdown">
+            <button
+              type="button"
+              className={`leads-cust-trigger ${selectedCustomerId !== 'all' ? 'is-selected' : ''} ${
+                isCustomerDropdownOpen ? 'is-open' : ''
+              }`}
               onClick={() => {
                 setIsCustomerDropdownOpen((prev) => !prev);
                 setCustomerSearchQuery('');
               }}
-              style={{
-                width: '100%',
-                padding: '9px 14px',
-                fontSize: '0.88rem',
-                fontWeight: 700,
-                color: selectedCustomerId !== 'all' ? 'var(--adm-text-primary, #1e1b4b)' : 'var(--adm-text-primary, #0f172a)',
-                background: selectedCustomerId !== 'all' ? 'var(--adm-soft-indigo-bg, #eef2ff)' : 'var(--adm-bg-card, #ffffff)',
-                border: selectedCustomerId !== 'all' ? '1.5px solid #6366f1' : '1px solid var(--adm-border-strong, #cbd5e1)',
-                borderRadius: 10,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                boxShadow: selectedCustomerId !== 'all' ? '0 0 0 3px rgba(99, 102, 241, 0.15)' : 'none',
-                outline: 'none',
-                textAlign: 'left'
-              }}
+              aria-expanded={isCustomerDropdownOpen}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, overflow: 'hidden' }}>
-                <span style={{ fontSize: '0.95rem' }}>🏢</span>
-                <span style={{
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                  fontWeight: selectedCustomerId !== 'all' ? 800 : 700
-                }}>
+              <span className="leads-cust-trigger-left">
+                <Building2 size={15} className="leads-cust-trigger-icon" />
+                <span className="leads-cust-trigger-text">
                   {selectedCustomerObj
                     ? `${selectedCustomerObj.companyName || selectedCustomerObj.name} (${customerLeads.length} leads)`
-                    : `All Customers (${leads.length} total leads • ${customerFilterOptions.length} accounts)`}
+                    : `All Customers (${leads.length} leads · ${customerFilterOptions.length} accounts)`}
                 </span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              </span>
+              <span className="leads-cust-trigger-right">
                 {selectedCustomerId !== 'all' && (
                   <span
+                    role="button"
+                    tabIndex={0}
+                    className="leads-cust-clear-badge"
                     onClick={(e) => {
                       e.stopPropagation();
                       setSelectedCustomerId('all');
                     }}
-                    style={{
-                      padding: '2px 6px',
-                      borderRadius: 6,
-                      background: 'rgba(99, 102, 241, 0.15)',
-                      color: '#4f46e5',
-                      fontSize: '0.72rem',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center'
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        setSelectedCustomerId('all');
+                      }
                     }}
                     title="Reset to All Customers"
+                    aria-label="Clear selected customer"
                   >
-                    ✕
+                    <X size={12} />
                   </span>
                 )}
-                <ChevronDown size={16} style={{ color: 'var(--adm-text-muted, #64748b)', transform: isCustomerDropdownOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
-              </div>
+                <ChevronDown
+                  size={15}
+                  className={`leads-cust-chevron ${isCustomerDropdownOpen ? 'is-open' : ''}`}
+                />
+              </span>
             </button>
 
-            {/* Smart Search Dropdown Popup Menu */}
             {isCustomerDropdownOpen && (
-              <div style={{
-                position: 'absolute',
-                top: 'calc(100% + 6px)',
-                left: 0,
-                width: '100%',
-                minWidth: 'min(320px, 100%)',
-                maxWidth: 'min(460px, calc(100vw - 32px))',
-                background: 'var(--adm-bg-card, #ffffff)',
-                borderRadius: 12,
-                border: '1px solid var(--adm-border-strong, #cbd5e1)',
-                boxShadow: '0 12px 30px rgba(15, 23, 42, 0.18)',
-                zIndex: 100,
-                padding: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-                animation: 'modal-pop-in 0.15s ease'
-              }}>
-                {/* Smart Search Input Header */}
-                <div style={{
-                  position: 'relative',
-                  display: 'flex',
-                  alignItems: 'center',
-                  background: 'var(--adm-bg-subtle, #f8fafc)',
-                  borderRadius: 8,
-                  border: '1.5px solid var(--adm-border-strong, #cbd5e1)',
-                  padding: '2px 10px'
-                }}>
-                  <Search size={15} style={{ color: '#6366f1', flexShrink: 0, marginRight: 6 }} />
+              <div className="leads-cust-menu">
+                <div className="leads-cust-menu-search">
+                  <Search size={14} className="leads-cust-menu-search-ico" />
                   <input
                     ref={customerSearchInputRef}
                     type="text"
-                    placeholder="Smart search by name, phone, email..."
+                    placeholder="Search client by company, phone, @user..."
                     value={customerSearchQuery}
                     onChange={(e) => setCustomerSearchQuery(e.target.value)}
-                    style={{
-                      border: 'none',
-                      background: 'transparent',
-                      padding: '8px 4px',
-                      fontSize: '0.86rem',
-                      fontWeight: 600,
-                      width: '100%',
-                      outline: 'none',
-                      color: 'var(--adm-text-primary, #0f172a)'
-                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Escape') {
                         setIsCustomerDropdownOpen(false);
@@ -3397,193 +3641,109 @@ export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
                   {customerSearchQuery && (
                     <button
                       type="button"
+                      className="leads-input-clear"
                       onClick={() => setCustomerSearchQuery('')}
-                      style={{
-                        border: 'none',
-                        background: 'transparent',
-                        color: '#94a3b8',
-                        cursor: 'pointer',
-                        padding: '2px 4px',
-                        fontSize: '0.85rem'
-                      }}
+                      aria-label="Clear customer search"
                     >
-                      ✕
+                      <X size={13} />
                     </button>
                   )}
                 </div>
 
-                {/* Options List */}
-                <div style={{ maxHeight: 290, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3, paddingRight: 2 }}>
-                  {/* Option: All Customers */}
-                  <div
+                <div className="leads-cust-menu-list">
+                  <button
+                    type="button"
+                    className={`leads-cust-option ${selectedCustomerId === 'all' ? 'is-selected' : ''}`}
                     onClick={() => {
                       setSelectedCustomerId('all');
                       setIsCustomerDropdownOpen(false);
                     }}
-                    style={{
-                      padding: '8px 12px',
-                      borderRadius: 8,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      background: selectedCustomerId === 'all' ? 'var(--adm-soft-blue-bg, #eff6ff)' : 'transparent',
-                      border: selectedCustomerId === 'all' ? '1px solid var(--adm-soft-blue-border, #bfdbfe)' : '1px solid transparent',
-                      transition: 'background 0.15s'
-                    }}
-                    onMouseEnter={(e) => {
-                      if (selectedCustomerId !== 'all') e.currentTarget.style.background = 'var(--adm-bg-hover, #f8fafc)';
-                    }}
-                    onMouseLeave={(e) => {
-                      if (selectedCustomerId !== 'all') e.currentTarget.style.background = 'transparent';
-                    }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                      <div style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: 7,
-                        background: 'var(--adm-soft-indigo-bg, #e0e7ff)',
-                        color: 'var(--adm-soft-indigo-text, #4338ca)',
-                        display: 'grid',
-                        placeItems: 'center',
-                        fontSize: '0.85rem',
-                        fontWeight: 800
-                      }}>
-                        🏢
-                      </div>
-                      <div>
-                        <div style={{ fontSize: '0.88rem', fontWeight: 800, color: 'var(--adm-soft-blue-text, #1e3a8a)' }}>
-                          All Registered Customers
-                        </div>
-                        <div style={{ fontSize: '0.74rem', color: 'var(--adm-text-muted, #64748b)' }}>
-                          {customerFilterOptions.length} active business accounts
-                        </div>
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{
-                        fontSize: '0.76rem',
-                        fontWeight: 800,
-                        color: 'var(--adm-soft-indigo-text, #4338ca)',
-                        background: 'var(--adm-soft-indigo-bg, #e0e7ff)',
-                        padding: '2px 8px',
-                        borderRadius: 6
-                      }}>
-                        {leads.length} leads
+                    <div className="leads-cust-option-left">
+                      <span className="leads-cust-option-avatar is-all">
+                        <Building2 size={14} />
                       </span>
-                      {selectedCustomerId === 'all' && <Check size={15} style={{ color: '#2563eb' }} strokeWidth={2.8} />}
+                      <div className="leads-cust-option-info">
+                        <div className="leads-cust-option-name">All Registered Customers</div>
+                        <div className="leads-cust-option-sub">
+                          {customerFilterOptions.length} active client accounts
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                    <div className="leads-cust-option-right">
+                      <span className="leads-cust-option-count is-indigo">{leads.length} leads</span>
+                      {selectedCustomerId === 'all' && <Check size={14} className="leads-check-ico" />}
+                    </div>
+                  </button>
 
-                  <div style={{ height: 1, background: 'var(--adm-border, #e2e8f0)', margin: '3px 0' }} />
+                  <div className="leads-cust-divider" />
 
-                  {/* Filtered Customer Options */}
                   {filteredCustomerOptions.length === 0 ? (
-                    <div style={{ padding: '16px 12px', textAlign: 'center', color: 'var(--adm-text-muted, #64748b)', fontSize: '0.84rem' }}>
-                      No customers found matching "<strong>{customerSearchQuery}</strong>"
+                    <div className="leads-cust-empty">
+                      No clients matching &ldquo;<strong>{customerSearchQuery}</strong>&rdquo;
                     </div>
                   ) : (
                     filteredCustomerOptions.map((opt) => {
                       const cust = opt.customer || {};
                       const isSelected = String(selectedCustomerId) === String(opt.key);
-                      const initial = (opt.companyName || 'C').charAt(0).toUpperCase();
-                      const phoneDigits = String(cust.phone || opt.phone || '').replace(/\D/g, '').slice(-10);
+                      const initial = (
+                        opt.displayName ||
+                        cust.companyName ||
+                        cust.name ||
+                        'C'
+                      )
+                        .charAt(0)
+                        .toUpperCase();
+                      const phoneDigits = String(cust.phone || opt.phone || '')
+                        .replace(/\D/g, '')
+                        .slice(-10);
 
                       return (
-                        <div
+                        <button
+                          type="button"
                           key={opt.key}
+                          className={`leads-cust-option ${isSelected ? 'is-selected' : ''}`}
                           onClick={() => {
                             setSelectedCustomerId(opt.key);
                             setIsCustomerDropdownOpen(false);
                           }}
-                          style={{
-                            padding: '8px 12px',
-                            borderRadius: 8,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                            background: isSelected ? 'var(--adm-soft-blue-bg, #eff6ff)' : 'transparent',
-                            border: isSelected ? '1px solid var(--adm-soft-blue-border, #bfdbfe)' : '1px solid transparent',
-                            transition: 'background 0.15s'
-                          }}
-                          onMouseEnter={(e) => {
-                            if (!isSelected) e.currentTarget.style.background = 'var(--adm-bg-hover, #f8fafc)';
-                          }}
-                          onMouseLeave={(e) => {
-                            if (!isSelected) e.currentTarget.style.background = 'transparent';
-                          }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                            <div style={{
-                              width: 30,
-                              height: 30,
-                              minWidth: 30,
-                              borderRadius: 8,
-                              background: isSelected ? 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)' : 'var(--adm-bg-muted, #f1f5f9)',
-                              color: isSelected ? '#ffffff' : 'var(--adm-text-body, #334155)',
-                              display: 'grid',
-                              placeItems: 'center',
-                              fontSize: '0.85rem',
-                              fontWeight: 800
-                            }}>
+                          <div className="leads-cust-option-left">
+                            <span className={`leads-cust-option-avatar ${isSelected ? 'is-active' : ''}`}>
                               {initial}
-                            </div>
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <div style={{
-                                fontSize: '0.86rem',
-                                fontWeight: 800,
-                                color: isSelected ? 'var(--adm-soft-blue-text, #1e3a8a)' : 'var(--adm-text-primary, #0f172a)',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap'
-                              }}>
-                                {opt.displayName}
-                              </div>
-                              <div style={{
-                                fontSize: '0.73rem',
-                                color: 'var(--adm-text-muted, #64748b)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 8,
-                                flexWrap: 'wrap',
-                                marginTop: 1
-                              }}>
+                            </span>
+                            <div className="leads-cust-option-info">
+                              <div className="leads-cust-option-name">{opt.displayName}</div>
+                              <div className="leads-cust-option-sub">
                                 {phoneDigits && (
-                                  <span style={{ fontFamily: 'monospace' }}>
-                                    +91 {phoneDigits}
-                                  </span>
+                                  <span className="leads-mono-phone">+91 {phoneDigits}</span>
                                 )}
-                                {cust.category && (
-                                  <span>• {cust.category}</span>
-                                )}
+                                {cust.category && <span>· {cust.category}</span>}
                                 {cust.balance != null && (
-                                  <span style={{ color: Number(cust.balance) > 0 ? '#059669' : '#94a3b8', fontWeight: 700 }}>
-                                    • Bal: ₹{Number(cust.balance).toLocaleString('en-IN')}
+                                  <span
+                                    className={
+                                      Number(cust.balance) > 0
+                                        ? 'leads-bal-pos'
+                                        : 'leads-bal-zero'
+                                    }
+                                  >
+                                    · {formatINR(Number(cust.balance))}
                                   </span>
                                 )}
                               </div>
                             </div>
                           </div>
-
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                            <span style={{
-                              fontSize: '0.75rem',
-                              fontWeight: 800,
-                              color: opt.leadCount > 0 ? '#059669' : '#94a3b8',
-                              background: opt.leadCount > 0 ? 'var(--adm-soft-emerald-bg, #ecfdf5)' : 'var(--adm-bg-muted, #f1f5f9)',
-                              border: opt.leadCount > 0 ? '1px solid var(--adm-soft-emerald-border, #a7f3d0)' : '1px solid var(--adm-border, #e2e8f0)',
-                              padding: '2px 8px',
-                              borderRadius: 6,
-                              whiteSpace: 'nowrap'
-                            }}>
+                          <div className="leads-cust-option-right">
+                            <span
+                              className={`leads-cust-option-count ${
+                                opt.leadCount > 0 ? 'is-emerald' : ''
+                              }`}
+                            >
                               {opt.leadCount} {opt.leadCount === 1 ? 'lead' : 'leads'}
                             </span>
-                            {isSelected && <Check size={15} style={{ color: '#2563eb' }} strokeWidth={2.8} />}
+                            {isSelected && <Check size={14} className="leads-check-ico" />}
                           </div>
-                        </div>
+                        </button>
                       );
                     })
                   )}
@@ -3592,691 +3752,1043 @@ export function LeadManagementDesk({ customers: propsCustomers = [] } = {}) {
             )}
           </div>
 
-          {selectedCustomerId !== 'all' && (
-            <button
-              type="button"
-              onClick={() => setSelectedCustomerId('all')}
-              style={{
-                background: 'var(--adm-bg-muted, #f1f5f9)',
-                border: '1px solid var(--adm-border-strong, #cbd5e1)',
-                borderRadius: 8,
-                padding: '8px 12px',
-                fontSize: '0.8rem',
-                fontWeight: 700,
-                color: 'var(--adm-text-body, #475569)',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                whiteSpace: 'nowrap'
-              }}
-            >
-              <X size={14} /> Clear Customer Filter
-            </button>
-          )}
-        </div>
-
-        {/* Search input */}
-        <div className="desk-search-wrap" style={{ margin: 0, minWidth: 'min(220px, 100%)', flex: '1 1 220px' }}>
-          <Search size={16} className="desk-search-icon" />
-          <input
-            type="text"
-            className="desk-search-input"
-            placeholder="Search leads, phone, company..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ width: '100%' }}
-          />
-        </div>
-      </div>
-
-      {/* Status Filter Tabs */}
-      <div className="desk-filter-bar" style={{ marginBottom: 14 }}>
-        <div className="desk-tabs">
-          <button type="button" className={`desk-tab ${filter === 'all' ? 'active' : ''}`} onClick={() => setFilter('all')}>
-            All ({customerLeads.length})
-          </button>
-          <button
-            type="button"
-            className={`desk-tab ${filter === 'held' ? 'active' : ''}`}
-            onClick={() => setFilter('held')}
-            style={
-              filter === 'held'
-                ? { background: '#d97706', borderColor: '#d97706', color: '#ffffff', fontWeight: 800 }
-                : { color: '#b45309', borderColor: '#fde68a', background: heldCount > 0 ? '#fffbeb' : undefined, fontWeight: 800 }
-            }
-          >
-            📦 Line-Up / Archive ({heldCount})
-          </button>
-          {heldCount > 0 && (
-            <button
-              type="button"
-              disabled={Boolean(releasingKey)}
-              onClick={() =>
-                handleReleaseHeld({
-                  customerId: selectedCustomerObj?.id || '',
-                  leadIds: selectedCustomerObj ? [] : customerLeads.filter(isLeadHeld).map((x) => x.id),
-                  label: selectedCustomerObj?.companyName || selectedCustomerObj?.name || 'Active Clients',
-                })
+          <div className="leads-search-wrap">
+            <Search size={15} className="leads-search-ico" />
+            <input
+              type="text"
+              className="leads-search-input"
+              placeholder={
+                filter === 'accounts'
+                  ? 'Search company, @user, phone, city...'
+                  : 'Search buyer phone, client, @user, city...'
               }
-              className="desk-tab"
-              style={{
-                background: 'linear-gradient(135deg, #4f46e5, #7c3aed)',
-                borderColor: '#4f46e5',
-                color: '#ffffff',
-                fontWeight: 800,
-              }}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button
+                type="button"
+                className="leads-input-clear"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="leads-reset-btn"
+              onClick={handleResetAllFilters}
+              title="Reset all filters"
             >
-              🚀 Release All Held ({heldCount})
+              <RotateCcw size={13} />
+              <span>Reset</span>
             </button>
           )}
-          <button
-            type="button"
-            className={`desk-tab ${filter === 'read' ? 'active' : ''}`}
-            onClick={() => setFilter('read')}
-            style={
-              filter === 'read'
-                ? { background: '#059669', borderColor: '#059669', color: '#ffffff', fontWeight: 800 }
-                : { color: '#059669', borderColor: 'var(--adm-soft-emerald-border, #a7f3d0)', fontWeight: 700 }
-            }
-          >
-            ✓ Read by Client ({readCount})
-          </button>
-          <button
-            type="button"
-            className={`desk-tab ${filter === 'unread' ? 'active' : ''}`}
-            onClick={() => setFilter('unread')}
-            style={
-              filter === 'unread'
-                ? { background: '#d97706', borderColor: '#d97706', color: '#ffffff', fontWeight: 800 }
-                : { color: '#d97706', borderColor: 'var(--adm-soft-amber-border, #fde68a)', fontWeight: 700 }
-            }
-          >
-            ⏳ Unread ({unreadCount})
-          </button>
-          <button type="button" className={`desk-tab ${filter === 'urgent' ? 'active' : ''}`} onClick={() => setFilter('urgent')}>
-            Urgent SLA ({urgentCount})
-          </button>
-          <button type="button" className={`desk-tab ${filter === 'new' ? 'active' : ''}`} onClick={() => setFilter('new')}>
-            New Inbound ({newCount})
-          </button>
-          <button type="button" className={`desk-tab ${filter === 'qualified' ? 'active' : ''}`} onClick={() => setFilter('qualified')}>
-            Qualified ({qualifiedCount})
-          </button>
-          <button
-            type="button"
-            className={`desk-tab ${filter === 'accounts' ? 'active' : ''}`}
-            onClick={() => setFilter('accounts')}
-            style={
-              filter === 'accounts'
-                ? { background: '#4f46e5', borderColor: '#4f46e5', color: '#ffffff', fontWeight: 800 }
-                : { color: '#6366f1', borderColor: 'var(--adm-soft-indigo-border, #c7d2fe)', fontWeight: 800 }
-            }
-          >
-            🏢 Client Accounts ({customerFilterOptions.length})
-          </button>
         </div>
       </div>
 
-      {filter === 'accounts' ? (
-        /* Client Accounts Direct Lead Assignment & Assigned History Table */
-        <div className="desk-table-card">
-          <SmartTable
-            title="Client Accounts — Direct Lead Dispatch & Assigned History"
-            defaultPageSize={15}
-            exportFilename="sales-client-lead-accounts"
-          >
-            <table className="desk-table">
-              <thead>
-                <tr>
-                  <th>Client Account &amp; Workspace</th>
-                  <th>Client Contact</th>
-                  <th>Wallet Balance</th>
-                  <th>Leads Assigned Till Yet</th>
-                  <th style={{ textAlign: 'right' }}>Direct Lead Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(() => {
-                  const q = search.toLowerCase().trim();
-                  const accountRows = customerFilterOptions.filter((opt) => {
-                    if (selectedCustomerId !== 'all' && String(opt.key) !== String(selectedCustomerId)) return false;
-                    if (!q) return true;
-                    const c = opt.customer || {};
-                    const hay = [
-                      opt.displayName,
-                      c.companyName,
-                      c.name,
-                      c.username,
-                      c.phone,
-                      c.email,
-                      c.city,
-                      c.category,
-                    ]
-                      .filter(Boolean)
-                      .join(' ')
-                      .toLowerCase();
-                    return hay.includes(q);
-                  });
-
-                  if (accountRows.length === 0) {
-                    return (
-                      <tr>
-                        <td colSpan={5} style={{ textAlign: 'center', padding: '44px 24px', color: 'var(--adm-text-muted, #64748b)' }}>
-                          No client accounts match your search filter.
-                        </td>
-                      </tr>
-                    );
-                  }
-
-                  return accountRows.map((opt) => {
-                    const cust = opt.customer || {};
-                    const userHandle = String(cust.username || '').replace(/^@/, '').trim();
-                    const cleanCustDigits = String(cust.phone || '').replace(/\D/g, '').slice(-10);
-                    const custLeadsList = leads.filter((l) => matchLeadToCustomer(l, cust));
-                    const custReadCnt = custLeadsList.filter(isLeadRead).length;
-                    const custUnreadCnt = custLeadsList.length - custReadCnt;
-                    const bal = Number(cust.balance ?? cust.walletBalance ?? cust.wallet_balance ?? 0);
-
-                    return (
-                      <tr key={opt.key}>
-                        <td>
-                          <a
-                            href={buildCustomerLeadHref(cust, 'history', 'leads')}
-                            onClick={(e) => navigateToCustomerLeadPage(cust, 'history', 'leads', e)}
-                            style={{
-                              fontWeight: 800,
-                              fontSize: '0.94rem',
-                              color: 'var(--adm-soft-blue-text, #1e3a8a)',
-                              textDecoration: 'none',
-                            }}
-                          >
-                            🏢 {opt.displayName}
-                          </a>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
-                            {userHandle && (
-                              <span
-                                style={{
-                                  fontSize: '0.73rem',
-                                  fontWeight: 700,
-                                  color: '#6366f1',
-                                  background: 'var(--adm-soft-indigo-bg, #eef2ff)',
-                                  border: '1px solid var(--adm-soft-indigo-border, #c7d2fe)',
-                                  padding: '1px 6px',
-                                  borderRadius: 4,
-                                }}
-                              >
-                                @{userHandle}
-                              </span>
-                            )}
-                            {cust.category && (
-                              <span
-                                style={{
-                                  fontSize: '0.7rem',
-                                  fontWeight: 700,
-                                  color: 'var(--adm-text-body, #475569)',
-                                  background: 'var(--adm-bg-muted, #f1f5f9)',
-                                  padding: '1px 6px',
-                                  borderRadius: 4,
-                                }}
-                              >
-                                {cust.category}
-                              </span>
-                            )}
-                            {cust.city && (
-                              <span style={{ fontSize: '0.73rem', color: 'var(--adm-text-muted, #64748b)' }}>
-                                • {cust.city}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        <td>
-                          {cleanCustDigits ? (
-                            <div style={{ fontSize: '0.86rem', fontWeight: 800, color: '#059669', fontFamily: 'monospace' }}>
-                              +91 {cleanCustDigits}
-                            </div>
-                          ) : (
-                            <span style={{ color: '#94a3b8', fontSize: '0.82rem' }}>—</span>
-                          )}
-                          {cust.email && (
-                            <div style={{ fontSize: '0.74rem', color: 'var(--adm-text-muted, #64748b)', marginTop: 2 }}>
-                              {cust.email}
-                            </div>
-                          )}
-                        </td>
-
-                        <td>
-                          <div style={{ fontWeight: 800, color: bal > 0 ? '#059669' : '#e11d48', fontSize: '0.9rem' }}>
-                            ₹{bal.toLocaleString('en-IN')}
-                          </div>
-                          <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)' }}>
-                            {bal > 0 ? 'Funded ✓' : 'Low / Unfunded'}
-                          </div>
-                        </td>
-
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <span className="desk-pill pill-indigo" style={{ fontWeight: 800 }}>
-                              {custLeadsList.length} Total Assigned
-                            </span>
-                            {custReadCnt > 0 && (
-                              <span className="desk-pill pill-emerald" style={{ fontWeight: 800, fontSize: '0.72rem' }}>
-                                ✓ {custReadCnt} Read
-                              </span>
-                            )}
-                            {custUnreadCnt > 0 && (
-                              <span className="desk-pill pill-amber" style={{ fontWeight: 800, fontSize: '0.72rem' }}>
-                                ⏳ {custUnreadCnt} Unread
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        <td style={{ textAlign: 'right' }}>
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                            <a
-                              href={buildCustomerLeadHref(cust, 'add', 'leads')}
-                              onClick={(e) => navigateToCustomerLeadPage(cust, 'add', 'leads', e)}
-                              className="desk-action-btn"
-                              style={{
-                                textDecoration: 'none',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 5,
-                                padding: '6px 12px',
-                                fontSize: '0.78rem',
-                                fontWeight: 800,
-                                background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
-                                color: '#ffffff',
-                                borderColor: '#059669',
-                              }}
-                              title={`Add lead directly to ${opt.displayName} in dedicated page`}
-                            >
-                              <Plus size={13} strokeWidth={2.6} /> Add Lead
-                            </a>
-                            <a
-                              href={buildCustomerLeadHref(cust, 'history', 'leads')}
-                              onClick={(e) => navigateToCustomerLeadPage(cust, 'history', 'leads', e)}
-                              className="desk-action-btn"
-                              style={{
-                                textDecoration: 'none',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 5,
-                                padding: '6px 12px',
-                                fontSize: '0.78rem',
-                                fontWeight: 800,
-                                background: 'var(--adm-soft-indigo-bg, #eef2ff)',
-                                color: 'var(--adm-soft-indigo-text, #4f46e5)',
-                                borderColor: 'var(--adm-soft-indigo-border, #c7d2fe)',
-                              }}
-                              title={`See all ${custLeadsList.length} leads assigned till yet to ${opt.displayName}`}
-                            >
-                              <Layers size={13} /> Assigned Leads ({custLeadsList.length})
-                            </a>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  });
-                })()}
-              </tbody>
-            </table>
-          </SmartTable>
-        </div>
-      ) : (
-      /* Leads SmartTable */
-      <div className="desk-table-card">
-        <SmartTable title="Inbound Leads" defaultPageSize={15} exportFilename="sales-inbound-leads">
-          <table className="desk-table">
-            <thead>
-              <tr>
-                <th>Inbound Buyer Phone</th>
-                <th>Assigned Client Account</th>
-                <th>Client Contact</th>
-                <th>Client Read Status</th>
-                <th>Received At</th>
-                <th style={{ textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', padding: '48px 24px', color: 'var(--adm-text-muted, #64748b)' }}>
-                    <div
-                      style={{
-                        width: 52,
-                        height: 52,
-                        borderRadius: '50%',
-                        background: 'var(--adm-bg-muted, #f1f5f9)',
-                        color: 'var(--adm-text-muted, #64748b)',
-                        display: 'grid',
-                        placeItems: 'center',
-                        margin: '0 auto 12px auto',
-                      }}
-                    >
-                      <Search size={22} />
-                    </div>
-                    <h3 style={{ margin: '0 0 6px 0', fontSize: '1.05rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)' }}>
-                      No Leads Found
-                    </h3>
-                    <p style={{ margin: 0, color: 'var(--adm-text-muted, #64748b)', fontSize: '0.86rem' }}>
-                      {selectedCustomerId !== 'all'
-                        ? `No leads match the current filters for ${selectedCustomerObj?.companyName || selectedCustomerObj?.name || 'this customer'}.`
-                        : 'No inbound leads match your selected search or filter criteria.'}
-                    </p>
-                    {(selectedCustomerId !== 'all' || filter !== 'all' || search) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedCustomerId('all');
-                          setFilter('all');
-                          setSearch('');
-                        }}
-                        className="desk-action-btn"
-                        style={{ marginTop: 14, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                      >
-                        <RotateCcw size={14} /> Reset All Filters
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((lead) => {
-                  const rawDigits = String(lead.phone || lead.name || '').replace(/\D/g, '').slice(-10);
-                  const cleanPhone = rawDigits.length === 10 ? `+91 ${rawDigits}` : (lead.phone || lead.name || '—');
-                  const callDigits = rawDigits.length === 10 ? `+91${rawDigits}` : (lead.phone || '');
-                  const targetComp = lead.company || lead.assignedCompany || lead.customerCompanyName || 'Client Account';
-                  const matchedCust = resolveCustomerForLead(lead, deskCustomers);
-                  const customerName = matchedCust?.companyName || matchedCust?.name || targetComp;
-                  const customerPhoneDigits = matchedCust?.phone
-                    ? String(matchedCust.phone).replace(/\D/g, '').slice(-10)
-                    : (lead.customerPhone ? String(lead.customerPhone).replace(/\D/g, '').slice(-10) : '');
-                  const customerUser = String(matchedCust?.username || lead.customerUsername || '').replace(/^@/, '').trim();
-                  const userAssignedCount = matchedCust
-                    ? leads.filter((item) => matchLeadToCustomer(item, matchedCust)).length
-                    : 1;
-                  const isRead = isLeadRead(lead);
-                  const rawTimestamp = lead.createdAt || lead.time || '';
-
-                  return (
-                    <tr key={lead.id}>
-                      {/* 1. Inbound Buyer Phone */}
-                      <td>
-                        <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)', fontFamily: 'monospace' }}>
-                          {cleanPhone}
+      {/* 6A. DESKTOP / TABLET DATA VIEWS (> 768px) — ZERO HORIZONTAL OVERFLOW */}
+      <div className="leads-desktop-table-wrap">
+        {filter === 'accounts' ? (
+          <div className="leads-table-card">
+            <SmartTable
+              title="Client Accounts — Direct Lead Dispatch & Assigned History"
+              defaultPageSize={15}
+              exportFilename="sales-client-lead-accounts"
+            >
+              <table className="leads-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '28%' }}>Client Account</th>
+                    <th style={{ width: '20%' }}>Contact</th>
+                    <th style={{ width: '14%' }}>Wallet</th>
+                    <th style={{ width: '20%' }}>Assigned Leads</th>
+                    <th style={{ width: '18%', textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredAccountRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="leads-empty-cell">
+                        <Search size={24} className="leads-empty-icon" />
+                        <div className="leads-empty-title">No Client Accounts Found</div>
+                        <div className="leads-empty-sub">
+                          No client accounts match your current search or filter.
                         </div>
-                        {lead.name && /[a-zA-Z]/.test(String(lead.name)) && (
-                          <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--adm-text-body, #334155)', marginTop: 2 }}>
-                            👤 {lead.name}
-                          </div>
-                        )}
-                        {(lead.id || lead.category || lead.city) && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, flexWrap: 'wrap' }}>
-                            {lead.id && (
-                              <span style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)', fontFamily: 'monospace' }}>
-                                {lead.id}
-                              </span>
-                            )}
-                            {lead.category && (
-                              <span
-                                style={{
-                                  fontSize: '0.70rem',
-                                  fontWeight: 700,
-                                  color: 'var(--adm-text-body, #475569)',
-                                  background: 'var(--adm-bg-muted, #f1f5f9)',
-                                  padding: '1px 6px',
-                                  borderRadius: 4,
-                                }}
-                              >
-                                {lead.category}
-                              </span>
-                            )}
-                            {lead.city && (
-                              <span
-                                style={{
-                                  fontSize: '0.70rem',
-                                  fontWeight: 600,
-                                  color: 'var(--adm-text-muted, #64748b)',
-                                }}
-                              >
-                                📍 {lead.city}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </td>
-
-                      {/* 2. Assigned Client Account */}
-                      <td>
-                        <div>
-                          <a
-                            href={buildCustomerLeadHref(matchedCust, 'history', 'leads')}
-                            onClick={(e) => navigateToCustomerLeadPage(matchedCust, 'history', 'leads', e)}
-                            style={{
-                              fontWeight: 800,
-                              fontSize: '0.92rem',
-                              color: 'var(--adm-soft-blue-text, #1e3a8a)',
-                              textDecoration: 'none',
-                            }}
-                            title={`View all ${userAssignedCount} leads assigned to ${customerName}`}
-                          >
-                            🏢 {customerName}
-                          </a>
-                        </div>
-                        {customerUser && (
-                          <div style={{ marginTop: 3 }}>
-                            <span
-                              style={{
-                                fontSize: '0.73rem',
-                                fontWeight: 700,
-                                color: '#6366f1',
-                                background: 'var(--adm-soft-indigo-bg, #eef2ff)',
-                                border: '1px solid var(--adm-soft-indigo-border, #c7d2fe)',
-                                padding: '1px 6px',
-                                borderRadius: 4,
-                              }}
-                            >
-                              @{customerUser}
-                            </span>
-                          </div>
-                        )}
-                      </td>
-
-                      {/* 3. Client Contact */}
-                      <td>
-                        {customerPhoneDigits ? (
-                          <span
-                            style={{
-                              fontSize: '0.86rem',
-                              fontWeight: 800,
-                              color: '#059669',
-                              fontFamily: 'monospace',
-                            }}
-                          >
-                            +91 {customerPhoneDigits}
-                          </span>
-                        ) : (
-                          <span style={{ color: '#94a3b8', fontSize: '0.82rem' }}>—</span>
-                        )}
-                      </td>
-
-                      {/* 4. Client Read / Line-Up Archive Status */}
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          {isLeadHeld(lead) ? (
-                            <span
-                              className="desk-pill pill-amber"
-                              style={{ fontWeight: 900, background: '#fef3c7', color: '#92400e', border: '1px solid #f59e0b' }}
-                              title={lead.heldReason || 'Hidden from client until payment or manual release'}
-                            >
-                              📦 HELD IN LINE-UP
-                            </span>
-                          ) : isRead ? (
-                            <span className="desk-pill pill-emerald" style={{ fontWeight: 800 }}>
-                              ✓ Marked as Read
-                            </span>
-                          ) : (
-                            <span className="desk-pill pill-amber" style={{ fontWeight: 800 }}>
-                              ⏳ Unread by Client
-                            </span>
-                          )}
-                          {lead.priority === 'Urgent' && !isLeadHeld(lead) && (
-                            <span className="desk-pill pill-rose" style={{ fontSize: '0.68rem', fontWeight: 800 }}>
-                              Urgent SLA
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* 5. Received At */}
-                      <td>
-                        <span style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--adm-text-body, #334155)' }}>
-                          {rawTimestamp
-                            ? formatIndianDateTime(rawTimestamp, lead.createdAtRaw || lead.created_at)
-                            : '—'}
-                        </span>
-                      </td>
-
-                      {/* 6. Actions (Release Held + Direct User Lead Assignment + Assigned Leads History + Buyer Contact) */}
-                      <td style={{ textAlign: 'right' }}>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                          {isLeadHeld(lead) && (
-                            <button
-                              type="button"
-                              disabled={releasingKey === lead.id}
-                              onClick={() =>
-                                handleReleaseHeld({
-                                  leadIds: [lead.id],
-                                  customerId: lead.customerId || matchedCust?.id || '',
-                                  label: customerName,
-                                })
-                              }
-                              className="desk-action-btn"
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 4,
-                                padding: '6px 11px',
-                                fontSize: '0.76rem',
-                                fontWeight: 800,
-                                background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
-                                color: '#ffffff',
-                                borderColor: '#4f46e5',
-                                cursor: 'pointer',
-                              }}
-                              title="Release this held lead immediately into the client's My Leads inbox"
-                            >
-                              <Send size={12} /> {releasingKey === lead.id ? 'Releasing...' : 'Release Now'}
-                            </button>
-                          )}
+                        {hasActiveFilters && (
                           <button
                             type="button"
-                            onClick={() => setEditingLead(lead)}
-                            className="desk-action-btn"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 4,
-                              padding: '6px 11px',
-                              fontSize: '0.76rem',
-                              fontWeight: 800,
-                              background: 'var(--adm-soft-amber-bg, #fffbeb)',
-                              color: 'var(--adm-soft-amber-text, #b45309)',
-                              borderColor: 'var(--adm-soft-amber-border, #fde68a)',
-                              cursor: 'pointer',
-                            }}
-                            title={`Edit lead ${cleanPhone} (${lead.id})`}
+                            onClick={handleResetAllFilters}
+                            className="desk-action-btn leads-empty-reset-btn"
                           >
-                            <Edit3 size={13} /> Edit Lead
+                            <RotateCcw size={13} /> Reset Filters
                           </button>
-                          <a
-                            href={buildCustomerLeadHref(matchedCust, 'add', 'leads')}
-                            onClick={(e) => navigateToCustomerLeadPage(matchedCust, 'add', 'leads', e)}
-                            className="desk-action-btn"
-                            style={{
-                              textDecoration: 'none',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 4,
-                              padding: '6px 11px',
-                              fontSize: '0.76rem',
-                              fontWeight: 800,
-                              background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
-                              color: '#ffffff',
-                              borderColor: '#059669',
-                            }}
-                            title={`Add lead directly to ${customerName} (opens dedicated page)`}
-                          >
-                            <Plus size={13} strokeWidth={2.6} /> Add Lead
-                          </a>
-                          <a
-                            href={buildCustomerLeadHref(matchedCust, 'history', 'leads')}
-                            onClick={(e) => navigateToCustomerLeadPage(matchedCust, 'history', 'leads', e)}
-                            className="desk-action-btn"
-                            style={{
-                              textDecoration: 'none',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 4,
-                              padding: '6px 11px',
-                              fontSize: '0.76rem',
-                              fontWeight: 800,
-                              background: 'var(--adm-soft-indigo-bg, #eef2ff)',
-                              color: 'var(--adm-soft-indigo-text, #4f46e5)',
-                              borderColor: 'var(--adm-soft-indigo-border, #c7d2fe)',
-                            }}
-                            title={`See all ${userAssignedCount} leads assigned till yet to ${customerName}`}
-                          >
-                            <Layers size={13} /> Assigned Leads ({userAssignedCount})
-                          </a>
-                          <a
-                            href={`tel:${callDigits}`}
-                            className="desk-action-btn"
-                            style={{
-                              textDecoration: 'none',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                              padding: '6px 11px',
-                              fontSize: '0.76rem',
-                              fontWeight: 700,
-                            }}
-                          >
-                            <Phone size={13} /> Call Buyer
-                          </a>
-                          <a
-                            href={`https://wa.me/91${rawDigits}?text=Hello,%20thank%20you%20for%20your%20inquiry%20with%20${encodeURIComponent(customerName)}.`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="desk-action-btn"
-                            style={{
-                              textDecoration: 'none',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                              padding: '6px 11px',
-                              fontSize: '0.76rem',
-                              fontWeight: 700,
-                              background: 'var(--adm-soft-emerald-bg, #ecfdf5)',
-                              color: 'var(--adm-soft-emerald-text, #065f46)',
-                              borderColor: 'var(--adm-soft-emerald-border, #a7f3d0)',
-                            }}
-                          >
-                            <MessageSquare size={13} color="#059669" /> WhatsApp
-                          </a>
-                        </div>
+                        )}
                       </td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </SmartTable>
+                  ) : (
+                    filteredAccountRows.map((opt) => {
+                      const cust = opt.customer || {};
+                      const userHandle = String(cust.username || '').replace(/^@/, '').trim();
+                      const cleanCustDigits = String(cust.phone || '').replace(/\D/g, '').slice(-10);
+                      const custLeadsList = leads.filter((l) => matchLeadToCustomer(l, cust));
+                      const custHeldCnt = custLeadsList.filter(isLeadHeld).length;
+                      const custDelivered = custLeadsList.filter((l) => !isLeadHeld(l));
+                      const custReadCnt = custDelivered.filter(isLeadRead).length;
+                      const custUnreadCnt = custDelivered.length - custReadCnt;
+                      const bal = Number(cust.balance ?? cust.walletBalance ?? cust.wallet_balance ?? 0);
+                      const initial = (opt.displayName || cust.companyName || 'C').charAt(0).toUpperCase();
+
+                      return (
+                        <tr key={opt.key}>
+                          <td>
+                            <div className="leads-client-cell">
+                              <span className="leads-avatar">{initial}</span>
+                              <div className="leads-client-info">
+                                <a
+                                  href={buildCustomerLeadHref(cust, 'history', 'leads')}
+                                  onClick={(e) => navigateToCustomerLeadPage(cust, 'history', 'leads', e)}
+                                  className="leads-client-link"
+                                >
+                                  {opt.displayName}
+                                </a>
+                                <div className="leads-client-sub">
+                                  {userHandle && <span className="leads-username-pill">@{userHandle}</span>}
+                                  {cust.category && <span className="leads-meta-tag">{cust.category}</span>}
+                                  {cust.city && <span className="leads-meta-muted">· {cust.city}</span>}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td>
+                            {cleanCustDigits ? (
+                              <div className="leads-client-phone">+91 {cleanCustDigits}</div>
+                            ) : (
+                              <span className="leads-meta-muted">—</span>
+                            )}
+                            {cust.email && (
+                              <div className="leads-email-sub" title={cust.email}>
+                                {cust.email}
+                              </div>
+                            )}
+                          </td>
+
+                          <td>
+                            <div className={`leads-wallet-val ${bal > 0 ? 'is-funded' : 'is-empty'}`}>
+                              {formatINR(bal)}
+                            </div>
+                            <div className="leads-meta-muted">
+                              {bal > 0 ? 'Funded' : 'Low / Unfunded'}
+                            </div>
+                          </td>
+
+                          <td>
+                            <div className="leads-pill-cluster">
+                              <span className="leads-pill is-indigo">{custLeadsList.length} Total</span>
+                              {custReadCnt > 0 && (
+                                <span className="leads-pill is-emerald">{custReadCnt} Read</span>
+                              )}
+                              {custUnreadCnt > 0 && (
+                                <span className="leads-pill is-amber">{custUnreadCnt} Unread</span>
+                              )}
+                              {custHeldCnt > 0 && (
+                                <span className="leads-pill is-held">{custHeldCnt} Held</span>
+                              )}
+                            </div>
+                          </td>
+
+                          <td style={{ textAlign: 'right' }}>
+                            <div className="leads-row-actions">
+                              <a
+                                href={buildCustomerLeadHref(cust, 'add', 'leads')}
+                                onClick={(e) => navigateToCustomerLeadPage(cust, 'add', 'leads', e)}
+                                className="leads-mini-btn is-solid-emerald"
+                                title={`Add lead directly to ${opt.displayName}`}
+                              >
+                                <Plus size={13} strokeWidth={2.5} />
+                                <span>Add Lead</span>
+                              </a>
+                              <a
+                                href={buildCustomerLeadHref(cust, 'history', 'leads')}
+                                onClick={(e) => navigateToCustomerLeadPage(cust, 'history', 'leads', e)}
+                                className="leads-mini-btn is-soft-indigo"
+                                title={`See all ${custLeadsList.length} leads assigned to ${opt.displayName}`}
+                              >
+                                <Layers size={12} />
+                                <span>{custLeadsList.length}</span>
+                              </a>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </SmartTable>
+          </div>
+        ) : (
+          <div className="leads-table-card">
+            <SmartTable title="Inbound Leads" defaultPageSize={15} exportFilename="sales-inbound-leads">
+              <table className="leads-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '23%' }}>Buyer Phone</th>
+                    <th style={{ width: '27%' }}>Assigned Client</th>
+                    <th style={{ width: '16%' }}>Status</th>
+                    <th style={{ width: '14%' }}>Received</th>
+                    <th style={{ width: '20%', textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="leads-empty-cell">
+                        <Search size={26} className="leads-empty-icon" />
+                        <div className="leads-empty-title">No Leads Found</div>
+                        <div className="leads-empty-sub">
+                          {selectedCustomerId !== 'all'
+                            ? `No leads match the current filters for ${selectedCustomerObj?.companyName || selectedCustomerObj?.name || 'this customer'}.`
+                            : 'No inbound leads match your selected search or filter criteria.'}
+                        </div>
+                        {hasActiveFilters && (
+                          <button
+                            type="button"
+                            onClick={handleResetAllFilters}
+                            className="desk-action-btn leads-empty-reset-btn"
+                          >
+                            <RotateCcw size={13} /> Reset All Filters
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ) : (
+                    filtered.map((lead) => {
+                      const rawDigits = String(lead.phone || lead.name || '').replace(/\D/g, '').slice(-10);
+                      const cleanPhone =
+                        rawDigits.length === 10 ? `+91 ${rawDigits}` : lead.phone || lead.name || '—';
+                      const callDigits = rawDigits.length === 10 ? `+91${rawDigits}` : lead.phone || '';
+                      const targetComp =
+                        lead.company || lead.assignedCompany || lead.customerCompanyName || 'Client Account';
+                      const matchedCust = resolveCustomerForLead(lead, deskCustomers);
+                      const customerName = matchedCust?.companyName || matchedCust?.name || targetComp;
+                      const customerPhoneDigits = matchedCust?.phone
+                        ? String(matchedCust.phone).replace(/\D/g, '').slice(-10)
+                        : lead.customerPhone
+                          ? String(lead.customerPhone).replace(/\D/g, '').slice(-10)
+                          : '';
+                      const customerUser = String(matchedCust?.username || lead.customerUsername || '')
+                        .replace(/^@/, '')
+                        .trim();
+                      const userAssignedCount = matchedCust
+                        ? leads.filter((item) => matchLeadToCustomer(item, matchedCust)).length
+                        : 1;
+                      const held = isLeadHeld(lead);
+                      const isRead = isLeadRead(lead);
+                      const hasBuyerName = Boolean(lead.name && /[a-zA-Z]/.test(String(lead.name)));
+                      const rawTimestamp = lead.createdAt || lead.time || '';
+                      const formattedTime = rawTimestamp
+                        ? formatIndianDateTime(rawTimestamp, lead.createdAtRaw || lead.created_at)
+                        : '—';
+
+                      return (
+                        <tr
+                          key={lead.id}
+                          className={`leads-clickable-row ${held ? 'is-held-row' : ''}`}
+                          style={held ? { background: 'var(--adm-row-pending-bg, #fffdf7)' } : undefined}
+                          onClick={() => setInspectLeadId(lead.id)}
+                        >
+                          {/* 1. Buyer Phone */}
+                          <td>
+                            <div className="leads-phone-cell">
+                              <div className="leads-phone-top">
+                                <span className="leads-buyer-phone">{cleanPhone}</span>
+                                <button
+                                  type="button"
+                                  className="leads-copy-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleCopyPhone(rawDigits || cleanPhone, lead.id);
+                                  }}
+                                  title="Copy buyer phone"
+                                  aria-label="Copy buyer phone"
+                                >
+                                  {copiedKey === lead.id ? (
+                                    <Check size={12} color="#059669" />
+                                  ) : (
+                                    <Copy size={12} />
+                                  )}
+                                </button>
+                              </div>
+                              {hasBuyerName && (
+                                <div className="leads-buyer-name">
+                                  <User size={11} />
+                                  <span>{lead.name}</span>
+                                </div>
+                              )}
+                              {(lead.category || lead.city || lead.id) && (
+                                <div className="leads-meta-line">
+                                  {lead.category && (
+                                    <span className="leads-meta-tag">{lead.category}</span>
+                                  )}
+                                  {lead.city && (
+                                    <span className="leads-meta-muted">
+                                      <MapPin size={10} /> {lead.city}
+                                    </span>
+                                  )}
+                                  {!lead.category && !lead.city && lead.id && (
+                                    <span className="leads-id-mono">{lead.id}</span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* 2. Assigned Client + Client Contact */}
+                          <td>
+                            <div className="leads-client-info">
+                              <div className="leads-client-name-row">
+                                <a
+                                  href={buildCustomerLeadHref(matchedCust, 'history', 'leads')}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigateToCustomerLeadPage(matchedCust, 'history', 'leads', e);
+                                  }}
+                                  className="leads-client-link"
+                                  title={`View all ${userAssignedCount} leads assigned to ${customerName}`}
+                                >
+                                  {customerName}
+                                </a>
+                                {customerUser && (
+                                  <span className="leads-username-pill">@{customerUser}</span>
+                                )}
+                              </div>
+                              {customerPhoneDigits && (
+                                <div className="leads-client-phone-sub">
+                                  +91 {customerPhoneDigits}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* 3. Status */}
+                          <td>
+                            <div className="leads-pill-cluster">
+                              {held ? (
+                                <span
+                                  className="leads-pill is-held"
+                                  title={
+                                    lead.heldReason ||
+                                    'Held in Line-Up Archive — hidden from client until payment or manual release'
+                                  }
+                                >
+                                  <FolderTree size={11} /> Line-Up
+                                </span>
+                              ) : isRead ? (
+                                <span className="leads-pill is-emerald">
+                                  <CheckCircle2 size={11} /> Read
+                                </span>
+                              ) : (
+                                <span className="leads-pill is-amber">
+                                  <Clock size={11} /> Unread
+                                </span>
+                              )}
+                              {lead.priority === 'Urgent' && !held && (
+                                <span className="leads-pill is-rose">Urgent</span>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* 4. Received */}
+                          <td>
+                            <span className="leads-time-text">{formattedTime}</span>
+                          </td>
+
+                          {/* 5. Single-Line Compact Row Actions */}
+                          <td
+                            style={{ textAlign: 'right' }}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="leads-row-actions">
+                              {held && (
+                                <button
+                                  type="button"
+                                  disabled={releasingKey === lead.id}
+                                  onClick={() =>
+                                    handleReleaseHeld({
+                                      leadIds: [lead.id],
+                                      customerId: lead.customerId || matchedCust?.id || '',
+                                      label: customerName,
+                                    })
+                                  }
+                                  className="leads-mini-btn is-solid-indigo"
+                                  title="Release this held lead immediately into client My Leads"
+                                >
+                                  <Send size={11} />
+                                  <span>{releasingKey === lead.id ? '…' : 'Release'}</span>
+                                </button>
+                              )}
+                              <a
+                                href={`tel:${callDigits}`}
+                                className="leads-icon-btn"
+                                title={`Call ${cleanPhone}`}
+                                aria-label={`Call ${cleanPhone}`}
+                              >
+                                <Phone size={13} />
+                              </a>
+                              <a
+                                href={`https://wa.me/91${rawDigits}?text=Hello,%20thank%20you%20for%20your%20inquiry%20with%20${encodeURIComponent(customerName)}.`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="leads-icon-btn is-emerald"
+                                title={`WhatsApp ${cleanPhone}`}
+                                aria-label={`WhatsApp ${cleanPhone}`}
+                              >
+                                <MessageSquare size={13} />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => setEditingLead(lead)}
+                                className="leads-icon-btn is-amber"
+                                title={`Edit lead ${cleanPhone}`}
+                                aria-label={`Edit lead ${cleanPhone}`}
+                              >
+                                <Edit3 size={13} />
+                              </button>
+                              <a
+                                href={buildCustomerLeadHref(matchedCust, 'add', 'leads')}
+                                onClick={(e) =>
+                                  navigateToCustomerLeadPage(matchedCust, 'add', 'leads', e)
+                                }
+                                className="leads-icon-btn is-solid-emerald"
+                                title={`Add new lead for ${customerName}`}
+                                aria-label={`Add new lead for ${customerName}`}
+                              >
+                                <Plus size={13} strokeWidth={2.5} />
+                              </a>
+                              <a
+                                href={buildCustomerLeadHref(matchedCust, 'history', 'leads')}
+                                onClick={(e) =>
+                                  navigateToCustomerLeadPage(matchedCust, 'history', 'leads', e)
+                                }
+                                className="leads-mini-btn is-soft-indigo"
+                                title={`View all ${userAssignedCount} leads assigned to ${customerName}`}
+                              >
+                                <Layers size={12} />
+                                <span>{userAssignedCount}</span>
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => setInspectLeadId(lead.id)}
+                                className="leads-icon-btn"
+                                title="Inspect lead details"
+                                aria-label="Inspect lead details"
+                              >
+                                <Eye size={13} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </SmartTable>
+          </div>
+        )}
       </div>
-      )}
+
+      {/* 6B. NATIVE MOBILE CARD LIST (<= 768px) — ZERO HORIZONTAL SCROLLING */}
+      <div className="leads-mobile-list">
+        <div className="leads-mobile-summary">
+          <span>
+            {activeMobileList.length === 0
+              ? filter === 'accounts'
+                ? '0 matching accounts'
+                : '0 matching leads'
+              : `Showing ${mobileStartIdx + 1}–${Math.min(
+                  mobileStartIdx + MOBILE_PAGE_SIZE,
+                  activeMobileList.length
+                )} of ${activeMobileList.length} ${
+                  filter === 'accounts' ? 'accounts' : 'leads'
+                }`}
+          </span>
+          {selectedCustomerObj && (
+            <span className="leads-mobile-scope-tag">
+              {selectedCustomerObj.companyName || selectedCustomerObj.name}
+            </span>
+          )}
+        </div>
+
+        {activeMobileList.length === 0 ? (
+          <div className="leads-mobile-empty">
+            <Search size={24} className="leads-empty-icon" />
+            <div className="leads-empty-title">
+              {filter === 'accounts' ? 'No Client Accounts Found' : 'No Leads Found'}
+            </div>
+            <div className="leads-empty-sub">
+              Try adjusting your customer selection, status tab, or search term.
+            </div>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="desk-action-btn leads-empty-reset-btn"
+                onClick={handleResetAllFilters}
+              >
+                <RotateCcw size={13} /> Reset Filters
+              </button>
+            )}
+          </div>
+        ) : filter === 'accounts' ? (
+          mobilePageItems.map((opt) => {
+            const cust = opt.customer || {};
+            const userHandle = String(cust.username || '').replace(/^@/, '').trim();
+            const cleanCustDigits = String(cust.phone || '').replace(/\D/g, '').slice(-10);
+            const custLeadsList = leads.filter((l) => matchLeadToCustomer(l, cust));
+            const custHeldCnt = custLeadsList.filter(isLeadHeld).length;
+            const custDelivered = custLeadsList.filter((l) => !isLeadHeld(l));
+            const custReadCnt = custDelivered.filter(isLeadRead).length;
+            const custUnreadCnt = custDelivered.length - custReadCnt;
+            const bal = Number(cust.balance ?? cust.walletBalance ?? cust.wallet_balance ?? 0);
+            const initial = (opt.displayName || cust.companyName || 'C').charAt(0).toUpperCase();
+
+            return (
+              <div key={opt.key} className={`leads-mobile-card ${bal > 0 ? 'is-read' : 'is-urgent'}`}>
+                <div className="leads-mc-top">
+                  <div className="leads-client-cell">
+                    <span className="leads-avatar">{initial}</span>
+                    <div className="leads-client-info">
+                      <a
+                        href={buildCustomerLeadHref(cust, 'history', 'leads')}
+                        onClick={(e) => navigateToCustomerLeadPage(cust, 'history', 'leads', e)}
+                        className="leads-client-link"
+                      >
+                        {opt.displayName}
+                      </a>
+                      <div className="leads-client-sub">
+                        {userHandle && <span className="leads-username-pill">@{userHandle}</span>}
+                        {cust.city && <span className="leads-meta-muted">{cust.city}</span>}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="leads-mc-wallet-col">
+                    <span className={`leads-wallet-val ${bal > 0 ? 'is-funded' : 'is-empty'}`}>
+                      {formatINR(bal)}
+                    </span>
+                    <span className="leads-meta-muted">{bal > 0 ? 'Funded' : 'Unfunded'}</span>
+                  </div>
+                </div>
+
+                <div className="leads-mc-meta">
+                  {cleanCustDigits && <span className="leads-client-phone">+91 {cleanCustDigits}</span>}
+                  {cust.category && <span className="leads-meta-tag">{cust.category}</span>}
+                </div>
+
+                <div className="leads-pill-cluster">
+                  <span className="leads-pill is-indigo">{custLeadsList.length} Total</span>
+                  {custReadCnt > 0 && <span className="leads-pill is-emerald">{custReadCnt} Read</span>}
+                  {custUnreadCnt > 0 && <span className="leads-pill is-amber">{custUnreadCnt} Unread</span>}
+                  {custHeldCnt > 0 && <span className="leads-pill is-held">{custHeldCnt} Held</span>}
+                </div>
+
+                <div className="leads-mc-actions">
+                  <a
+                    href={buildCustomerLeadHref(cust, 'add', 'leads')}
+                    onClick={(e) => navigateToCustomerLeadPage(cust, 'add', 'leads', e)}
+                    className="leads-mc-btn is-solid-emerald"
+                  >
+                    <Plus size={14} strokeWidth={2.5} /> Add Lead
+                  </a>
+                  <a
+                    href={buildCustomerLeadHref(cust, 'history', 'leads')}
+                    onClick={(e) => navigateToCustomerLeadPage(cust, 'history', 'leads', e)}
+                    className="leads-mc-btn is-indigo"
+                  >
+                    <Layers size={13} /> Assigned ({custLeadsList.length})
+                  </a>
+                </div>
+              </div>
+            );
+          })
+        ) : (
+          mobilePageItems.map((lead) => {
+            const rawDigits = String(lead.phone || lead.name || '').replace(/\D/g, '').slice(-10);
+            const cleanPhone =
+              rawDigits.length === 10 ? `+91 ${rawDigits}` : lead.phone || lead.name || '—';
+            const callDigits = rawDigits.length === 10 ? `+91${rawDigits}` : lead.phone || '';
+            const targetComp =
+              lead.company || lead.assignedCompany || lead.customerCompanyName || 'Client Account';
+            const matchedCust = resolveCustomerForLead(lead, deskCustomers);
+            const customerName = matchedCust?.companyName || matchedCust?.name || targetComp;
+            const customerPhoneDigits = matchedCust?.phone
+              ? String(matchedCust.phone).replace(/\D/g, '').slice(-10)
+              : lead.customerPhone
+                ? String(lead.customerPhone).replace(/\D/g, '').slice(-10)
+                : '';
+            const customerUser = String(matchedCust?.username || lead.customerUsername || '')
+              .replace(/^@/, '')
+              .trim();
+            const userAssignedCount = matchedCust
+              ? leads.filter((item) => matchLeadToCustomer(item, matchedCust)).length
+              : 1;
+            const held = isLeadHeld(lead);
+            const isRead = isLeadRead(lead);
+            const hasBuyerName = Boolean(lead.name && /[a-zA-Z]/.test(String(lead.name)));
+            const rawTimestamp = lead.createdAt || lead.time || '';
+            const formattedTime = rawTimestamp
+              ? formatIndianDateTime(rawTimestamp, lead.createdAtRaw || lead.created_at)
+              : '—';
+            const cardTone = held
+              ? 'is-held'
+              : lead.priority === 'Urgent'
+                ? 'is-urgent'
+                : isRead
+                  ? 'is-read'
+                  : 'is-unread';
+
+            return (
+              <div
+                key={lead.id}
+                className={`leads-mobile-card ${cardTone}`}
+                onClick={() => setInspectLeadId(lead.id)}
+              >
+                <div className="leads-mc-top">
+                  <div className="leads-phone-cell">
+                    <div className="leads-phone-top">
+                      <span className="leads-buyer-phone">{cleanPhone}</span>
+                      <button
+                        type="button"
+                        className="leads-copy-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCopyPhone(rawDigits || cleanPhone, lead.id);
+                        }}
+                        aria-label="Copy phone"
+                      >
+                        {copiedKey === lead.id ? (
+                          <Check size={12} color="#059669" />
+                        ) : (
+                          <Copy size={12} />
+                        )}
+                      </button>
+                    </div>
+                    {hasBuyerName && (
+                      <div className="leads-buyer-name">
+                        <User size={11} />
+                        <span>{lead.name}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="leads-pill-cluster">
+                    {held ? (
+                      <span className="leads-pill is-held">
+                        <FolderTree size={11} /> Held
+                      </span>
+                    ) : isRead ? (
+                      <span className="leads-pill is-emerald">
+                        <CheckCircle2 size={11} /> Read
+                      </span>
+                    ) : (
+                      <span className="leads-pill is-amber">
+                        <Clock size={11} /> Unread
+                      </span>
+                    )}
+                    {lead.priority === 'Urgent' && !held && (
+                      <span className="leads-pill is-rose">Urgent</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="leads-mc-client-strip">
+                  <div className="leads-mc-client-row">
+                    <Building2 size={13} className="leads-mc-client-ico" />
+                    <a
+                      href={buildCustomerLeadHref(matchedCust, 'history', 'leads')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigateToCustomerLeadPage(matchedCust, 'history', 'leads', e);
+                      }}
+                      className="leads-client-link"
+                    >
+                      {customerName}
+                    </a>
+                    {customerUser && <span className="leads-username-pill">@{customerUser}</span>}
+                  </div>
+                  <div className="leads-mc-meta">
+                    {customerPhoneDigits && (
+                      <span className="leads-client-phone-sub">Client: +91 {customerPhoneDigits}</span>
+                    )}
+                    <span className="leads-time-text">{formattedTime}</span>
+                  </div>
+                </div>
+
+                <div className="leads-mc-actions" onClick={(e) => e.stopPropagation()}>
+                  {held && (
+                    <button
+                      type="button"
+                      disabled={releasingKey === lead.id}
+                      onClick={() =>
+                        handleReleaseHeld({
+                          leadIds: [lead.id],
+                          customerId: lead.customerId || matchedCust?.id || '',
+                          label: customerName,
+                        })
+                      }
+                      className="leads-mc-btn is-solid-indigo is-full"
+                    >
+                      <Send size={13} />
+                      <span>
+                        {releasingKey === lead.id ? 'Releasing…' : 'Release to Client Now'}
+                      </span>
+                    </button>
+                  )}
+                  <a href={`tel:${callDigits}`} className="leads-mc-btn">
+                    <Phone size={13} /> Call
+                  </a>
+                  <a
+                    href={`https://wa.me/91${rawDigits}?text=Hello,%20thank%20you%20for%20your%20inquiry%20with%20${encodeURIComponent(customerName)}.`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="leads-mc-btn is-emerald"
+                  >
+                    <MessageSquare size={13} /> WhatsApp
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setEditingLead(lead)}
+                    className="leads-mc-btn is-amber"
+                  >
+                    <Edit3 size={13} /> Edit
+                  </button>
+                  <a
+                    href={buildCustomerLeadHref(matchedCust, 'history', 'leads')}
+                    onClick={(e) => navigateToCustomerLeadPage(matchedCust, 'history', 'leads', e)}
+                    className="leads-mc-btn is-indigo"
+                  >
+                    <Layers size={13} /> All ({userAssignedCount})
+                  </a>
+                </div>
+              </div>
+            );
+          })
+        )}
+
+        {mobileTotalPages > 1 && (
+          <div className="leads-mobile-pagination">
+            <button
+              type="button"
+              className="desk-action-btn"
+              disabled={safeMobilePage <= 1}
+              onClick={() => setMobilePage((p) => Math.max(1, p - 1))}
+            >
+              <ChevronLeft size={14} /> Prev
+            </button>
+            <span className="leads-mobile-page-label">
+              Page {safeMobilePage} of {mobileTotalPages}
+            </span>
+            <button
+              type="button"
+              className="desk-action-btn"
+              disabled={safeMobilePage >= mobileTotalPages}
+              onClick={() => setMobilePage((p) => Math.min(mobileTotalPages, p + 1))}
+            >
+              Next <ChevronRight size={14} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 7. SLIDE-OVER LEAD INSPECTOR DRAWER */}
+      <CleanSlideDrawer
+        open={Boolean(inspectLead)}
+        onClose={() => setInspectLeadId(null)}
+        title={
+          inspectLead
+            ? (() => {
+                const d = String(inspectLead.phone || inspectLead.name || '')
+                  .replace(/\D/g, '')
+                  .slice(-10);
+                return d.length === 10 ? `+91 ${d}` : inspectLead.phone || 'Inbound Lead';
+              })()
+            : 'Lead Details'
+        }
+        subtitle={
+          inspectLead
+            ? `${inspectLead.company || inspectLead.assignedCompany || 'Client Account'} · ${inspectLead.id || 'Lead Record'}`
+            : ''
+        }
+        badges={
+          inspectLead
+            ? isLeadHeld(inspectLead)
+              ? [
+                  {
+                    label: 'Held in Line-Up',
+                    bg: 'rgba(245,158,11,0.14)',
+                    color: '#d97706',
+                    border: 'rgba(245,158,11,0.35)',
+                  },
+                ]
+              : isLeadRead(inspectLead)
+                ? [
+                    {
+                      label: 'Read by Client',
+                      bg: 'rgba(16,185,129,0.12)',
+                      color: '#059669',
+                      border: 'rgba(16,185,129,0.32)',
+                    },
+                  ]
+                : [
+                    {
+                      label: 'Unread in CRM',
+                      bg: 'rgba(245,158,11,0.14)',
+                      color: '#d97706',
+                      border: 'rgba(245,158,11,0.35)',
+                    },
+                  ]
+            : []
+        }
+        footer={
+          inspectLead &&
+          (() => {
+            const matchedCust = resolveCustomerForLead(inspectLead, deskCustomers);
+            const rawDigits = String(inspectLead.phone || inspectLead.name || '')
+              .replace(/\D/g, '')
+              .slice(-10);
+            const callDigits = rawDigits.length === 10 ? `+91${rawDigits}` : inspectLead.phone || '';
+            const customerName =
+              matchedCust?.companyName ||
+              matchedCust?.name ||
+              inspectLead.company ||
+              'Client Account';
+            return (
+              <div className="leads-drawer-footer-row">
+                <a href={`tel:${callDigits}`} className="saas-drawer-action-btn">
+                  <Phone size={14} /> Call Buyer
+                </a>
+                <a
+                  href={`https://wa.me/91${rawDigits}?text=Hello,%20thank%20you%20for%20your%20inquiry%20with%20${encodeURIComponent(customerName)}.`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="saas-drawer-action-btn emerald"
+                >
+                  <MessageSquare size={14} /> WhatsApp
+                </a>
+                <button
+                  type="button"
+                  className="saas-drawer-action-btn primary"
+                  onClick={() => {
+                    const target = inspectLead;
+                    setInspectLeadId(null);
+                    setEditingLead(target);
+                  }}
+                >
+                  <Edit3 size={14} /> Edit Lead
+                </button>
+              </div>
+            );
+          })()
+        }
+      >
+        {inspectLead &&
+          (() => {
+            const rawDigits = String(inspectLead.phone || inspectLead.name || '')
+              .replace(/\D/g, '')
+              .slice(-10);
+            const cleanPhone =
+              rawDigits.length === 10 ? `+91 ${rawDigits}` : inspectLead.phone || '—';
+            const matchedCust = resolveCustomerForLead(inspectLead, deskCustomers);
+            const customerName =
+              matchedCust?.companyName ||
+              matchedCust?.name ||
+              inspectLead.company ||
+              'Client Account';
+            const customerPhoneDigits = matchedCust?.phone
+              ? String(matchedCust.phone).replace(/\D/g, '').slice(-10)
+              : inspectLead.customerPhone
+                ? String(inspectLead.customerPhone).replace(/\D/g, '').slice(-10)
+                : '';
+            const customerUser = String(matchedCust?.username || inspectLead.customerUsername || '')
+              .replace(/^@/, '')
+              .trim();
+            const custBal = Number(
+              matchedCust?.balance ?? matchedCust?.walletBalance ?? matchedCust?.wallet_balance ?? 0
+            );
+            const userAssignedCount = matchedCust
+              ? leads.filter((item) => matchLeadToCustomer(item, matchedCust)).length
+              : 1;
+            const held = isLeadHeld(inspectLead);
+            const isRead = isLeadRead(inspectLead);
+            const rawTimestamp = inspectLead.createdAt || inspectLead.time || '';
+
+            return (
+              <>
+                <div className={`leads-drawer-hero ${held ? 'is-held' : isRead ? 'is-read' : 'is-unread'}`}>
+                  <div>
+                    <div className="saas-drawer-kv-label">Buyer Mobile Number</div>
+                    <div className="leads-drawer-hero-phone">
+                      <span>{cleanPhone}</span>
+                      <button
+                        type="button"
+                        className="leads-copy-btn"
+                        onClick={() => handleCopyPhone(rawDigits || cleanPhone, `drawer_${inspectLead.id}`)}
+                        title="Copy phone"
+                      >
+                        {copiedKey === `drawer_${inspectLead.id}` ? (
+                          <Check size={14} color="#059669" />
+                        ) : (
+                          <Copy size={14} />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="leads-drawer-hero-right">
+                    <div className="saas-drawer-kv-label">Received</div>
+                    <div className="leads-drawer-hero-time">
+                      {rawTimestamp
+                        ? formatIndianDateTime(rawTimestamp, inspectLead.createdAtRaw || inspectLead.created_at)
+                        : '—'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="saas-drawer-section">
+                  <div className="saas-drawer-section-title">Lead Record &amp; Delivery</div>
+                  <div className="saas-drawer-kv-grid">
+                    <div>
+                      <div className="saas-drawer-kv-label">Lead ID</div>
+                      <div className="saas-drawer-kv-val leads-mono-val">{inspectLead.id || '—'}</div>
+                    </div>
+                    <div>
+                      <div className="saas-drawer-kv-label">Delivery State</div>
+                      <div className="saas-drawer-kv-val">
+                        {held ? 'Held in Line-Up Archive' : isRead ? 'Delivered · Read' : 'Delivered · Unread'}
+                      </div>
+                    </div>
+                    {inspectLead.name && /[a-zA-Z]/.test(String(inspectLead.name)) && (
+                      <div>
+                        <div className="saas-drawer-kv-label">Buyer Name</div>
+                        <div className="saas-drawer-kv-val">{inspectLead.name}</div>
+                      </div>
+                    )}
+                    {inspectLead.category && (
+                      <div>
+                        <div className="saas-drawer-kv-label">Category</div>
+                        <div className="saas-drawer-kv-val">{inspectLead.category}</div>
+                      </div>
+                    )}
+                    {inspectLead.city && (
+                      <div>
+                        <div className="saas-drawer-kv-label">City</div>
+                        <div className="saas-drawer-kv-val">{inspectLead.city}</div>
+                      </div>
+                    )}
+                    {held && inspectLead.heldReason && (
+                      <div style={{ gridColumn: '1 / -1' }}>
+                        <div className="saas-drawer-kv-label">Hold Reason</div>
+                        <div className="saas-drawer-kv-val">{inspectLead.heldReason}</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="saas-drawer-section">
+                  <div className="saas-drawer-section-title">Assigned Client Account</div>
+                  <div className="saas-drawer-kv-grid">
+                    <div>
+                      <div className="saas-drawer-kv-label">Company / Client</div>
+                      <div className="saas-drawer-kv-val">{customerName}</div>
+                    </div>
+                    <div>
+                      <div className="saas-drawer-kv-label">Wallet Balance</div>
+                      <div
+                        className={`saas-drawer-kv-val ${
+                          custBal > 0 ? 'leads-val-emerald' : 'leads-val-rose'
+                        }`}
+                      >
+                        {formatINR(custBal)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="saas-drawer-kv-label">Client Phone</div>
+                      <div className="saas-drawer-kv-val leads-mono-val">
+                        {customerPhoneDigits ? `+91 ${customerPhoneDigits}` : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="saas-drawer-kv-label">Handle &amp; Total Leads</div>
+                      <div className="saas-drawer-kv-val">
+                        {customerUser ? `@${customerUser} · ` : ''}
+                        {userAssignedCount} total
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="saas-drawer-section">
+                  <div className="saas-drawer-section-title">Quick Desk Controls</div>
+                  <div className="saas-drawer-actions-grid">
+                    {held ? (
+                      <button
+                        type="button"
+                        disabled={releasingKey === inspectLead.id}
+                        className="saas-drawer-action-btn primary"
+                        onClick={() =>
+                          handleReleaseHeld({
+                            leadIds: [inspectLead.id],
+                            customerId: inspectLead.customerId || matchedCust?.id || '',
+                            label: customerName,
+                          })
+                        }
+                      >
+                        <Send size={14} />
+                        <span>
+                          {releasingKey === inspectLead.id ? 'Releasing…' : 'Release Live Now'}
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="saas-drawer-action-btn"
+                        onClick={() => handleToggleLeadRead(inspectLead)}
+                      >
+                        <CheckCircle2 size={14} />
+                        <span>{isRead ? 'Mark as Unread' : 'Mark as Read'}</span>
+                      </button>
+                    )}
+                    <a
+                      href={buildCustomerLeadHref(matchedCust, 'add', 'leads')}
+                      onClick={(e) => {
+                        setInspectLeadId(null);
+                        navigateToCustomerLeadPage(matchedCust, 'add', 'leads', e);
+                      }}
+                      className="saas-drawer-action-btn emerald"
+                    >
+                      <Plus size={14} /> Add Lead for Client
+                    </a>
+                    <a
+                      href={buildCustomerLeadHref(matchedCust, 'history', 'leads')}
+                      onClick={(e) => {
+                        setInspectLeadId(null);
+                        navigateToCustomerLeadPage(matchedCust, 'history', 'leads', e);
+                      }}
+                      className="saas-drawer-action-btn"
+                      style={{ gridColumn: '1 / -1' }}
+                    >
+                      <Layers size={14} /> Open Full Client Lead History ({userAssignedCount})
+                    </a>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+      </CleanSlideDrawer>
 
       {/* ADD LEAD MODAL IN LEAD MANAGEMENT DESK */}
       <QuickBulkLeadDispatchModal
@@ -6153,11 +6665,59 @@ export function PaymentCollectionDesk({
    ========================================================================== */
 export function WalletsBalancesDesk({ customers: propsCustomers = [], setCustomers }) {
   const customers = useMemo(() => (propsCustomers || []).filter((c) => !isTestUser(c)), [propsCustomers]);
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState('all'); // 'all' | 'healthy' | 'low' | 'unfunded'
   const [search, setSearch] = useState('');
-  const [selectedWalletCust, setSelectedWalletCust] = useState(null);
+  const [selectedWalletCustId, setSelectedWalletCustId] = useState(null);
   const [addMoneyCust, setAddMoneyCust] = useState(null);
   const [remarkCust, setRemarkCust] = useState(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  const selectedWalletCust = useMemo(
+    () => (selectedWalletCustId ? customers.find((c) => String(c.id) === String(selectedWalletCustId)) || null : null),
+    [customers, selectedWalletCustId]
+  );
+
+  const setSelectedWalletCust = (custOrUpdater) => {
+    if (!custOrUpdater) {
+      setSelectedWalletCustId(null);
+      return;
+    }
+    if (typeof custOrUpdater === 'function') {
+      const next = custOrUpdater(selectedWalletCust);
+      setSelectedWalletCustId(next?.id || null);
+      return;
+    }
+    setSelectedWalletCustId(custOrUpdater?.id || null);
+  };
+
+  const syncLiveCustomers = (showSpinner = false) => {
+    if (showSpinner) setIsSyncing(true);
+    return crmApi
+      .syncStateFromPostgres({ force: true, noCache: true })
+      .then((state) => {
+        if (Array.isArray(state?.customers) && typeof setCustomers === 'function') {
+          setCustomers(state.customers);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (showSpinner) setTimeout(() => setIsSyncing(false), 300);
+      });
+  };
+
+  useEffect(() => {
+    syncLiveCustomers(false);
+    const onLive = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      syncLiveCustomers(false);
+    };
+    window.addEventListener('admafia:live-wallet-update', onLive);
+    window.addEventListener('focus', onLive);
+    return () => {
+      window.removeEventListener('admafia:live-wallet-update', onLive);
+      window.removeEventListener('focus', onLive);
+    };
+  }, []);
 
   const handleWalletRemarkUpdated = (updatedCust) => {
     if (!updatedCust) return;
@@ -6173,9 +6733,6 @@ export function WalletsBalancesDesk({ customers: propsCustomers = [], setCustome
         ? { ...prev, ...updatedCust }
         : prev
     );
-    if (selectedWalletCust && (selectedWalletCust.id === updatedCust.id || selectedWalletCust.phone === updatedCust.phone)) {
-      setSelectedWalletCust((prev) => ({ ...prev, ...updatedCust }));
-    }
   };
 
   const filtered = customers.filter((c) => {
@@ -6197,30 +6754,21 @@ export function WalletsBalancesDesk({ customers: propsCustomers = [], setCustome
       (c.id || '').toLowerCase().includes(q);
 
     if (!matchSearch) return false;
-    const bal = c.balance ?? c.walletBalance ?? 0;
-    const pacing = c.dailyPacing || c.dailyAdSpend || 300;
-    const runway = c.runwayDays ?? Math.floor(bal / pacing);
+    const w = getCustomerWalletState(c);
 
-    if (filter === 'healthy') return runway > 15;
-    if (filter === 'low') return runway > 0 && runway <= 5;
-    if (filter === 'paused') return bal <= 0 || runway === 0;
+    if (filter === 'healthy') return w.walletTier === 'healthy';
+    if (filter === 'low') return w.walletTier === 'low';
+    if (filter === 'unfunded' || filter === 'paused') return w.walletTier === 'unfunded';
     return true;
   });
 
-  const totalPlatformBalance = customers.reduce((sum, c) => sum + (c.balance ?? c.walletBalance ?? 0), 0);
-  const healthyCount = customers.filter((c) => {
-    const bal = c.balance ?? c.walletBalance ?? 0;
-    const pacing = c.dailyPacing || c.dailyAdSpend || 300;
-    const runway = c.runwayDays ?? Math.floor(bal / pacing);
-    return runway > 15;
-  }).length;
-  const lowCount = customers.filter((c) => {
-    const bal = c.balance ?? c.walletBalance ?? 0;
-    const pacing = c.dailyPacing || c.dailyAdSpend || 300;
-    const runway = c.runwayDays ?? Math.floor(bal / pacing);
-    return runway > 0 && runway <= 5;
-  }).length;
-  const pausedCount = customers.filter((c) => (c.balance ?? c.walletBalance ?? 0) <= 0).length;
+  // Authoritative Wallet Totals & Exhaustive Partitions (healthy + low + unfunded === customers.length)
+  const totalCashFunds = customers.reduce((sum, c) => sum + getCustomerWalletState(c).cashBalance, 0);
+  const totalPromoFunds = customers.reduce((sum, c) => sum + getCustomerWalletState(c).promoBalance, 0);
+  const healthyCount = customers.filter((c) => getCustomerWalletState(c).walletTier === 'healthy').length;
+  const lowCount = customers.filter((c) => getCustomerWalletState(c).walletTier === 'low').length;
+  const unfundedCount = customers.filter((c) => getCustomerWalletState(c).walletTier === 'unfunded').length;
+  const fundedReadyCount = healthyCount + lowCount;
 
 
 
@@ -6299,52 +6847,83 @@ export function WalletsBalancesDesk({ customers: propsCustomers = [], setCustome
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <h1 className="desk-title">Wallets &amp; Balances</h1>
             <span className="desk-pill pill-indigo" style={{ fontWeight: 800 }}>{customers.length} Accounts</span>
-            <span className="desk-pill pill-emerald" style={{ fontWeight: 800 }}>Platform Funds: {formatINR(totalPlatformBalance)}</span>
+            <span className="desk-pill pill-emerald" style={{ fontWeight: 800 }}>
+              Cash Funds: {formatINR(totalCashFunds)}
+              {totalPromoFunds > 0 ? ` (+${formatINR(totalPromoFunds)} promo)` : ''}
+            </span>
           </div>
           <p className="desk-subtitle">
-            Centralized client advertising ledger, daily ₹300 auto-cut deduction monitoring, and runway health alerts.
+            Live client ad wallet balances, daily pacing, promo credits, and accurate runway health alerts.
           </p>
         </div>
+        <button
+          type="button"
+          className="desk-action-btn"
+          onClick={() => syncLiveCustomers(true)}
+          disabled={isSyncing}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
+        >
+          <RefreshCw size={14} className={isSyncing ? 'spin' : ''} />
+          <span>{isSyncing ? 'Syncing…' : 'Refresh'}</span>
+        </button>
       </div>
 
-      {/* KPI Quad Grid */}
-      <div className="desk-kpi-grid">
-        <div className="desk-kpi-card">
-          <div className="desk-kpi-label">TOTAL BILLING ACCOUNTS</div>
-          <div className="desk-kpi-val text-indigo">{customers.length}</div>
-          <div className="desk-kpi-sub">Managed client ad ledgers</div>
-        </div>
-        <div className="desk-kpi-card">
-          <div className="desk-kpi-label">TOTAL PLATFORM FUNDS</div>
-          <div className="desk-kpi-val text-emerald">{formatINR(totalPlatformBalance)}</div>
-          <div className="desk-kpi-sub">Total active client balances</div>
-        </div>
-        <div className="desk-kpi-card">
-          <div className="desk-kpi-label">HEALTHY RUNWAY (&gt;15d)</div>
-          <div className="desk-kpi-val text-emerald">{healthyCount}</div>
-          <div className="desk-kpi-sub">Uninterrupted ad placement</div>
-        </div>
-        <div className="desk-kpi-card">
-          <div className="desk-kpi-label">PAUSED (ZERO BAL)</div>
-          <div className="desk-kpi-val text-rose">{pausedCount}</div>
-          <div className="desk-kpi-sub">Awaiting recharge to resume</div>
-        </div>
+      {/* Clickable KPI Quad Grid (100% Reconciled) */}
+      <div className="saas-kpi-strip" style={{ marginBottom: 16 }}>
+        <button
+          type="button"
+          className={`saas-kpi-card leads-kpi-card ${filter === 'all' ? 'is-active' : ''}`}
+          onClick={() => setFilter('all')}
+        >
+          <div className="saas-kpi-top"><span className="saas-kpi-label">Total Accounts</span></div>
+          <div className="saas-kpi-val" style={{ color: '#4f46e5' }}>{customers.length}</div>
+          <div className="saas-kpi-meta"><span>Managed client ad wallets</span></div>
+        </button>
+        <button
+          type="button"
+          className="saas-kpi-card leads-kpi-card"
+          onClick={() => setFilter('all')}
+        >
+          <div className="saas-kpi-top"><span className="saas-kpi-label">Total Cash Funds</span></div>
+          <div className="saas-kpi-val" style={{ color: '#059669' }}>{formatINR(totalCashFunds)}</div>
+          <div className="saas-kpi-meta">
+            <span>{totalPromoFunds > 0 ? `+${formatINR(totalPromoFunds)} active promo` : 'Live cash wallet reserves'}</span>
+          </div>
+        </button>
+        <button
+          type="button"
+          className={`saas-kpi-card leads-kpi-card ${filter === 'healthy' ? 'is-active is-emerald' : ''}`}
+          onClick={() => setFilter('healthy')}
+        >
+          <div className="saas-kpi-top"><span className="saas-kpi-label">Funded &amp; Ready</span></div>
+          <div className="saas-kpi-val" style={{ color: '#059669' }}>{fundedReadyCount}</div>
+          <div className="saas-kpi-meta"><span>{healthyCount} healthy (5d+) · {lowCount} low (1–4d)</span></div>
+        </button>
+        <button
+          type="button"
+          className={`saas-kpi-card leads-kpi-card ${filter === 'unfunded' ? 'is-active is-amber' : ''}`}
+          onClick={() => setFilter('unfunded')}
+        >
+          <div className="saas-kpi-top"><span className="saas-kpi-label">Needs Top-Up (&lt;1d)</span></div>
+          <div className="saas-kpi-val" style={{ color: unfundedCount > 0 ? '#e11d48' : '#059669' }}>{unfundedCount}</div>
+          <div className="saas-kpi-meta"><span>Not settled today &amp; below daily budget</span></div>
+        </button>
       </div>
 
-      {/* Filters & Search */}
+      {/* Exhaustive Filters & Search (Healthy + Low + Needs Top-Up === Total) */}
       <div className="desk-filter-bar">
         <div className="desk-tabs">
           <button type="button" className={`desk-tab ${filter === 'all' ? 'active' : ''}`} onClick={() => setFilter('all')}>
             All Accounts ({customers.length})
           </button>
           <button type="button" className={`desk-tab ${filter === 'healthy' ? 'active' : ''}`} onClick={() => setFilter('healthy')}>
-            🟢 Healthy (&gt;15 Days) ({healthyCount})
+            Healthy 5d+ ({healthyCount})
           </button>
           <button type="button" className={`desk-tab ${filter === 'low' ? 'active' : ''}`} onClick={() => setFilter('low')}>
-            ⚠️ Low Balance (&le;5 Days) ({lowCount})
+            Low 1–4d ({lowCount})
           </button>
-          <button type="button" className={`desk-tab ${filter === 'paused' ? 'active' : ''}`} onClick={() => setFilter('paused')}>
-            🔴 Paused (₹0) ({pausedCount})
+          <button type="button" className={`desk-tab ${filter === 'unfunded' ? 'active' : ''}`} onClick={() => setFilter('unfunded')}>
+            Needs Top-Up ({unfundedCount})
           </button>
         </div>
         <div className="desk-search-wrap">
@@ -6387,11 +6966,12 @@ export function WalletsBalancesDesk({ customers: propsCustomers = [], setCustome
                 </tr>
               ) : (
                 filtered.map((c) => {
-                  const bal = c.balance ?? c.walletBalance ?? 0;
-                  const pacing = c.dailyPacing || c.dailyAdSpend || 300;
-                  const runway = c.runwayDays ?? Math.floor(bal / pacing);
-                  const isDepleted = bal <= 0;
-                  const isLow = isDepleted || bal < pacing * 2 || runway <= 1;
+                  const w = getCustomerWalletState(c);
+                  const bal = w.cashBalance;
+                  const pacing = w.dailyPacing;
+                  const runway = w.runwayDays;
+                  const isUnfunded = w.walletTier === 'unfunded';
+                  const isLowRunway = w.walletTier === 'low';
 
                   const identity = resolveCustomerIdentity(c, customers);
                   const companyName = identity.displayName;
@@ -6410,18 +6990,22 @@ export function WalletsBalancesDesk({ customers: propsCustomers = [], setCustome
                               {c.category}
                             </span>
                           )}
-                          {isDepleted ? (
-                            <span className="desk-pill pill-rose" style={{ fontSize: '0.62rem', padding: '1px 6px', fontWeight: 800 }}>
-                              🔴 Zero Balance
+                          {w.isDeductedToday ? (
+                            <span className="desk-pill pill-emerald" style={{ fontSize: '0.62rem', padding: '1px 6px', fontWeight: 800 }}>
+                              ✓ Paid Today
                             </span>
-                          ) : isLow ? (
+                          ) : isUnfunded ? (
                             <span className="desk-pill pill-rose" style={{ fontSize: '0.62rem', padding: '1px 6px', fontWeight: 800 }}>
-                              ⚠️ Low Balance
+                              {w.spendableBalance <= 0 ? 'Zero Balance' : 'Needs Top-Up'}
+                            </span>
+                          ) : isLowRunway ? (
+                            <span className="desk-pill pill-amber" style={{ fontSize: '0.62rem', padding: '1px 6px', fontWeight: 800 }}>
+                              Low Runway
                             </span>
                           ) : null}
                         </div>
                         <div style={{ fontSize: '0.76rem', color: 'var(--adm-text-muted, #64748b)', marginTop: 3 }}>
-                          Workspace ID: <code>{c.id}</code> • Registered: {c.registeredAt || 'Active'}
+                          Workspace ID: <code>{c.id}</code> • Registered: {formatIndianDateTime(c.registeredAt, c.registeredAtRaw || c.registered_at)}
                         </div>
                         <SalesRemarkInlineBadge customer={c} onOpen={setRemarkCust} />
                       </td>
@@ -6441,31 +7025,38 @@ export function WalletsBalancesDesk({ customers: propsCustomers = [], setCustome
 
                       {/* 3. Available Balance & Lifetime Paid */}
                       <td>
-                        <span style={{ fontSize: '1.05rem', fontWeight: 900, color: !isLow ? '#059669' : '#e11d48' }}>
-                          {formatINR(bal)}
-                        </span>
-                        <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 600, marginTop: 2 }}>
-                          Total Paid: {formatINR(c.amountPaid || c.totalLifetimePaid || 0)}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '1.05rem', fontWeight: 900, color: isUnfunded ? '#e11d48' : isLowRunway ? '#d97706' : '#059669' }}>
+                            {formatCustomerMoney(bal, w.currency)}
+                          </span>
+                          {w.promoBalance > 0 && (
+                            <span className="desk-pill pill-indigo" style={{ fontSize: '0.64rem', padding: '1px 6px', fontWeight: 800 }}>
+                              +{formatCustomerMoney(w.promoBalance, w.currency)} promo
+                            </span>
+                          )}
                         </div>
-                        {isLow && (
+                        <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 600, marginTop: 2 }}>
+                          Total Paid: {formatCustomerMoney(w.amountPaid, w.currency)}
+                        </div>
+                        {isUnfunded && (
                           <div style={{ fontSize: '0.70rem', color: '#e11d48', fontWeight: 800, marginTop: 2, display: 'flex', alignItems: 'center', gap: 3 }}>
-                            <AlertTriangle size={11} /> ⚠️ Balance is Low
+                            <AlertTriangle size={11} /> Below {formatCustomerMoney(pacing, w.currency)}/d minimum
                           </div>
                         )}
                       </td>
 
                       {/* 4. Daily Burn Rate */}
                       <td>
-                        <span style={{ fontWeight: 800, color: '#4f46e5' }}>₹{pacing} / day</span>
+                        <span style={{ fontWeight: 800, color: '#4f46e5' }}>{formatCustomerMoney(pacing, w.currency)} / day</span>
                         <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', marginTop: 2 }}>
-                          {Array.isArray(c.activeDays) && c.activeDays.length > 0 ? c.activeDays.join(', ') : 'Weekdays'}
+                          {Array.isArray(c.activeDays) && c.activeDays.length > 0 ? c.activeDays.join(', ') : 'Custom'}
                         </div>
                       </td>
 
                       {/* 5. Campaign Runway */}
                       <td>
-                        <span className={`desk-pill ${runway > 15 ? 'pill-emerald' : !isLow ? 'pill-amber' : 'pill-rose'}`} style={{ fontWeight: 800 }}>
-                          {runway} Days
+                        <span className={`desk-pill ${w.walletTier === 'healthy' ? 'pill-emerald' : w.walletTier === 'low' ? 'pill-amber' : 'pill-rose'}`} style={{ fontWeight: 800 }}>
+                          {w.isDeductedToday && runway === 0 ? 'Paid Today' : `${runway} ${runway === 1 ? 'Day' : 'Days'}`}
                         </span>
                       </td>
 
@@ -6569,32 +7160,42 @@ export function WalletsBalancesDesk({ customers: propsCustomers = [], setCustome
             </div>
 
             {/* Financial Overview Metrics Quad */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', gap: 10, marginBottom: 16 }}>
-              <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)' }}>
-                <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 700, textTransform: 'uppercase' }}>Available Balance</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 900, color: (selectedWalletCust.balance ?? selectedWalletCust.walletBalance ?? 0) > 0 ? '#059669' : '#e11d48', marginTop: 2 }}>
-                  {formatINR(selectedWalletCust.balance ?? selectedWalletCust.walletBalance ?? 0)}
+            {(() => {
+              const sw = getCustomerWalletState(selectedWalletCust);
+              return (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', gap: 10, marginBottom: 16 }}>
+                  <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)' }}>
+                    <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 700, textTransform: 'uppercase' }}>Cash Balance</div>
+                    <div style={{ fontSize: '1.25rem', fontWeight: 900, color: sw.needsRecharge ? '#e11d48' : '#059669', marginTop: 2 }}>
+                      {formatCustomerMoney(sw.cashBalance, sw.currency)}
+                    </div>
+                    {sw.promoBalance > 0 && (
+                      <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#4f46e5', marginTop: 2 }}>
+                        +{formatCustomerMoney(sw.promoBalance, sw.currency)} Promo
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)' }}>
+                    <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 700, textTransform: 'uppercase' }}>Daily Ad Burn</div>
+                    <div style={{ fontSize: '1.25rem', fontWeight: 900, color: '#4f46e5', marginTop: 2 }}>
+                      {formatCustomerMoney(sw.dailyPacing, sw.currency)}/d
+                    </div>
+                  </div>
+                  <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)' }}>
+                    <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 700, textTransform: 'uppercase' }}>Runway Health</div>
+                    <div style={{ fontSize: '1.25rem', fontWeight: 900, color: 'var(--adm-text-primary, #0f172a)', marginTop: 2 }}>
+                      {sw.isDeductedToday && sw.runwayDays === 0 ? 'Paid Today' : `${sw.runwayDays} Days`}
+                    </div>
+                  </div>
+                  <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)' }}>
+                    <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 700, textTransform: 'uppercase' }}>Total Lifetime Paid</div>
+                    <div style={{ fontSize: '1.25rem', fontWeight: 900, color: 'var(--adm-text-primary, #0f172a)', marginTop: 2 }}>
+                      {formatCustomerMoney(sw.amountPaid, sw.currency)}
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)' }}>
-                <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 700, textTransform: 'uppercase' }}>Daily Ad Burn</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 900, color: '#4f46e5', marginTop: 2 }}>
-                  ₹{selectedWalletCust.dailyPacing || selectedWalletCust.dailyAdSpend || 300}/d
-                </div>
-              </div>
-              <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)' }}>
-                <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 700, textTransform: 'uppercase' }}>Runway Health</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 900, color: 'var(--adm-text-primary, #0f172a)', marginTop: 2 }}>
-                  {selectedWalletCust.runwayDays ?? Math.floor((selectedWalletCust.balance ?? 0) / (selectedWalletCust.dailyPacing || 300))} Days
-                </div>
-              </div>
-              <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)' }}>
-                <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 700, textTransform: 'uppercase' }}>Total Lifetime Paid</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 900, color: 'var(--adm-text-primary, #0f172a)', marginTop: 2 }}>
-                  {formatINR(selectedWalletCust.amountPaid || selectedWalletCust.totalLifetimePaid || 0)}
-                </div>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Business & Authorized Contact Details */}
             <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '14px 16px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)', marginBottom: 16 }}>
@@ -6660,6 +7261,7 @@ export function WalletsBalancesDesk({ customers: propsCustomers = [], setCustome
                 )
               );
             }
+            syncLiveCustomers(false);
             if (selectedWalletCust && (selectedWalletCust.id === updatedCust?.id || selectedWalletCust.phone === updatedCust?.phone)) {
               setSelectedWalletCust((prev) => ({ ...prev, ...updatedCust }));
             }
@@ -7963,13 +8565,32 @@ export { default as MasterTransactionLogsDesk } from './MasterTransactionLogsDes
 /* ==========================================================================
    APPROVED MEMBERS DESK: Customers who completed Payment & Profile KYC
    ========================================================================== */
-export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDesk, onRefresh }) {
+export function ApprovedMembersDesk({ customers: propsCustomers = [], setCustomers, navigateToDesk, onRefresh }) {
+  const customers = useMemo(() => (propsCustomers || []).filter((c) => !isTestUser(c)), [propsCustomers]);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
-  const [balanceFilter, setBalanceFilter] = useState('all'); // 'all' | 'healthy' | 'low' | 'zero'
-  const [selectedMember, setSelectedMember] = useState(null);
+  const [balanceFilter, setBalanceFilter] = useState('all'); // 'all' | 'healthy' | 'low' | 'unfunded'
+  const [selectedMemberId, setSelectedMemberId] = useState(null);
   const [remarkCust, setRemarkCust] = useState(null);
   const [isRefreshingMembers, setIsRefreshingMembers] = useState(false);
+
+  const selectedMember = useMemo(
+    () => (selectedMemberId ? customers.find((c) => String(c.id) === String(selectedMemberId)) || null : null),
+    [customers, selectedMemberId]
+  );
+
+  const setSelectedMember = (memberOrUpdater) => {
+    if (!memberOrUpdater) {
+      setSelectedMemberId(null);
+      return;
+    }
+    if (typeof memberOrUpdater === 'function') {
+      const next = memberOrUpdater(selectedMember);
+      setSelectedMemberId(next?.id || null);
+      return;
+    }
+    setSelectedMemberId(memberOrUpdater?.id || null);
+  };
 
   const handleApprovedRemarkUpdated = (updatedCust) => {
     if (!updatedCust) return;
@@ -7985,15 +8606,12 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
         ? { ...prev, ...updatedCust }
         : prev
     );
-    if (selectedMember && (selectedMember.id === updatedCust.id || selectedMember.phone === updatedCust.phone)) {
-      setSelectedMember((prev) => ({ ...prev, ...updatedCust }));
-    }
   };
 
   const handleRefreshMembers = async () => {
     setIsRefreshingMembers(true);
     try {
-      const fresh = await crmApi.syncStateFromPostgres();
+      const fresh = await crmApi.syncStateFromPostgres({ force: true, noCache: true });
       if (fresh && Array.isArray(fresh.customers) && typeof setCustomers === 'function') {
         setCustomers(fresh.customers);
       }
@@ -8006,34 +8624,22 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
     }
   };
 
-  // Criteria: Member who has completed both Gate 1 Payment and Gate 2 Profile Submission
-  const isApproved = (c) => {
-    const isPaymentDone =
-      c.paymentStatus === 'paid' ||
-      c.payment_status === 'paid' ||
-      Number(c.amountPaid || 0) > 0 ||
-      Number(c.balance || c.walletBalance || 0) > 0;
-    const isProfileDone =
-      c.profileStatus === 'complete' ||
-      c.profile_status === 'complete' ||
-      Number(c.kycPercent || c.kyc_percent || 0) >= 100;
-    return (isPaymentDone && isProfileDone) || c.verified === true;
-  };
-
-  const approvedList = customers.filter(isApproved);
+  // Authoritative Gate 1 (Paid/Funded) + Gate 2 (100% Profile) + Active status (matches sub-tab badge 100%)
+  const approvedList = useMemo(() => customers.filter(isCustomerApprovedMember), [customers]);
 
   // Extract unique categories
   const categories = Array.from(
     new Set(approvedList.map((c) => c.category).filter(Boolean))
   );
 
-  // Filtered members based on search, category and balance filters
+  // Filtered members based on search, category and exhaustive wallet tier filters
   const filtered = approvedList.filter((c) => {
     const q = search.trim().toLowerCase();
     const matchSearch =
       !q ||
       (c.companyName || c.name || '').toLowerCase().includes(q) ||
       (c.contactPerson || c.contact || '').toLowerCase().includes(q) ||
+      (c.username || '').toLowerCase().includes(q) ||
       (c.phone || '').includes(q) ||
       (c.email || '').toLowerCase().includes(q) ||
       (c.city || '').toLowerCase().includes(q) ||
@@ -8045,29 +8651,33 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
       return false;
     }
 
-    const bal = Number(c.balance || c.walletBalance || 0);
-    const runway = Number(c.runwayDays ?? Math.floor(bal / 300));
-    if (balanceFilter === 'healthy') return runway > 3;
-    if (balanceFilter === 'low') return runway > 0 && runway <= 3;
-    if (balanceFilter === 'zero') return runway === 0 || bal === 0;
+    const w = getCustomerWalletState(c);
+    if (balanceFilter === 'healthy') return w.walletTier === 'healthy';
+    if (balanceFilter === 'low') return w.walletTier === 'low';
+    if (balanceFilter === 'unfunded' || balanceFilter === 'zero') return w.walletTier === 'unfunded';
 
     return true;
   });
 
-  // KPI Calculations
+  // Authoritative KPI Calculations (zero hardcoded ₹300, exhaustive Healthy + Low + Needs Top-Up === Total)
   const totalApproved = approvedList.length;
-  const totalReserves = approvedList.reduce(
-    (sum, c) => sum + Number(c.balance || c.walletBalance || 0),
+  const totalCashReserves = approvedList.reduce(
+    (sum, c) => sum + getCustomerWalletState(c).cashBalance,
     0
   );
-  const totalDailyBurn = totalApproved * 300;
-  const avgRunwayDays = totalApproved > 0 ? Math.round(totalReserves / (totalApproved * 300)) : 0;
-  const healthyCount = approvedList.filter((c) => (c.runwayDays || Math.floor((c.balance || 0) / 300)) > 3).length;
-  const lowCount = approvedList.filter((c) => {
-    const r = c.runwayDays || Math.floor((c.balance || 0) / 300);
-    return r > 0 && r <= 3;
-  }).length;
-  const zeroCount = approvedList.filter((c) => (c.balance || 0) <= 0).length;
+  const totalPromoReserves = approvedList.reduce(
+    (sum, c) => sum + getCustomerWalletState(c).promoBalance,
+    0
+  );
+  const totalSpendableReserves = totalCashReserves + totalPromoReserves;
+  const totalDailyBurn = approvedList.reduce(
+    (sum, c) => sum + getCustomerWalletState(c).dailyPacing,
+    0
+  );
+  const avgRunwayDays = totalDailyBurn > 0 ? Math.floor(totalSpendableReserves / totalDailyBurn) : 0;
+  const healthyCount = approvedList.filter((c) => getCustomerWalletState(c).walletTier === 'healthy').length;
+  const lowCount = approvedList.filter((c) => getCustomerWalletState(c).walletTier === 'low').length;
+  const unfundedCount = approvedList.filter((c) => getCustomerWalletState(c).walletTier === 'unfunded').length;
 
   return (
     <div className="desk-page-container appr-desk-container">
@@ -8132,9 +8742,13 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
               <Wallet size={18} />
             </div>
           </div>
-          <div className="appr-kpi-val text-indigo">{formatINR(totalReserves)}</div>
+          <div className="appr-kpi-val text-indigo">{formatINR(totalCashReserves)}</div>
           <div className="appr-kpi-sub">
-            <span className="text-indigo" style={{ fontWeight: 700 }}>Live Real-Time Wallet Balance</span>
+            <span className="text-indigo" style={{ fontWeight: 700 }}>
+              {totalPromoReserves > 0
+                ? `+${formatINR(totalPromoReserves)} active promo credit`
+                : 'Live Real-Time Cash Balance'}
+            </span>
           </div>
         </div>
 
@@ -8147,7 +8761,7 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
           </div>
           <div className="appr-kpi-val text-cyan">{formatINR(totalDailyBurn)}/day</div>
           <div className="appr-kpi-sub">
-            <span>₹300/day pacing across all active accounts</span>
+            <span>Combined daily budget across {totalApproved} active accounts</span>
           </div>
         </div>
 
@@ -8160,7 +8774,7 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
           </div>
           <div className="appr-kpi-val text-emerald">{avgRunwayDays} Days</div>
           <div className="appr-kpi-sub">
-            <span>{healthyCount} Healthy • {lowCount} Low Alert • {zeroCount} Depleted</span>
+            <span>{healthyCount} Healthy • {lowCount} Low (1–4d) • {unfundedCount} Needs Top-Up</span>
           </div>
         </div>
       </div>
@@ -8207,7 +8821,7 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
             </select>
           </div>
 
-          {/* Runway Filter Tabs */}
+          {/* Runway Filter Tabs (Exhaustive: Healthy + Low + Needs Top-Up === All) */}
           <div className="appr-tabs-wrap">
             <button
               type="button"
@@ -8221,14 +8835,21 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
               className={`appr-tab-btn tab-healthy ${balanceFilter === 'healthy' ? 'active' : ''}`}
               onClick={() => setBalanceFilter('healthy')}
             >
-              Healthy <span className="appr-tab-count">{healthyCount}</span>
+              Healthy 5d+ <span className="appr-tab-count">{healthyCount}</span>
             </button>
             <button
               type="button"
               className={`appr-tab-btn tab-low ${balanceFilter === 'low' ? 'active' : ''}`}
               onClick={() => setBalanceFilter('low')}
             >
-              Low Alert <span className="appr-tab-count">{lowCount}</span>
+              Low 1–4d <span className="appr-tab-count">{lowCount}</span>
+            </button>
+            <button
+              type="button"
+              className={`appr-tab-btn tab-low ${balanceFilter === 'unfunded' ? 'active' : ''}`}
+              onClick={() => setBalanceFilter('unfunded')}
+            >
+              Needs Top-Up <span className="appr-tab-count">{unfundedCount}</span>
             </button>
           </div>
         </div>
@@ -8259,12 +8880,19 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
                 </tr>
               ) : (
                 filtered.map((m) => {
-                  const bal = Number(m.balance || m.walletBalance || 0);
-                  const pacing = Number(m.dailyPacing || m.dailyAdSpend || 300);
-                  const runway = Number(m.runwayDays ?? Math.floor(bal / Math.max(pacing, 1)));
-                  const isHealthy = runway > 3;
-                  const isLowBalance = bal < pacing || bal <= 0 || runway <= 1;
+                  const w = getCustomerWalletState(m);
+                  const bal = w.cashBalance;
+                  const pacing = w.dailyPacing;
+                  const runway = w.runwayDays;
+                  const isHealthy = w.walletTier === 'healthy';
+                  const isUnfunded = w.walletTier === 'unfunded';
                   const cleanPhone = (m.phone || '').trim();
+                  const gate1Label =
+                    w.amountPaid > 0
+                      ? `Gate 1: Paid (${formatCustomerMoney(w.amountPaid, w.currency)})`
+                      : w.cashBalance > 0
+                        ? `Gate 1: Funded (${formatCustomerMoney(w.cashBalance, w.currency)})`
+                        : `Gate 1: Promo Funded (${formatCustomerMoney(w.promoBalance || pacing, w.currency)})`;
 
                   const proper = resolveCustomerIdentity(m, customers);
                   return (
@@ -8290,11 +8918,15 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
                               <span className="appr-client-name" style={{ fontSize: '0.96rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)' }}>
                                 {proper.displayName}
                               </span>
-                              {isLowBalance && (
-                                <span className="desk-pill pill-rose appr-low-pill">
-                                  ⚠️ Low Balance
+                              {w.isDeductedToday ? (
+                                <span className="desk-pill pill-emerald" style={{ fontSize: '0.66rem', fontWeight: 800 }}>
+                                  ✓ Paid Today
                                 </span>
-                              )}
+                              ) : isUnfunded ? (
+                                <span className="desk-pill pill-rose appr-low-pill">
+                                  Needs Top-Up
+                                </span>
+                              ) : null}
                             </div>
                             <div className="appr-client-lead">
                               👤 <b>{m.contactPerson || m.contact || 'Authorized Lead'}</b> • +91{' '}
@@ -8313,7 +8945,7 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
                         <div className="appr-compliance-stack">
                           <div className="appr-badge-row">
                             <span className="desk-pill pill-emerald">
-                              <CheckCircle2 size={12} /> Gate 1: Paid (₹{Number(m.amountPaid || bal).toLocaleString('en-IN')})
+                              <CheckCircle2 size={12} /> {gate1Label}
                             </span>
                             <span className="desk-pill pill-indigo">
                               <ShieldCheck size={12} /> Gate 2: 100% KYC Complete
@@ -8330,30 +8962,35 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
 
                       {/* 3. Live Wallet Balance */}
                       <td>
-                        <div className={`appr-wallet-card ${isLowBalance ? 'is-low' : 'is-healthy'}`}>
+                        <div className={`appr-wallet-card ${isUnfunded ? 'is-low' : 'is-healthy'}`}>
                           <div className="appr-wallet-header">
                             <span className="appr-wallet-tag">Live Ad Balance</span>
-                            <span className={`appr-status-badge ${!isLowBalance ? 'badge-live' : 'badge-low'}`}>
-                              <span className="sales-pulse-dot" style={{ width: 6, height: 6, background: !isLowBalance ? '#059669' : '#e11d48' }} />
-                              {!isLowBalance ? 'LIVE' : 'LOW BALANCE'}
+                            <span className={`appr-status-badge ${!isUnfunded ? 'badge-live' : 'badge-low'}`}>
+                              <span className="sales-pulse-dot" style={{ width: 6, height: 6, background: !isUnfunded ? '#059669' : '#e11d48' }} />
+                              {w.isDeductedToday ? 'PAID TODAY' : !isUnfunded ? 'FUNDED' : 'NEEDS TOP-UP'}
                             </span>
                           </div>
 
-                          <div className={`appr-wallet-amount ${!isLowBalance ? 'text-emerald' : 'text-rose'}`}>
-                            {formatINR(bal)}
+                          <div className={`appr-wallet-amount ${!isUnfunded ? 'text-emerald' : 'text-rose'}`} style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
+                            <span>{formatCustomerMoney(bal, w.currency)}</span>
+                            {w.promoBalance > 0 && (
+                              <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#4f46e5' }}>
+                                +{formatCustomerMoney(w.promoBalance, w.currency)} promo
+                              </span>
+                            )}
                           </div>
 
                           <div className="appr-wallet-footer">
                             <span className="appr-daily-rate">
-                              Daily: <b>₹{pacing}/day</b>
+                              Daily: <b>{formatCustomerMoney(pacing, w.currency)}/day</b>
                             </span>
-                            <span className={`desk-pill ${isHealthy ? 'pill-emerald' : !isLowBalance ? 'pill-amber' : 'pill-rose'}`}>
-                              {runway} Days Runway
+                            <span className={`desk-pill ${isHealthy ? 'pill-emerald' : !isUnfunded ? 'pill-amber' : 'pill-rose'}`}>
+                              {w.isDeductedToday && runway === 0 ? 'Paid Today' : `${runway} ${runway === 1 ? 'Day' : 'Days'} Runway`}
                             </span>
                           </div>
-                          {isLowBalance && (
+                          {isUnfunded && (
                             <div className="appr-wallet-alert">
-                              <AlertTriangle size={11} /> ⚠️ Low Balance - Replenish Soon
+                              <AlertTriangle size={11} /> Below {formatCustomerMoney(pacing, w.currency)}/d — Replenish Soon
                             </div>
                           )}
                         </div>
@@ -8482,11 +9119,21 @@ export function ApprovedMembersDesk({ customers = [], setCustomers, navigateToDe
                 <div style={{ fontSize: '0.80rem', color: 'var(--adm-text-body, #475569)', marginTop: 2 }}>{selectedMember.industry || 'Digital Lead Acquisition'}</div>
               </div>
 
-              <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '14px 16px', borderRadius: 12, border: '1px solid var(--adm-border, #e2e8f0)' }}>
-                <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', textTransform: 'uppercase', fontWeight: 800 }}>Live Wallet Reserves</div>
-                <div style={{ fontWeight: 900, fontSize: '1.25rem', color: '#059669', marginTop: 3 }}>{formatINR(selectedMember.balance || selectedMember.walletBalance || 0)}</div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--adm-text-body, #475569)', marginTop: 2 }}>Burn: ₹300/day • {selectedMember.runwayDays || Math.floor((selectedMember.balance || 0) / 300)} Days Left</div>
-              </div>
+              {(() => {
+                const mw = getCustomerWalletState(selectedMember);
+                return (
+                  <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '14px 16px', borderRadius: 12, border: '1px solid var(--adm-border, #e2e8f0)' }}>
+                    <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', textTransform: 'uppercase', fontWeight: 800 }}>Live Wallet Reserves</div>
+                    <div style={{ fontWeight: 900, fontSize: '1.25rem', color: mw.needsRecharge ? '#e11d48' : '#059669', marginTop: 3 }}>
+                      {formatCustomerMoney(mw.cashBalance, mw.currency)}
+                      {mw.promoBalance > 0 ? ` (+${formatCustomerMoney(mw.promoBalance, mw.currency)} promo)` : ''}
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--adm-text-body, #475569)', marginTop: 2 }}>
+                      Burn: {formatCustomerMoney(mw.dailyPacing, mw.currency)}/day • {mw.isDeductedToday && mw.runwayDays === 0 ? 'Paid Today' : `${mw.runwayDays} Days Left`}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '14px 16px', borderRadius: 12, border: '1px solid var(--adm-border, #e2e8f0)' }}>
                 <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', textTransform: 'uppercase', fontWeight: 800 }}>Target Geography</div>

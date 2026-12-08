@@ -14,6 +14,11 @@ import {
 } from 'lucide-react';
 import crmApi from '../services/crmApi';
 import { formatIndianDateTime, resolveCustomerIdentity } from './OperationalDesksViews';
+import {
+  getCustomerWalletState,
+  isCustomerPaid,
+  isCustomerProfileComplete,
+} from './customerMetrics';
 import { synthesizeMasterTransactions } from './MasterTransactionLogsDesk';
 import SalesRegisterCustomerModal from './SalesRegisterCustomerModal';
 import SalesCustomerRemarkModal, {
@@ -336,27 +341,17 @@ export default function AllDesksOverviewDashboard({
       const regKey = getIstDateKey(c.registeredAtRaw || c.registered_at || c.registeredAt);
       if (regKey === todayIst) todaySignups++;
 
-      const isComplete =
-        c.profileStatus === 'complete' ||
-        c.profile_status === 'complete' ||
-        Number(c.kycPercent || 0) >= 100 ||
-        c.verified === true;
-      if (!isComplete) incompleteProfiles++;
+      if (!isCustomerProfileComplete(c)) incompleteProfiles++;
 
-      const cashBal = Number(c.balance ?? c.walletBalance ?? 0);
-      const promoBal = Number(c.promoBalance || 0);
-      const spendable = Number(c.spendableBalance ?? cashBal + promoBal);
-      const pacing = Number(c.dailyPacing || c.dailyAdSpend || 300);
-      const isPaidToday = Boolean(c.isDeductedToday);
+      const w = getCustomerWalletState(c);
+      totalWalletReserves += w.cashBalance;
+      totalPromoReserves += w.promoBalance;
 
-      totalWalletReserves += cashBal;
-      totalPromoReserves += promoBal;
-
-      if (c.paymentStatus === 'paid' || spendable > 0 || Number(c.amountPaid || 0) > 0) {
+      if (isCustomerPaid(c)) {
         paidClients++;
       }
 
-      if (isPaidToday || spendable >= pacing) {
+      if (w.isFundedToday) {
         fundedClients++;
       } else {
         lowBalanceClients++;

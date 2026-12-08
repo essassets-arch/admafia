@@ -103,6 +103,7 @@ canvas {
 .desk-table-card:has(.am-smart-table-wrap, .am-tabulator-native-shell),
 .appr-table-card:has(.am-smart-table-wrap, .am-tabulator-native-shell),
 .tx-table-card:has(.am-smart-table-wrap, .am-tabulator-native-shell),
+.leads-table-card:has(.am-smart-table-wrap, .am-tabulator-native-shell),
 .wallet-table-card:has(.am-smart-table-wrap, .am-tabulator-native-shell),
 .proper-list-view-card:has(.am-smart-table-wrap, .am-tabulator-native-shell),
 .wallet-table-responsive-wrapper:has(.am-smart-table-wrap, .am-tabulator-native-shell) {
@@ -128,6 +129,7 @@ canvas {
 .desk-table-card,
 .appr-table-card,
 .tx-table-card,
+.leads-table-card,
 .cp-table-card {
   width: 100%;
   max-width: 100%;

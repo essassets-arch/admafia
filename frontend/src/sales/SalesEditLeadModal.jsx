@@ -455,12 +455,10 @@ export default function SalesEditLeadModal({
 
           {/* Footer Buttons */}
           <div
+            className="leads-modal-footer"
             style={{
-              display: 'flex',
-              justifyContent: 'flex-end',
-              alignItems: 'center',
-              gap: 10,
-              paddingTop: 10,
+              marginTop: 4,
+              paddingTop: 12,
               borderTop: '1px solid var(--adm-border, #e2e8f0)',
             }}
           >

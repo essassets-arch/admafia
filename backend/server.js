@@ -295,6 +295,10 @@ function mapCustomerRow(row, passwordPlain = '•••••••••••�
   const dailyPacing = Number(row.daily_pacing ?? 300);
   const amountPaid = Number(row.amount_paid ?? 0);
   const evalProf = evaluateCustomerProfileCompletion(row);
+  const resolvedPaymentStatus =
+    String(row.payment_status || '').toLowerCase() === 'paid' || amountPaid > 0 || balance > 0
+      ? 'paid'
+      : 'pending';
   return {
     id: row.id,
     username: cleanUsername,
@@ -324,8 +328,8 @@ function mapCustomerRow(row, passwordPlain = '•••••••••••�
     status: row.status || 'active',
     profileStatus: evalProf.profileStatus,
     profile_status: evalProf.profileStatus,
-    paymentStatus: row.payment_status || (balance > 0 ? 'paid' : 'pending'),
-    payment_status: row.payment_status || (balance > 0 ? 'paid' : 'pending'),
+    paymentStatus: resolvedPaymentStatus,
+    payment_status: resolvedPaymentStatus,
     kycPercent: evalProf.kycPercent,
     missingProfileFields: evalProf.missingFields,
     verified: evalProf.isComplete,

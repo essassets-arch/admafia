@@ -51,13 +51,37 @@ const num = (v, d = 0) => (v === undefined || v === null || Number.isNaN(Number(
 // ---------------------------------------------------------------------------
 // Customers (vw_sales_customer_accounts equivalent)
 // ---------------------------------------------------------------------------
-export function buildCustomerViewRow(c, w, leadCount = 0, heldLeadCount = 0) {
+function isSettledRealPaymentRecord(p) {
+  if (!p) return false;
+  const id = String(p._id || '');
+  const ref = String(p.referenceUtr || '');
+  if (id.startsWith('tx_reg_') || ref.startsWith('PAY-REG-')) return false;
+  const s = String(p.status || '').toLowerCase();
+  const isSettled =
+    s === 'paid' ||
+    s === 'verified' ||
+    s.includes('verified') ||
+    s.includes('✓') ||
+    s === 'settled' ||
+    s === 'success' ||
+    s === 'captured';
+  if (!isSettled) return false;
+  const txType = String(p.txType || '').toLowerCase();
+  const notes = String(p.notes || '').toLowerCase();
+  if (txType === 'refund' || txType === 'promo' || notes.includes('promo') || ref.toLowerCase().startsWith('promo-')) {
+    return false;
+  }
+  return num(p.amount, 0) > 0;
+}
+
+export function buildCustomerViewRow(c, w, leadCount = 0, heldLeadCount = 0, paidRecordsTotal = 0) {
   if (!c) return null;
   const currency = w?.currency || c.currency || 'INR';
   const dailyPacing = num(w?.dailyAdSpend, currency === 'INR' ? 300 : 10);
   const balance = num(w?.availableBalance, 0);
   const promoBalance = getActivePromoBalance(w);
   const spendableBalance = balance + promoBalance;
+  const amountPaid = Math.max(num(w?.totalLifetimePaid, 0), num(paidRecordsTotal, 0));
   return {
     id: c._id,
     username: c.username,
@@ -99,7 +123,7 @@ export function buildCustomerViewRow(c, w, leadCount = 0, heldLeadCount = 0) {
     promo_total_used: num(w?.promoTotalUsed, 0),
     spendable_balance: spendableBalance,
     daily_pacing: dailyPacing,
-    amount_paid: num(w?.totalLifetimePaid, 0),
+    amount_paid: amountPaid,
     total_ad_spent: num(w?.totalAdSpent, 0),
     ad_campaign_active: Boolean(w?.adCampaignActive),
     active_days: joinList(w?.activeDays),
@@ -131,7 +155,7 @@ async function buildViewRowsFor(customers, loadAll = false) {
   if (customers.length === 0) return [];
   const ids = customers.map((c) => c._id);
   const idFilter = loadAll ? {} : { customerId: { $in: ids } };
-  const [wallets, leadCounts] = await Promise.all([
+  const [wallets, leadCounts, paymentDocs] = await Promise.all([
     Wallet.find(idFilter).lean(),
     Lead.aggregate([
       ...(loadAll ? [] : [{ $match: { customerId: { $in: ids } } }]),
@@ -147,17 +171,25 @@ async function buildViewRowsFor(customers, loadAll = false) {
         },
       },
     ]),
+    PaymentRecord.find(idFilter).select('_id customerId amount status txType notes referenceUtr').lean(),
   ]);
   const walletByCust = new Map(wallets.map((w) => [String(w.customerId), w]));
   const leadCountByCust = new Map(leadCounts.map((l) => [String(l._id), l.deliveredCount || 0]));
   const heldCountByCust = new Map(leadCounts.map((l) => [String(l._id), l.heldCount || 0]));
+  const paidSumByCust = new Map();
+  for (const p of paymentDocs) {
+    if (!p?.customerId || !isSettledRealPaymentRecord(p)) continue;
+    const pcid = String(p.customerId);
+    paidSumByCust.set(pcid, (paidSumByCust.get(pcid) || 0) + num(p.amount, 0));
+  }
   return customers.map((c) => {
     const cid = String(c._id);
     return buildCustomerViewRow(
       c,
       walletByCust.get(cid),
       leadCountByCust.get(cid) || 0,
-      heldCountByCust.get(cid) || 0
+      heldCountByCust.get(cid) || 0,
+      paidSumByCust.get(cid) || 0
     );
   });
 }
@@ -167,12 +199,14 @@ export async function getCustomerViewRowById(customerId, { session } = {}) {
   if (!customerId) return null;
   const c = await Customer.findById(String(customerId)).session(session || null).lean();
   if (!c) return null;
-  const [w, deliveredCount, heldCount] = await Promise.all([
+  const [w, deliveredCount, heldCount, payDocs] = await Promise.all([
     Wallet.findOne({ customerId: c._id }).session(session || null).lean(),
     Lead.countDocuments({ customerId: c._id, deliveryStatus: { $ne: 'held' } }).session(session || null),
     Lead.countDocuments({ customerId: c._id, deliveryStatus: 'held' }).session(session || null),
+    PaymentRecord.find({ customerId: c._id }).select('_id customerId amount status txType notes referenceUtr').session(session || null).lean(),
   ]);
-  return buildCustomerViewRow(c, w, deliveredCount, heldCount);
+  const paidTotal = payDocs.reduce((acc, p) => (isSettledRealPaymentRecord(p) ? acc + num(p.amount, 0) : acc), 0);
+  return buildCustomerViewRow(c, w, deliveredCount, heldCount, paidTotal);
 }
 
 /** Customer filter for `id = $1 OR phone = $2 OR LOWER(username) = LOWER($1)` lookups. */
@@ -498,13 +532,20 @@ export async function loadSalesStateRows() {
       leadCountByCust.set(lcid, (leadCountByCust.get(lcid) || 0) + 1);
     }
   }
+  const paidSumByCust = new Map();
+  for (const p of payments) {
+    if (!p?.customerId || !isSettledRealPaymentRecord(p)) continue;
+    const pcid = String(p.customerId);
+    paidSumByCust.set(pcid, (paidSumByCust.get(pcid) || 0) + num(p.amount, 0));
+  }
   const custViewRows = customers.map((c) => {
     const cid = String(c._id);
     return buildCustomerViewRow(
       c,
       walletByCust.get(cid),
       leadCountByCust.get(cid) || 0,
-      heldCountByCust.get(cid) || 0
+      heldCountByCust.get(cid) || 0,
+      paidSumByCust.get(cid) || 0
     );
   });
   const custById = new Map(customers.map((c) => [String(c._id), c]));

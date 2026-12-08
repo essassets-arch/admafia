@@ -47,6 +47,10 @@ import {
 } from './OperationalDesksViews';
 import crmApi from '../services/crmApi';
 import adminAuthApi from '../services/adminAuthApi';
+import {
+  getCustomerWalletState,
+  isCustomerApprovedMember,
+} from './customerMetrics';
 import './sales.css';
 
 // Storage keys for real-time sync
@@ -537,12 +541,18 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
       setIsMobileDrawerOpen(false);
     };
 
+    const handleLiveWalletSync = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      crmApi.syncStateFromPostgres({ force: true, noCache: true }).catch(() => {});
+    };
+
     window.addEventListener('growthline_postgres_synced', handlePostgresSynced);
     window.addEventListener('growthline_lead_added', handleLeadAdded);
     window.addEventListener('growthline_failed_tx_updated', updateFailedCount);
     window.addEventListener('growthline_customer_registered', handleNewRegistration);
     window.addEventListener('growthline_active_user_changed', handleActiveUserSync);
     window.addEventListener('growthline_payment_recorded', handleActiveUserSync);
+    window.addEventListener('admafia:live-wallet-update', handleLiveWalletSync);
     window.addEventListener('storage', handleStorageChange);
     window.addEventListener('hashchange', handleHashOrPopState);
     window.addEventListener('popstate', handleHashOrPopState);
@@ -554,32 +564,16 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
       window.removeEventListener('growthline_customer_registered', handleNewRegistration);
       window.removeEventListener('growthline_active_user_changed', handleActiveUserSync);
       window.removeEventListener('growthline_payment_recorded', handleActiveUserSync);
+      window.removeEventListener('admafia:live-wallet-update', handleLiveWalletSync);
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('hashchange', handleHashOrPopState);
       window.removeEventListener('popstate', handleHashOrPopState);
     };
   }, [applyResolvedRoute, updateFailedCount]);
 
-  // Dynamic Badge Calculations
-  const approvedMembersList = customers.filter((c) => {
-    const isPaymentDone =
-      c.paymentStatus === 'paid' ||
-      c.payment_status === 'paid' ||
-      Number(c.amountPaid || 0) > 0 ||
-      Number(c.spendableBalance ?? c.balance ?? c.walletBalance ?? 0) > 0;
-    const isProfileDone =
-      c.profileStatus === 'complete' ||
-      c.profile_status === 'complete' ||
-      Number(c.kycPercent || c.kyc_percent || 0) >= 100;
-    return (isPaymentDone && isProfileDone) || c.verified === true;
-  });
-  const approvedMembersBadge = approvedMembersList.length;
-  const lowWalletsCount = customers.filter((c) => {
-    if (c.isDeductedToday) return false;
-    const spendable = Number(c.spendableBalance ?? c.balance ?? c.walletBalance ?? 0);
-    const pacing = Number(c.dailyPacing || c.dailyAdSpend || 300);
-    return spendable < pacing;
-  }).length;
+  // Dynamic Badge Calculations (100% synchronized with customerMetrics.js across all sub-tabs)
+  const approvedMembersBadge = customers.filter(isCustomerApprovedMember).length;
+  const lowWalletsCount = customers.filter((c) => getCustomerWalletState(c).walletTier === 'unfunded').length;
   const openTicketsCount = queries.filter((q) => q.status === 'open' || q.status === 'pending').length;
 
   return (
@@ -1023,6 +1017,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                     aria-selected={customersSubTab === 'approved'}
                     className={`sales-workspace-subtab subtab-emerald ${customersSubTab === 'approved' ? 'active' : ''}`}
                     onClick={() => navigateToDesk('customers', '#approved')}
+                    title="Active clients who passed both Gate 1 (Paid/Funded) and Gate 2 (100% Profile)"
                   >
                     <UserCheck size={15} />
                     <span>Active</span>
@@ -1034,11 +1029,16 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
                     aria-selected={customersSubTab === 'wallets'}
                     className={`sales-workspace-subtab ${customersSubTab === 'wallets' ? 'active' : ''}`}
                     onClick={() => navigateToDesk('customers', '#wallets')}
+                    title={
+                      lowWalletsCount > 0
+                        ? `${lowWalletsCount} client wallet(s) need top-up (<1 day balance & not paid today)`
+                        : 'All client wallets funded'
+                    }
                   >
                     <Wallet size={15} />
                     <span>Wallets</span>
                     <span className={`sales-workspace-subtab-badge ${lowWalletsCount > 0 ? 'badge-alert' : ''}`}>
-                      {lowWalletsCount > 0 ? `${lowWalletsCount} Low` : customers.length}
+                      {lowWalletsCount > 0 ? `${lowWalletsCount} Top-Up` : customers.length}
                     </span>
                   </button>
                 </div>
