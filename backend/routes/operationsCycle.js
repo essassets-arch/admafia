@@ -1483,7 +1483,7 @@ operationsCycleRouter.get(
               issue: isScheduledToday
                 ? 'Scheduled TODAY — Marketing has not requested a creative brief yet'
                 : `Funded client waiting ${formatDurationShort(waitMins)} for creative brief`,
-              actionHref: '/marketing/create-post-ideas',
+              actionHref: '/marketing/customer-marketing',
             });
           }
         }
@@ -1529,7 +1529,7 @@ operationsCycleRouter.get(
                 waitMinutes: waitMins,
                 waitFormatted: formatDurationShort(waitMins),
                 issue: `Graphics uploaded "${p.title}" ${formatDurationShort(waitMins)} ago — awaiting Marketing approval`,
-                actionHref: '/marketing/verify-posts',
+                actionHref: '/marketing/customer-marketing',
               });
             }
           }

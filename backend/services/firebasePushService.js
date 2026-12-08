@@ -400,7 +400,7 @@ export async function dispatchOutboxNotification(event) {
         type: 'ARTWORK_UPLOADED',
         title: '🎨 Creative Uploaded for Review',
         body: `Graphics uploaded creative revision #${p.revision_number || 1} for post ${event.aggregateId}.`,
-        deepLink: '/marketing/verify-posts',
+        deepLink: '/marketing/customer-marketing',
         metadata: { postId: event.aggregateId },
       });
       break;

@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  ShieldCheck,
   Rocket,
   Users,
   Power,
@@ -11,9 +10,6 @@ import {
 } from 'lucide-react';
 import MarketingCustomersDesk from './MarketingCustomersDesk';
 import MarketingPostControlDesk from './MarketingPostControlDesk';
-import BuildIdeasDesk from './BuildIdeasDesk';
-import CreatePostIdeasDesk from './CreatePostIdeasDesk';
-import VerifyPostsDesk from './VerifyPostsDesk';
 import CustomerMarketingControlDesk from './CustomerMarketingControlDesk';
 import marketingApi from '../services/marketingApi';
 import adminAuthApi from '../services/adminAuthApi';
@@ -27,16 +23,12 @@ const DESK_TO_STUDIO = {
   customer_marketing: 'campaigns_hub',
   post_control: 'post_control_hub',
   customers: 'customers_hub',
-  verify_posts: 'content_studio',
-  create_posts: 'content_studio',
-  build_ideas: 'content_studio',
 };
 
 const DEFAULT_STUDIO_SUBTAB = {
   campaigns_hub: 'customer_marketing',
   post_control_hub: 'post_control',
   customers_hub: 'customers',
-  content_studio: 'verify_posts',
 };
 
 function normalizeMarketingDeskKey(rawKey) {
@@ -46,8 +38,6 @@ function normalizeMarketingDeskKey(rawKey) {
   if (k === 'campaigns_hub' || k === 'overview') return 'customer_marketing';
   if (k === 'post_control_hub' || k === 'start_stop_post' || k === 'post_toggle') return 'post_control';
   if (k === 'customers_hub' || k === 'clients' || k === 'all_customers') return 'customers';
-  if (k === 'content_studio') return 'verify_posts';
-  if (k === 'create_post_ideas' || k === 'create_post') return 'create_posts';
 
   if (Object.prototype.hasOwnProperty.call(DESK_TO_STUDIO, k)) {
     return k;
@@ -55,7 +45,7 @@ function normalizeMarketingDeskKey(rawKey) {
   return 'customer_marketing';
 }
 
-function isRemovedActiveScheduleUrl() {
+function isRemovedMarketingUrl() {
   try {
     const p = (window.location.pathname || '').toLowerCase();
     const h = (window.location.hash || '').toLowerCase();
@@ -63,7 +53,15 @@ function isRemovedActiveScheduleUrl() {
     return (
       combined.includes('active-schedule') ||
       combined.includes('active_schedule') ||
-      combined.includes('daily-schedule')
+      combined.includes('daily-schedule') ||
+      combined.includes('create-post') ||
+      combined.includes('create_posts') ||
+      combined.includes('verify-posts') ||
+      combined.includes('verify_posts') ||
+      combined.includes('build-ideas') ||
+      combined.includes('build_ideas') ||
+      combined.includes('content-studio') ||
+      combined.includes('content_studio')
     );
   } catch (e) {
     return false;
@@ -80,11 +78,6 @@ function resolveDeskFromUrl() {
       return 'post_control';
     }
     if (combined.includes('/marketing/customers') || combined.includes('#marketing/customers')) return 'customers';
-    if (combined.includes('build-ideas') || combined.includes('build_ideas')) return 'build_ideas';
-    if (combined.includes('create-post') || combined.includes('create_posts')) return 'create_posts';
-    if (combined.includes('verify-posts') || combined.includes('verify_posts') || combined.includes('content-studio') || combined.includes('content_studio')) {
-      return 'verify_posts';
-    }
     if (combined.includes('customer-marketing') || combined.includes('customer_marketing')) {
       return 'customer_marketing';
     }
@@ -102,25 +95,15 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
   };
 
   const [activeDesk, setActiveDesk] = useState(resolveDeskFromUrl);
-  const [lastSubTabByStudio, setLastSubTabByStudio] = useState(() => {
-    const initial = resolveDeskFromUrl();
-    const initialStudio = DESK_TO_STUDIO[initial] || 'campaigns_hub';
-    return {
-      ...DEFAULT_STUDIO_SUBTAB,
-      [initialStudio]: initial,
-    };
-  });
-  const [targetCustomerId, setTargetCustomerId] = useState(null);
-  const [targetIdeaId, setTargetIdeaId] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [summary, setSummary] = useState(null);
 
   const activeStudio = DESK_TO_STUDIO[activeDesk] || 'campaigns_hub';
 
-  // Redirect removed /marketing/active-schedule URLs & sync hash/popstate
+  // Redirect removed marketing URLs & sync hash/popstate
   useEffect(() => {
     const canonicalizeRemovedUrl = () => {
-      if (isRemovedActiveScheduleUrl()) {
+      if (isRemovedMarketingUrl()) {
         try {
           window.history.replaceState({}, '', '/marketing/customer-marketing');
         } catch (e) {}
@@ -129,10 +112,7 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
     canonicalizeRemovedUrl();
     const handleUrlChange = () => {
       canonicalizeRemovedUrl();
-      const nextDesk = resolveDeskFromUrl();
-      const nextStudio = DESK_TO_STUDIO[nextDesk] || 'campaigns_hub';
-      setActiveDesk(nextDesk);
-      setLastSubTabByStudio((prev) => ({ ...prev, [nextStudio]: nextDesk }));
+      setActiveDesk(resolveDeskFromUrl());
     };
     window.addEventListener('popstate', handleUrlChange);
     window.addEventListener('hashchange', handleUrlChange);
@@ -163,21 +143,13 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
     return () => clearInterval(interval);
   }, [loadSummary]);
 
-  const navigateToDesk = (deskOrStudioKey, customerId = null, ideaId = null) => {
+  const navigateToDesk = (deskOrStudioKey) => {
     const raw = String(deskOrStudioKey || '').trim().toLowerCase().replace(/-/g, '_');
-    let nextDesk;
+    const nextDesk = Object.prototype.hasOwnProperty.call(DEFAULT_STUDIO_SUBTAB, raw)
+      ? DEFAULT_STUDIO_SUBTAB[raw]
+      : normalizeMarketingDeskKey(raw);
 
-    if (Object.prototype.hasOwnProperty.call(DEFAULT_STUDIO_SUBTAB, raw)) {
-      nextDesk = lastSubTabByStudio[raw] || DEFAULT_STUDIO_SUBTAB[raw];
-    } else {
-      nextDesk = normalizeMarketingDeskKey(raw);
-    }
-
-    const nextStudio = DESK_TO_STUDIO[nextDesk] || 'campaigns_hub';
     setActiveDesk(nextDesk);
-    setLastSubTabByStudio((prev) => ({ ...prev, [nextStudio]: nextDesk }));
-    setTargetCustomerId(customerId);
-    setTargetIdeaId(ideaId);
     setMobileMenuOpen(false);
 
     let targetPath = '/marketing/customer-marketing';
@@ -189,15 +161,6 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
     } else if (nextDesk === 'customers') {
       targetPath = '/marketing/customers';
       targetHash = '#marketing/customers';
-    } else if (nextDesk === 'build_ideas') {
-      targetPath = '/marketing/build-ideas';
-      targetHash = '#marketing/build-ideas';
-    } else if (nextDesk === 'create_posts') {
-      targetPath = '/marketing/create-post-ideas';
-      targetHash = '#marketing/create-post-ideas';
-    } else if (nextDesk === 'verify_posts') {
-      targetPath = '/marketing/verify-posts';
-      targetHash = '#marketing/verify-posts';
     }
 
     try {
@@ -228,32 +191,9 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
       icon: Users,
       badge: summary?.allCustomersCount || null,
     },
-    {
-      id: 'content_studio',
-      label: 'Content & Posts',
-      icon: ShieldCheck,
-      badge: summary?.pendingVerificationPosts || null,
-      urgent: (summary?.pendingVerificationPosts || 0) > 0,
-    },
   ];
 
-  const studioSubTabs = {
-    campaigns_hub: [],
-    post_control_hub: [],
-    customers_hub: [],
-    content_studio: [
-      {
-        id: 'verify_posts',
-        label: 'Verify Posts',
-        badge: summary?.pendingVerificationPosts || 0,
-      },
-      { id: 'create_posts', label: 'Create Post' },
-      { id: 'build_ideas', label: 'Idea Bank' },
-    ],
-  };
-
-  const activeSubTabs = studioSubTabs[activeStudio] || [];
-  const activeNavLabel = navItems.find((n) => n.id === activeStudio)?.label || 'Customers & Pacing Control';
+  const activeNavLabel = navItems.find((n) => n.id === activeStudio)?.label || 'Campaign Controls';
 
   return (
     <div className="marketing-layout-root adm-theme-scope" data-admin-theme={theme}>
@@ -388,30 +328,6 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
 
         {/* Dynamic Page Views */}
         <main className="marketing-page-container">
-          {activeSubTabs.length > 0 && (
-            <div className="mkt-studio-subnav" role="tablist" aria-label={`${activeNavLabel} Views`}>
-              {activeSubTabs.map((tab) => {
-                const isTabActive = activeDesk === tab.id;
-                const showTabBadge = typeof tab.badge === 'number' && tab.badge > 0;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isTabActive}
-                    className={`mkt-studio-tab ${isTabActive ? 'active' : ''}`}
-                    onClick={() => navigateToDesk(tab.id)}
-                  >
-                    <span>{tab.label}</span>
-                    {showTabBadge && (
-                      <span className="mkt-studio-tab-badge">{tab.badge}</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
           {activeDesk === 'customer_marketing' && (
             <CustomerMarketingControlDesk onNavigateToDesk={navigateToDesk} />
           )}
@@ -422,25 +338,6 @@ export default function MarketingLayout({ onSignOut, onBackToWebsite }) {
 
           {activeDesk === 'customers' && (
             <MarketingCustomersDesk onNavigateToDesk={navigateToDesk} />
-          )}
-
-          {activeDesk === 'verify_posts' && (
-            <VerifyPostsDesk onNavigateToDesk={navigateToDesk} />
-          )}
-
-          {activeDesk === 'create_posts' && (
-            <CreatePostIdeasDesk
-              initialCustomerId={targetCustomerId}
-              initialIdeaId={targetIdeaId}
-              onNavigateToDesk={navigateToDesk}
-            />
-          )}
-
-          {activeDesk === 'build_ideas' && (
-            <BuildIdeasDesk
-              initialCustomerId={targetCustomerId}
-              onNavigateToDesk={navigateToDesk}
-            />
           )}
         </main>
       </div>
