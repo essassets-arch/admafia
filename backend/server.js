@@ -1123,9 +1123,11 @@ app.get('/api/state', requireStaff(), async (req, res) => {
   try {
     // MongoDB: all collections loaded & converted to the legacy row shape (see repositories/salesViewRepo.js)
     const state = await loadSalesStateRows();
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
 
     res.json({
       ok: true,
+      syncedAt: new Date().toISOString(),
       customers: state.customers.map((r) => mapCustomerRow(r)),
       leads: state.leads.map(mapLeadRow),
       payments: state.payments.map(mapPaymentRecordRow),

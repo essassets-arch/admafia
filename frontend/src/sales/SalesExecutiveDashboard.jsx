@@ -379,6 +379,16 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
   const [customers, setCustomersState] = useState(loadStoredCustomers);
   const [verifications, setVerificationsState] = useState(loadStoredVerifications);
   const [invoices, setInvoices] = useState(INITIAL_INVOICES);
+  const [leads, setLeads] = useState(() => {
+    try {
+      const raw = localStorage.getItem('growthline_all_leads');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (_) {}
+    return [];
+  });
   const [allTransactions, setAllTransactions] = useState(() => {
     try {
       const raw = localStorage.getItem('growthline_all_transactions');
@@ -435,7 +445,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
 
   // Real-time backend synchronization
   useEffect(() => {
-    crmApi.syncStateFromPostgres().then((state) => {
+    crmApi.syncStateFromPostgres({ force: true, noCache: true }).then((state) => {
       if (state) {
         if (Array.isArray(state.customers)) {
           const sanitized = state.customers.filter((c) => !isTestUser(c)).map(sanitizeCustomer);
@@ -451,6 +461,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
             localStorage.setItem(STORAGE_VERIFICATIONS, JSON.stringify(sanitizedV));
           } catch (_) {}
         }
+        if (Array.isArray(state.leads)) setLeads(state.leads);
         if (Array.isArray(state.payments)) setInvoices(state.payments);
         if (Array.isArray(state.queries)) setQueries(state.queries);
         if (Array.isArray(state.failedTransactions)) setFailedTxCount(state.failedTransactions.length);
@@ -469,8 +480,13 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
     const handlePostgresSynced = (e) => {
       const state = e?.detail;
       if (state) {
-        if (Array.isArray(state.customers)) setCustomersState(state.customers.filter((c) => !isTestUser(c)));
-        if (Array.isArray(state.verifications)) setVerificationsState(state.verifications.filter((v) => !isTestUser(v)));
+        if (Array.isArray(state.customers)) {
+          setCustomersState(state.customers.filter((c) => !isTestUser(c)).map(sanitizeCustomer));
+        }
+        if (Array.isArray(state.verifications)) {
+          setVerificationsState(state.verifications.filter((v) => !isTestUser(v)).map(sanitizeVerification));
+        }
+        if (Array.isArray(state.leads)) setLeads(state.leads);
         if (Array.isArray(state.payments)) setInvoices(state.payments);
         if (Array.isArray(state.queries)) setQueries(state.queries);
         if (Array.isArray(state.failedTransactions)) setFailedTxCount(state.failedTransactions.length);
@@ -480,6 +496,13 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
           );
           setAllTransactions(clean);
         }
+      }
+    };
+
+    const handleLeadAdded = (e) => {
+      const newLead = e?.detail;
+      if (newLead && newLead.id) {
+        setLeads((prev) => [newLead, ...prev.filter((l) => l.id !== newLead.id)]);
       }
     };
 
@@ -515,6 +538,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
     };
 
     window.addEventListener('growthline_postgres_synced', handlePostgresSynced);
+    window.addEventListener('growthline_lead_added', handleLeadAdded);
     window.addEventListener('growthline_failed_tx_updated', updateFailedCount);
     window.addEventListener('growthline_customer_registered', handleNewRegistration);
     window.addEventListener('growthline_active_user_changed', handleActiveUserSync);
@@ -525,6 +549,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
 
     return () => {
       window.removeEventListener('growthline_postgres_synced', handlePostgresSynced);
+      window.removeEventListener('growthline_lead_added', handleLeadAdded);
       window.removeEventListener('growthline_failed_tx_updated', updateFailedCount);
       window.removeEventListener('growthline_customer_registered', handleNewRegistration);
       window.removeEventListener('growthline_active_user_changed', handleActiveUserSync);
@@ -541,7 +566,7 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
       c.paymentStatus === 'paid' ||
       c.payment_status === 'paid' ||
       Number(c.amountPaid || 0) > 0 ||
-      Number(c.balance || c.walletBalance || 0) > 0;
+      Number(c.spendableBalance ?? c.balance ?? c.walletBalance ?? 0) > 0;
     const isProfileDone =
       c.profileStatus === 'complete' ||
       c.profile_status === 'complete' ||
@@ -549,10 +574,13 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
     return (isPaymentDone && isProfileDone) || c.verified === true;
   });
   const approvedMembersBadge = approvedMembersList.length;
-  const lowWalletsCount = customers.filter(
-    (c) => (c.balance || 0) < 1000 || (c.runwayDays || 0) <= 2
-  ).length;
-  const openTicketsCount = queries.filter((q) => q.status === 'open').length;
+  const lowWalletsCount = customers.filter((c) => {
+    if (c.isDeductedToday) return false;
+    const spendable = Number(c.spendableBalance ?? c.balance ?? c.walletBalance ?? 0);
+    const pacing = Number(c.dailyPacing || c.dailyAdSpend || 300);
+    return spendable < pacing;
+  }).length;
+  const openTicketsCount = queries.filter((q) => q.status === 'open' || q.status === 'pending').length;
 
   return (
     <div className="sales-app-root sales-app-shell adm-theme-scope" data-admin-theme={theme} data-desk={getDeskFromUrl()}>
@@ -950,10 +978,14 @@ export default function SalesExecutiveDashboard({ onSignOut, onBackToWebsite }) 
             <AllDesksOverviewDashboard
               customers={customers}
               setCustomers={setCustomers}
+              leads={leads}
+              setLeads={setLeads}
               verifications={verifications}
               setVerifications={setVerifications}
               invoices={invoices}
               setInvoices={setInvoices}
+              allTransactions={allTransactions}
+              failedTxCount={failedTxCount}
               queries={queries}
               setQueries={setQueries}
               navigateToDesk={navigateToDesk}

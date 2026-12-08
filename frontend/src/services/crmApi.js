@@ -134,10 +134,10 @@ export const crmApi = {
    * - Customer: fetches tenant-isolated /api/me/workspace (never exposes other tenants)
    * - Anonymous visitor: no-op (zero payload / zero DB scan)
    */
-  async syncStateFromPostgres() {
+  async syncStateFromPostgres({ force = false, noCache = false } = {}) {
     if (typeof window === 'undefined') return null;
     try {
-      const adminTok = localStorage.getItem(ADMIN_TOKEN_KEY) || '';
+      const adminTok = adminAuthApi.getToken() || localStorage.getItem(ADMIN_TOKEN_KEY) || '';
       const custTok = localStorage.getItem(CUSTOMER_TOKEN_KEY) || '';
       const p = (window.location.pathname || '').toLowerCase();
       const h = (window.location.hash || '').toLowerCase();
@@ -170,6 +170,8 @@ export const crmApi = {
 
       // Staff full operational state sync
       const fresh = await apiRequest('/state', {
+        force,
+        noCache,
         headers: adminTok ? { Authorization: `Bearer ${adminTok}` } : {},
       });
 

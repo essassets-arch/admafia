@@ -485,28 +485,35 @@ export async function loadSalesStateRows() {
     WalletTransaction.find({}).sort({ createdAt: -1 }).lean(),
   ]);
 
-  const walletByCust = new Map(wallets.map((w) => [w.customerId, w]));
+  const walletByCust = new Map(wallets.map((w) => [String(w.customerId), w]));
   // Compute delivered & held lead counts directly from already-loaded leads (saves extra Lead.aggregate scan)
   const leadCountByCust = new Map();
   const heldCountByCust = new Map();
   for (const l of leads) {
     if (!l.customerId) continue;
+    const lcid = String(l.customerId);
     if (l.deliveryStatus === 'held') {
-      heldCountByCust.set(l.customerId, (heldCountByCust.get(l.customerId) || 0) + 1);
+      heldCountByCust.set(lcid, (heldCountByCust.get(lcid) || 0) + 1);
     } else {
-      leadCountByCust.set(l.customerId, (leadCountByCust.get(l.customerId) || 0) + 1);
+      leadCountByCust.set(lcid, (leadCountByCust.get(lcid) || 0) + 1);
     }
   }
-  const custViewRows = customers.map((c) =>
-    buildCustomerViewRow(c, walletByCust.get(c._id), leadCountByCust.get(c._id) || 0, heldCountByCust.get(c._id) || 0)
-  );
-  const custById = new Map(customers.map((c) => [c._id, c]));
+  const custViewRows = customers.map((c) => {
+    const cid = String(c._id);
+    return buildCustomerViewRow(
+      c,
+      walletByCust.get(cid),
+      leadCountByCust.get(cid) || 0,
+      heldCountByCust.get(cid) || 0
+    );
+  });
+  const custById = new Map(customers.map((c) => [String(c._id), c]));
   const match = makeCustomerMatcher(customers);
 
   const paymentRows = payments.map((p) => paymentToRow(p, match(p.customerId, p.phone)));
   const verificationRows = pendingVerifs.map((pv) => pendingVerificationToRow(pv, match(pv.customerId, pv.phone)));
-  const queryRows = queries.map((q) => supportQueryToRow(q, custById.get(q.customerId)));
-  const taskRows = tasks.map((t) => salesTaskToRow(t, custById.get(t.customerId)));
+  const queryRows = queries.map((q) => supportQueryToRow(q, custById.get(String(q.customerId))));
+  const taskRows = tasks.map((t) => salesTaskToRow(t, custById.get(String(t.customerId))));
 
   // Derive group memberships & master-lead counts in memory from already-loaded docs (saves 3 extra aggregate scans)
   const memberSets = new Map();
