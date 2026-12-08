@@ -7,10 +7,8 @@ import {
   Clock,
   RotateCcw,
   Search,
-  Filter,
   Download,
   RefreshCw,
-  ExternalLink,
   Eye,
   Phone,
   MessageSquare,
@@ -19,16 +17,15 @@ import {
   Copy,
   Check,
   X,
-  FileSpreadsheet,
-  ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+  Zap,
   ShieldCheck,
-  Building2,
-  User,
-  Wallet,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import crmApi from '../services/crmApi';
 import { SmartTable } from '../components/SmartTabulator';
+import CleanSlideDrawer from '../components/CleanSlideDrawer';
 import { resolveCustomerIdentity, formatIndianDateTime } from './OperationalDesksViews';
 
 const formatINR = (val) =>
@@ -38,16 +35,17 @@ const formatINR = (val) =>
     maximumFractionDigits: 0,
   }).format(val || 0);
 
+const MOBILE_PAGE_SIZE = 15;
+
 export function synthesizeMasterTransactions(txList = [], custList = [], invList = []) {
   const seenRefs = new Set();
   const seenIds = new Set();
   const list = [];
 
-  // 1. Authoritative real transactions from PostgreSQL backend
+  // 1. Authoritative real transactions from MongoDB backend
   if (Array.isArray(txList)) {
     for (const t of txList) {
       if (!t) continue;
-      // Filter out any legacy synthetic or fake mock transactions
       if (String(t.id).startsWith('tx_reg_') || String(t.ref).startsWith('PAY-REG-')) continue;
       const key = t.ref || t.id;
       if (key && !seenRefs.has(key)) {
@@ -58,7 +56,7 @@ export function synthesizeMasterTransactions(txList = [], custList = [], invList
     }
   }
 
-  // 2. Desk 5 payment records / tax invoices (if not already represented in transactions)
+  // 2. Payment records / tax invoices (if not already represented in transactions)
   if (Array.isArray(invList) && invList.length > 0) {
     for (const inv of invList) {
       if (!inv) continue;
@@ -66,11 +64,19 @@ export function synthesizeMasterTransactions(txList = [], custList = [], invList
       if (ref && !seenRefs.has(ref) && !seenIds.has(inv.id)) {
         seenRefs.add(ref);
         seenIds.add(inv.id);
-        const isPaid = (inv.status || '').toLowerCase() === 'paid' || (inv.status || '').toLowerCase() === 'verified';
+        const isPaid =
+          (inv.status || '').toLowerCase() === 'paid' ||
+          (inv.status || '').toLowerCase() === 'verified';
         list.push({
           id: inv.id,
-          ref: ref,
-          receiptNo: inv.receiptNumber || inv.receiptNo || inv.receipt_number || inv.invoiceNumber || inv.invoice_number || (inv.id ? `REC-${String(inv.id).slice(-4)}` : 'REC-1001'),
+          ref,
+          receiptNo:
+            inv.receiptNumber ||
+            inv.receiptNo ||
+            inv.receipt_number ||
+            inv.invoiceNumber ||
+            inv.invoice_number ||
+            (inv.id ? `REC-${String(inv.id).slice(-4)}` : 'REC-1001'),
           receiptNumber: inv.receiptNumber || inv.receiptNo || inv.receipt_number || 'REC-1001',
           customerId: inv.customerId || inv.customer_id,
           company: inv.company || inv.companyName || 'Client Account',
@@ -87,13 +93,19 @@ export function synthesizeMasterTransactions(txList = [], custList = [], invList
           gstAmount: Number(inv.gstAmount || 0),
           totalAmount: Number(inv.totalAmount || inv.amount || 0),
           balanceAfter: null,
-          status: isPaid ? 'verified' : (inv.status || 'verified'),
-          statusBadge: isPaid ? 'Settled ✓' : (inv.status || 'Settled ✓'),
+          status: isPaid ? 'verified' : inv.status || 'verified',
+          statusBadge: isPaid ? 'Settled ✓' : inv.status || 'Settled ✓',
           rawStatus: inv.status || 'paid',
           type: inv.type || 'topup',
-          typeLabel: inv.typeLabel || (inv.type === 'registration' ? 'Registration Package' : 'Marketing Ad Wallet Top-Up'),
+          typeLabel:
+            inv.typeLabel ||
+            (inv.type === 'registration' ? 'Registration Package' : 'Marketing Ad Wallet Top-Up'),
           paymentMode: inv.paymentMode || inv.mode || 'Razorpay Gateway',
-          date: inv.date || (inv.paidAtRaw ? new Date(inv.paidAtRaw).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })),
+          date:
+            inv.date ||
+            (inv.paidAtRaw
+              ? new Date(inv.paidAtRaw).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
+              : new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })),
           createdAt: inv.paidAtRaw || inv.created_at || new Date(),
           description: inv.notes || 'Customer Marketing Ad Wallet Top-Up',
           failureReason: null,
@@ -106,6 +118,72 @@ export function synthesizeMasterTransactions(txList = [], custList = [], invList
   return list;
 }
 
+function classifyTransaction(tx) {
+  const isDebit =
+    tx.type === 'daily_burn' ||
+    (tx.typeLabel && tx.typeLabel.toLowerCase().includes('debit')) ||
+    (tx.description && tx.description.toLowerCase().includes('auto-debit'));
+  const s = (tx.status || '').toLowerCase();
+  const isVerified = (s === 'verified' || s === 'paid' || s === 'settled') && !isDebit;
+  const isFailed = s === 'failed';
+  const isPending = s === 'pending';
+  const isRefunded = s === 'refunded';
+  const tone = isDebit
+    ? 'debit'
+    : isVerified
+      ? 'verified'
+      : isFailed
+        ? 'failed'
+        : isPending
+          ? 'pending'
+          : isRefunded
+            ? 'refunded'
+            : 'neutral';
+  return { isDebit, isVerified, isFailed, isPending, isRefunded, tone };
+}
+
+function renderStatusBadge(tx) {
+  const { isDebit, isVerified, isFailed, isPending } = classifyTransaction(tx);
+  if (isDebit) {
+    return (
+      <span className="tx-status-pill is-debit">
+        <Zap size={12} />
+        <span>Auto-Debit</span>
+      </span>
+    );
+  }
+  if (isVerified) {
+    return (
+      <span className="tx-status-pill is-verified">
+        <CheckCircle2 size={12} />
+        <span>Verified</span>
+      </span>
+    );
+  }
+  if (isFailed) {
+    return (
+      <span className="tx-status-pill is-failed">
+        <AlertCircle size={12} />
+        <span>Failed</span>
+      </span>
+    );
+  }
+  if (isPending) {
+    return (
+      <span className="tx-status-pill is-pending">
+        <Clock size={12} />
+        <span>Pending</span>
+      </span>
+    );
+  }
+  return (
+    <span className="tx-status-pill is-refunded">
+      <RotateCcw size={12} />
+      <span>Refunded</span>
+    </span>
+  );
+}
+
 export default function MasterTransactionLogsDesk({
   customers = [],
   setCustomers,
@@ -113,28 +191,32 @@ export default function MasterTransactionLogsDesk({
   invoices = [],
   onRefresh,
 }) {
-  const [transactions, setTransactions] = useState(() => {
-    return synthesizeMasterTransactions(initialTx, customers, invoices);
-  });
-
+  const [transactions, setTransactions] = useState(() =>
+    synthesizeMasterTransactions(initialTx, customers, invoices)
+  );
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'verified' | 'debit' | 'failed' | 'pending' | 'refunded'
   const [methodFilter, setMethodFilter] = useState('all'); // 'all' | 'upi' | 'card' | 'debit' | 'bank'
   const [dateFilter, setDateFilter] = useState('all'); // 'all' | 'today' | '7days' | '30days'
+  const [mobilePage, setMobilePage] = useState(1);
   const [selectedTx, setSelectedTx] = useState(null);
   const [activeReceipt, setActiveReceipt] = useState(null);
   const [copyFeedback, setCopyFeedback] = useState(null);
 
   // Sync prop changes
   useEffect(() => {
-    setTransactions((prev) => {
-      const merged = synthesizeMasterTransactions(initialTx.length > 0 ? initialTx : prev, customers, invoices);
-      return merged;
-    });
+    setTransactions((prev) =>
+      synthesizeMasterTransactions(initialTx.length > 0 ? initialTx : prev, customers, invoices)
+    );
   }, [initialTx, customers, invoices]);
 
-  // Fetch latest transactions dynamically from PostgreSQL backend
+  // Reset mobile page when filters change
+  useEffect(() => {
+    setMobilePage(1);
+  }, [search, statusFilter, methodFilter, dateFilter]);
+
+  // Fetch latest transactions dynamically from backend
   const fetchTransactions = async (showToast = false) => {
     setLoading(true);
     try {
@@ -149,15 +231,14 @@ export default function MasterTransactionLogsDesk({
         Swal.fire({
           icon: 'success',
           title: 'Transactions Synchronized',
-          text: `Successfully synced ${clean.length} live transaction logs from database.`,
-          timer: 2000,
+          text: `Synced ${clean.length} live transaction logs from database.`,
+          timer: 1800,
           showConfirmButton: false,
         });
       }
     } catch (err) {
       console.warn('[MasterTransactionLogsDesk] Failed to load transactions:', err);
-      const fallback = synthesizeMasterTransactions(initialTx, customers, invoices);
-      setTransactions(fallback);
+      setTransactions(synthesizeMasterTransactions(initialTx, customers, invoices));
     } finally {
       setLoading(false);
     }
@@ -169,26 +250,26 @@ export default function MasterTransactionLogsDesk({
     const handleSynced = (e) => {
       const state = e?.detail;
       if (state && Array.isArray(state.allTransactions)) {
-        const clean = synthesizeMasterTransactions(state.allTransactions, customers, state.payments || invoices);
-        setTransactions(clean);
+        setTransactions(
+          synthesizeMasterTransactions(state.allTransactions, customers, state.payments || invoices)
+        );
       } else {
         fetchTransactions(false);
       }
     };
 
-    const handleWalletUpdated = () => fetchTransactions(false);
-    const handleFailedUpdated = () => fetchTransactions(false);
+    const handleRefreshEvent = () => fetchTransactions(false);
 
     window.addEventListener('growthline_postgres_synced', handleSynced);
-    window.addEventListener('growthline_wallet_transactions_updated', handleWalletUpdated);
-    window.addEventListener('growthline_payment_recorded', handleWalletUpdated);
-    window.addEventListener('growthline_failed_tx_updated', handleFailedUpdated);
+    window.addEventListener('growthline_wallet_transactions_updated', handleRefreshEvent);
+    window.addEventListener('growthline_payment_recorded', handleRefreshEvent);
+    window.addEventListener('growthline_failed_tx_updated', handleRefreshEvent);
 
     return () => {
       window.removeEventListener('growthline_postgres_synced', handleSynced);
-      window.removeEventListener('growthline_wallet_transactions_updated', handleWalletUpdated);
-      window.removeEventListener('growthline_payment_recorded', handleWalletUpdated);
-      window.removeEventListener('growthline_failed_tx_updated', handleFailedUpdated);
+      window.removeEventListener('growthline_wallet_transactions_updated', handleRefreshEvent);
+      window.removeEventListener('growthline_payment_recorded', handleRefreshEvent);
+      window.removeEventListener('growthline_failed_tx_updated', handleRefreshEvent);
     };
   }, []);
 
@@ -198,9 +279,8 @@ export default function MasterTransactionLogsDesk({
     const now = new Date();
 
     return transactions.filter((tx) => {
-      const isDebit = tx.type === 'daily_burn' || (tx.typeLabel && tx.typeLabel.toLowerCase().includes('debit')) || (tx.description && tx.description.toLowerCase().includes('auto-debit'));
+      const { isDebit } = classifyTransaction(tx);
 
-      // 1. Status Filter
       if (statusFilter !== 'all') {
         const s = (tx.status || '').toLowerCase();
         if (statusFilter === 'verified') {
@@ -216,28 +296,34 @@ export default function MasterTransactionLogsDesk({
         }
       }
 
-      // 2. Payment Method Filter
       if (methodFilter !== 'all') {
         const m = (tx.paymentMode || tx.method || '').toLowerCase();
         if (methodFilter === 'upi' && !m.includes('upi') && !m.includes('gpay')) return false;
         if (methodFilter === 'card' && !m.includes('card')) return false;
-        if (methodFilter === 'debit' && !m.includes('debit') && !m.includes('daily') && !isDebit) return false;
-        if (methodFilter === 'bank' && !m.includes('bank') && !m.includes('transfer') && !m.includes('utr') && !m.includes('sales')) return false;
+        if (methodFilter === 'debit' && !m.includes('debit') && !m.includes('daily') && !isDebit) {
+          return false;
+        }
+        if (
+          methodFilter === 'bank' &&
+          !m.includes('bank') &&
+          !m.includes('transfer') &&
+          !m.includes('utr') &&
+          !m.includes('sales')
+        ) {
+          return false;
+        }
       }
 
-      // 3. Date Filter
       if (dateFilter !== 'all') {
         const txDate = tx.createdAt ? new Date(tx.createdAt) : null;
-        if (txDate && !isNaN(txDate.getTime())) {
-          const diffMs = now.getTime() - txDate.getTime();
-          const diffDays = diffMs / (1000 * 60 * 60 * 24);
+        if (txDate && !Number.isNaN(txDate.getTime())) {
+          const diffDays = (now.getTime() - txDate.getTime()) / (1000 * 60 * 60 * 24);
           if (dateFilter === 'today' && diffDays > 1) return false;
           if (dateFilter === '7days' && diffDays > 7) return false;
           if (dateFilter === '30days' && diffDays > 30) return false;
         }
       }
 
-      // 4. Search Filter
       if (q) {
         const identity = resolveCustomerIdentity(tx, customers);
         const matchSearch =
@@ -257,6 +343,16 @@ export default function MasterTransactionLogsDesk({
     });
   }, [transactions, statusFilter, methodFilter, dateFilter, search, customers]);
 
+  const hasActiveFilters =
+    statusFilter !== 'all' || methodFilter !== 'all' || dateFilter !== 'all' || search.trim() !== '';
+
+  const resetAllFilters = () => {
+    setStatusFilter('all');
+    setMethodFilter('all');
+    setDateFilter('all');
+    setSearch('');
+  };
+
   // Overall Statistics Metrics
   const stats = useMemo(() => {
     let totalVolume = 0;
@@ -273,23 +369,22 @@ export default function MasterTransactionLogsDesk({
 
     for (const t of transactions) {
       const amt = Number(t.amount || 0);
-      const s = (t.status || '').toLowerCase();
-      const isDebit = t.type === 'daily_burn' || (t.typeLabel && t.typeLabel.toLowerCase().includes('debit')) || (t.description && t.description.toLowerCase().includes('auto-debit'));
+      const { isDebit, isVerified, isFailed, isPending, isRefunded } = classifyTransaction(t);
 
       if (isDebit) {
         debitCount++;
         debitVolume += amt;
-      } else if (s === 'verified' || s === 'paid' || s === 'settled') {
+      } else if (isVerified) {
         verifiedCount++;
         verifiedVolume += amt;
         totalVolume += amt;
-      } else if (s === 'failed') {
+      } else if (isFailed) {
         failedCount++;
         failedVolume += amt;
-      } else if (s === 'pending') {
+      } else if (isPending) {
         pendingCount++;
         pendingVolume += amt;
-      } else if (s === 'refunded') {
+      } else if (isRefunded) {
         refundedCount++;
         refundedVolume += amt;
       }
@@ -312,21 +407,34 @@ export default function MasterTransactionLogsDesk({
       refundedCount,
       refundedVolume,
       settlementRate,
+      settledTotal,
     };
   }, [transactions]);
 
-  // Copy to clipboard helper
-  const handleCopy = (text, key) => {
+  // Mobile pagination slice
+  const mobileTotalPages = Math.max(1, Math.ceil(filtered.length / MOBILE_PAGE_SIZE));
+  const safeMobilePage = Math.min(mobilePage, mobileTotalPages);
+  const mobilePageItems = useMemo(() => {
+    const start = (safeMobilePage - 1) * MOBILE_PAGE_SIZE;
+    return filtered.slice(start, start + MOBILE_PAGE_SIZE);
+  }, [filtered, safeMobilePage]);
+
+  const handleCopy = (text, key, e) => {
+    if (e) e.stopPropagation();
     if (!text) return;
     navigator.clipboard?.writeText(text);
     setCopyFeedback(key);
-    setTimeout(() => setCopyFeedback(null), 2000);
+    setTimeout(() => setCopyFeedback(null), 1800);
   };
 
   // Export Filtered Table as CSV
   const handleExportCSV = () => {
     if (!filtered.length) {
-      Swal.fire({ icon: 'info', title: 'No Data', text: 'No transaction logs to export for the current filters.' });
+      Swal.fire({
+        icon: 'info',
+        title: 'No Data',
+        text: 'No transaction logs to export for the current filters.',
+      });
       return;
     }
 
@@ -366,9 +474,8 @@ export default function MasterTransactionLogsDesk({
     });
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
-    const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.setAttribute('href', encodeURI(csvContent));
     link.setAttribute('download', `admafia-transactions-${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
@@ -376,7 +483,8 @@ export default function MasterTransactionLogsDesk({
   };
 
   // One-click manual recovery / wallet credit helper
-  const handleManualCredit = async (tx) => {
+  const handleManualCredit = async (tx, e) => {
+    if (e) e.stopPropagation();
     const identity = resolveCustomerIdentity(tx, customers);
     const result = await Swal.fire({
       title: 'Sales-Assisted Top-Up Recovery',
@@ -436,7 +544,11 @@ export default function MasterTransactionLogsDesk({
           crmApi.syncStateFromPostgres();
           if (onRefresh) onRefresh();
         } else {
-          Swal.fire({ icon: 'error', title: 'Top-up Failed', text: patchRes?.error || 'Server error occurred' });
+          Swal.fire({
+            icon: 'error',
+            title: 'Top-up Failed',
+            text: patchRes?.error || 'Server error occurred',
+          });
         }
       } catch (err) {
         Swal.fire({ icon: 'error', title: 'Network Error', text: err.message });
@@ -444,74 +556,37 @@ export default function MasterTransactionLogsDesk({
     }
   };
 
+  const selectedMeta = selectedTx
+    ? {
+        identity: resolveCustomerIdentity(selectedTx, customers),
+        ...classifyTransaction(selectedTx),
+        cleanPhone: String(selectedTx.phone || '').replace(/\D/g, '').slice(-10),
+      }
+    : null;
+
   return (
-    <div className="desk-page-container">
-      {/* 1. Header & Actions */}
-      <div className="desk-header">
-        <div>
-          <div className="desk-breadcrumb">FINANCIAL OPERATIONS &amp; LEDGER / DESK 05-B</div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <h1 className="desk-title">Master Transaction Logs</h1>
-            <span
-              className="desk-badge-count-alert"
-              style={{
-                background: 'var(--adm-soft-emerald-bg, #ecfdf5)',
-                color: '#059669',
-                borderColor: 'var(--adm-soft-emerald-border, #a7f3d0)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-              }}
-            >
-              <CheckCircle2 size={13} />
-              {stats.verifiedCount} Verified Settlements
+    <div className="desk-page-container tx-desk-root">
+      {/* 1. Clean SaaS Page Header */}
+      <div className="saas-page-head tx-page-head">
+        <div className="tx-head-copy">
+          <div className="tx-head-title-row">
+            <h1>Master Transaction Logs</h1>
+            <span className="desk-pill pill-indigo tx-total-pill">
+              {stats.totalCount} total
             </span>
-            {stats.debitCount > 0 && (
-              <span
-                className="desk-badge-count-alert"
-                style={{
-                  background: 'var(--adm-soft-indigo-bg, #eef2ff)',
-                  color: '#4f46e5',
-                  borderColor: 'var(--adm-soft-indigo-border, #c7d2fe)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                }}
-              >
-                <Clock size={13} />
-                {stats.debitCount} Daily Auto-Debits
-              </span>
-            )}
-            {stats.failedCount > 0 && (
-              <span
-                className="desk-badge-count-alert"
-                style={{
-                  background: 'var(--adm-soft-rose-bg, #fef2f2)',
-                  color: '#dc2626',
-                  borderColor: 'var(--adm-soft-rose-border, #fca5a5)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                }}
-              >
-                <AlertCircle size={13} />
-                {stats.failedCount} Failed Charges
-              </span>
-            )}
           </div>
-          <p className="desk-subtitle">
-            Centralized audit trail across all payment gateways and customer ad accounts: verified settlements, daily wallet debits, refunds, and failed checkout attempts.
+          <p>
+            Verified wallet top-ups, daily ad spend debits, refunds, and failed checkouts — click any row to inspect or print receipt.
           </p>
         </div>
 
-        <div className="tx-header-actions" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="saas-page-actions tx-header-actions">
           <button
             type="button"
             className="desk-action-btn"
             onClick={() => fetchTransactions(true)}
             disabled={loading}
             title="Reload live transactions from MongoDB database"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
           >
             <RefreshCw size={14} className={loading ? 'desk-spin' : ''} />
             <span>{loading ? 'Syncing...' : 'Sync Live'}</span>
@@ -522,7 +597,6 @@ export default function MasterTransactionLogsDesk({
             className="desk-action-btn"
             onClick={handleExportCSV}
             title="Download CSV audit ledger of filtered transactions"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, background: 'var(--adm-bg-subtle, #f8fafc)' }}
           >
             <Download size={14} />
             <span>Export CSV</span>
@@ -530,733 +604,777 @@ export default function MasterTransactionLogsDesk({
         </div>
       </div>
 
-      {/* 2. KPI Metrics Quad Grid */}
-      <div className="desk-kpi-grid">
-        <div className="desk-kpi-card" style={{ borderLeft: '4px solid #059669' }}>
-          <div className="desk-kpi-label">TOTAL CREDITED VOLUME</div>
-          <div className="desk-kpi-val text-emerald">{formatINR(stats.totalVolume)}</div>
-          <div className="desk-kpi-sub" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <span>{stats.verifiedCount} verified customer wallet top-ups</span>
+      {/* 2. Interactive 4-Card KPI Strip (Click to Filter) */}
+      <div className="saas-kpi-strip tx-kpi-strip">
+        <button
+          type="button"
+          className={`saas-kpi-card tx-kpi-card ${statusFilter === 'verified' ? 'is-active is-emerald' : ''}`.trim()}
+          onClick={() => setStatusFilter((prev) => (prev === 'verified' ? 'all' : 'verified'))}
+        >
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Credited Volume</span>
+            <span className="saas-kpi-icon tx-icon-emerald">
+              <CheckCircle2 size={15} />
+            </span>
           </div>
-        </div>
+          <div className="saas-kpi-val tx-val-emerald">{formatINR(stats.totalVolume)}</div>
+          <div className="saas-kpi-meta">
+            <span>{stats.verifiedCount} verified top-ups</span>
+          </div>
+        </button>
 
-        <div className="desk-kpi-card" style={{ borderLeft: '4px solid #4f46e5' }}>
-          <div className="desk-kpi-label">DAILY AD SPEND DEBITS</div>
-          <div className="desk-kpi-val text-indigo">{formatINR(stats.debitVolume)}</div>
-          <div className="desk-kpi-sub" style={{ color: '#4f46e5', fontWeight: 700 }}>
-            ⚡ {stats.debitCount} automated campaign daily burn debits
+        <button
+          type="button"
+          className={`saas-kpi-card tx-kpi-card ${statusFilter === 'debit' ? 'is-active is-indigo' : ''}`.trim()}
+          onClick={() => setStatusFilter((prev) => (prev === 'debit' ? 'all' : 'debit'))}
+        >
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Daily Ad Debits</span>
+            <span className="saas-kpi-icon tx-icon-indigo">
+              <Zap size={15} />
+            </span>
           </div>
-        </div>
+          <div className="saas-kpi-val tx-val-indigo">{formatINR(stats.debitVolume)}</div>
+          <div className="saas-kpi-meta">
+            <span>{stats.debitCount} daily auto-debits</span>
+          </div>
+        </button>
 
-        <div className="desk-kpi-card" style={{ borderLeft: '4px solid #dc2626' }}>
-          <div className="desk-kpi-label">FAILED &amp; DECLINED</div>
-          <div className="desk-kpi-val text-rose" style={{ color: '#dc2626' }}>
-            {formatINR(stats.failedVolume)}
+        <button
+          type="button"
+          className={`saas-kpi-card tx-kpi-card ${statusFilter === 'failed' ? 'is-active is-rose' : ''}`.trim()}
+          onClick={() => setStatusFilter((prev) => (prev === 'failed' ? 'all' : 'failed'))}
+        >
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Failed &amp; Declined</span>
+            <span className="saas-kpi-icon tx-icon-rose">
+              <AlertCircle size={15} />
+            </span>
           </div>
-          <div className="desk-kpi-sub" style={{ color: '#dc2626', fontWeight: 700 }}>
-            ⚠️ {stats.failedCount} transactions declined or aborted
+          <div className="saas-kpi-val tx-val-rose">{formatINR(stats.failedVolume)}</div>
+          <div className="saas-kpi-meta">
+            <span>{stats.failedCount} aborted checkouts</span>
           </div>
-        </div>
+        </button>
 
-        <div className="desk-kpi-card" style={{ borderLeft: '4px solid #0284c7' }}>
-          <div className="desk-kpi-label">SETTLEMENT SUCCESS RATE</div>
-          <div className="desk-kpi-val" style={{ color: '#0284c7' }}>
-            {stats.settlementRate}%
+        <button
+          type="button"
+          className={`saas-kpi-card tx-kpi-card ${statusFilter === 'all' ? 'is-active is-sky' : ''}`.trim()}
+          onClick={() => setStatusFilter('all')}
+        >
+          <div className="saas-kpi-top">
+            <span className="saas-kpi-label">Settlement Rate</span>
+            <span className="saas-kpi-icon tx-icon-sky">
+              <ShieldCheck size={15} />
+            </span>
           </div>
-          <div className="desk-kpi-sub" style={{ color: '#0284c7', fontWeight: 700 }}>
-            ✓ {stats.verifiedCount} of {stats.verifiedCount + stats.failedCount || stats.totalCount} payment checkouts cleared
+          <div className="saas-kpi-val tx-val-sky">{stats.settlementRate}%</div>
+          <div className="saas-kpi-meta">
+            <span>
+              {stats.verifiedCount} of {stats.settledTotal || stats.totalCount} cleared
+            </span>
           </div>
-        </div>
+        </button>
       </div>
 
-      {/* 3. Filter Tabs, Quick Methods & Search Bar */}
+      {/* 3. Responsive Filter Tabs, Selectors & Search Bar */}
       <div className="tx-filter-bar">
-        <div className="tx-filter-top">
-          {/* Status Filter Tabs */}
-          <div className="desk-tabs tx-tabs">
+        <div className="tx-tabs-row" role="tablist" aria-label="Transaction Status Filters">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === 'all'}
+            className={`tx-tab-pill ${statusFilter === 'all' ? 'active' : ''}`}
+            onClick={() => setStatusFilter('all')}
+          >
+            <span>All</span>
+            <span className="tx-tab-count">{transactions.length}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === 'verified'}
+            className={`tx-tab-pill is-verified ${statusFilter === 'verified' ? 'active' : ''}`}
+            onClick={() => setStatusFilter('verified')}
+          >
+            <span>Verified</span>
+            <span className="tx-tab-count">{stats.verifiedCount}</span>
+          </button>
+
+          {stats.debitCount > 0 && (
             <button
               type="button"
-              className={`desk-tab ${statusFilter === 'all' ? 'active' : ''}`}
-              onClick={() => setStatusFilter('all')}
+              role="tab"
+              aria-selected={statusFilter === 'debit'}
+              className={`tx-tab-pill is-debit ${statusFilter === 'debit' ? 'active' : ''}`}
+              onClick={() => setStatusFilter('debit')}
             >
-              All Logs ({transactions.length})
+              <span>Daily Debits</span>
+              <span className="tx-tab-count">{stats.debitCount}</span>
             </button>
+          )}
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === 'failed'}
+            className={`tx-tab-pill is-failed ${statusFilter === 'failed' ? 'active' : ''}`}
+            onClick={() => setStatusFilter('failed')}
+          >
+            <span>Failed</span>
+            <span className="tx-tab-count">{stats.failedCount}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === 'pending'}
+            className={`tx-tab-pill is-pending ${statusFilter === 'pending' ? 'active' : ''}`}
+            onClick={() => setStatusFilter('pending')}
+          >
+            <span>Pending</span>
+            <span className="tx-tab-count">{stats.pendingCount}</span>
+          </button>
+
+          {stats.refundedCount > 0 && (
             <button
               type="button"
-              className={`desk-tab ${statusFilter === 'verified' ? 'active' : ''}`}
-              onClick={() => setStatusFilter('verified')}
-              style={{
-                color: statusFilter === 'verified' ? '#ffffff' : '#059669',
-                background: statusFilter === 'verified' ? '#059669' : 'transparent',
-              }}
+              role="tab"
+              aria-selected={statusFilter === 'refunded'}
+              className={`tx-tab-pill is-refunded ${statusFilter === 'refunded' ? 'active' : ''}`}
+              onClick={() => setStatusFilter('refunded')}
             >
-              ✓ Verified ({stats.verifiedCount})
+              <span>Refunded</span>
+              <span className="tx-tab-count">{stats.refundedCount}</span>
             </button>
-            {stats.debitCount > 0 && (
+          )}
+        </div>
+
+        <div className="tx-controls-row">
+          <div className="desk-search-wrap tx-search-wrap">
+            <Search size={15} className="desk-search-icon" />
+            <input
+              type="text"
+              className="desk-search-input"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search customer, @username, phone, UTR, or receipt..."
+            />
+            {search && (
               <button
                 type="button"
-                className={`desk-tab ${statusFilter === 'debit' ? 'active' : ''}`}
-                onClick={() => setStatusFilter('debit')}
-                style={{
-                  color: statusFilter === 'debit' ? '#ffffff' : '#4f46e5',
-                  background: statusFilter === 'debit' ? '#4f46e5' : 'transparent',
-                }}
+                className="tx-search-clear"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
               >
-                ⚡ Daily Debits ({stats.debitCount})
-              </button>
-            )}
-            <button
-              type="button"
-              className={`desk-tab ${statusFilter === 'failed' ? 'active' : ''}`}
-              onClick={() => setStatusFilter('failed')}
-              style={{
-                color: statusFilter === 'failed' ? '#ffffff' : '#dc2626',
-                background: statusFilter === 'failed' ? '#dc2626' : 'transparent',
-              }}
-            >
-              ✗ Failed ({stats.failedCount})
-            </button>
-            <button
-              type="button"
-              className={`desk-tab ${statusFilter === 'pending' ? 'active' : ''}`}
-              onClick={() => setStatusFilter('pending')}
-              style={{
-                color: statusFilter === 'pending' ? '#ffffff' : '#d97706',
-                background: statusFilter === 'pending' ? '#d97706' : 'transparent',
-              }}
-            >
-              ⏳ Pending ({stats.pendingCount})
-            </button>
-            {stats.refundedCount > 0 && (
-              <button
-                type="button"
-                className={`desk-tab ${statusFilter === 'refunded' ? 'active' : ''}`}
-                onClick={() => setStatusFilter('refunded')}
-                style={{
-                  color: statusFilter === 'refunded' ? '#ffffff' : '#7c3aed',
-                  background: statusFilter === 'refunded' ? '#7c3aed' : 'transparent',
-                }}
-              >
-                ↺ Refunded ({stats.refundedCount})
+                <X size={14} />
               </button>
             )}
           </div>
 
-          {/* Payment Method Selector */}
           <div className="tx-select-group">
             <select
               className="tx-select"
               value={methodFilter}
               onChange={(e) => setMethodFilter(e.target.value)}
+              aria-label="Filter by payment method"
             >
-              <option value="all">All Payment Methods</option>
-              <option value="upi">Razorpay UPI / Online Gateway</option>
+              <option value="all">All Methods</option>
+              <option value="upi">Razorpay UPI / Gateway</option>
               <option value="card">Credit / Debit Cards</option>
-              <option value="debit">Daily Ad Spend Auto-Debit</option>
-              <option value="bank">Sales-Assisted Bank / UTR</option>
+              <option value="debit">Daily Ad Auto-Debit</option>
+              <option value="bank">Bank / UTR Transfer</option>
             </select>
 
             <select
               className="tx-select"
               value={dateFilter}
               onChange={(e) => setDateFilter(e.target.value)}
+              aria-label="Filter by date range"
             >
               <option value="all">All Dates</option>
-              <option value="today">Today Only</option>
+              <option value="today">Today</option>
               <option value="7days">Last 7 Days</option>
               <option value="30days">Last 30 Days</option>
             </select>
-          </div>
-        </div>
 
-        {/* Real-time Search Input */}
-        <div className="desk-search-wrap tx-search-wrap">
-          <Search size={16} className="desk-search-icon" />
-          <input
-            type="text"
-            className="desk-search-input"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by customer, @username, phone, UTR or receipt #..."
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              style={{
-                position: 'absolute',
-                right: 10,
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                color: '#94a3b8',
-              }}
-            >
-              <X size={14} />
-            </button>
-          )}
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="tx-reset-btn"
+                onClick={resetAllFilters}
+                title="Clear all active filters"
+              >
+                <RotateCcw size={13} />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* 4. Master Transaction Logs Table */}
-      <div className="desk-table-card tx-table-card">
+      {/* 4A. Desktop & Tablet Clean 5-Column Table (> 768px) */}
+      <div className="desk-table-card tx-table-card tx-desktop-table-wrap">
         <SmartTable
           title="Master Transaction Ledger"
           exportFilename="master-transactions"
           defaultPageSize={15}
           enableSearch={false}
         >
-        <table className="desk-table tx-table">
-          <thead>
-            <tr>
-              <th>Receipt / Ref #</th>
-              <th>Customer &amp; Account</th>
-              <th>Amount</th>
-              <th>Status &amp; Verification</th>
-              <th>Purpose &amp; Method</th>
-              <th>Date &amp; Time (IST)</th>
-              <th>Audit Notes</th>
-              <th style={{ textAlign: 'right' }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.length === 0 ? (
+          <table className="desk-table tx-table">
+            <thead>
               <tr>
-                <td colSpan="8" style={{ textAlign: 'center', padding: '48px 24px', color: 'var(--adm-text-muted, #64748b)' }}>
-                  <Receipt size={40} color="#94a3b8" style={{ margin: '0 auto 12px' }} />
-                  <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--adm-text-body, #334155)' }}>
-                    No Transaction Logs Found
-                  </div>
-                  <div style={{ fontSize: '0.84rem', marginTop: 4 }}>
-                    Try clearing your search query or switching the status filter tab.
-                  </div>
-                </td>
+                <th style={{ width: '23%' }}>Transaction &amp; Ref</th>
+                <th style={{ width: '26%' }}>Customer</th>
+                <th style={{ width: '15%' }}>Amount</th>
+                <th style={{ width: '22%' }}>Status &amp; Time</th>
+                <th style={{ width: '14%', textAlign: 'right' }}>Actions</th>
               </tr>
-            ) : (
-              filtered.map((tx) => {
-                const identity = resolveCustomerIdentity(tx, customers);
-                const isDebit = tx.type === 'daily_burn' || (tx.typeLabel && tx.typeLabel.toLowerCase().includes('debit')) || (tx.description && tx.description.toLowerCase().includes('auto-debit'));
-                const isVerified = (tx.status === 'verified' || tx.status === 'paid' || tx.status === 'settled') && !isDebit;
-                const isFailed = tx.status === 'failed';
-                const isPending = tx.status === 'pending';
-                const isRefunded = tx.status === 'refunded';
+            </thead>
+            <tbody>
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan="5" className="tx-empty-cell">
+                    <Receipt size={34} className="tx-empty-icon" />
+                    <div className="tx-empty-title">No Transaction Logs Found</div>
+                    <div className="tx-empty-sub">
+                      Try clearing your search query or switching the status filter.
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((tx) => {
+                  const identity = resolveCustomerIdentity(tx, customers);
+                  const { isDebit, isVerified, isFailed, tone } = classifyTransaction(tx);
+                  const cleanPhone = String(tx.phone || '').replace(/\D/g, '').slice(-10);
+                  const primaryRef = isDebit
+                    ? tx.ref && tx.ref.startsWith('SYS-')
+                      ? tx.ref
+                      : tx.receiptNo || 'DEB-AUTO'
+                    : tx.receiptNo || tx.receiptNumber || 'RCP-2026';
 
-                const cleanPhone = String(tx.phone || '').replace(/\D/g, '').slice(-10);
-
-                return (
-                  <tr
-                    key={tx.id || tx.ref}
-                    style={{
-                      background: isFailed ? 'var(--adm-row-failed-bg, #fffcfc)' : isPending ? 'var(--adm-row-pending-bg, #fffdf7)' : isDebit ? 'var(--adm-row-debit-bg, #fafbff)' : 'var(--adm-bg-card, #ffffff)',
-                    }}
-                  >
-                    {/* 1. Receipt / Ref Number */}
-                    <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span
-                            style={{
-                              fontWeight: 800,
-                              fontFamily: 'monospace',
-                              color: isDebit ? 'var(--adm-soft-indigo-text, #4338ca)' : isVerified ? 'var(--adm-soft-emerald-text, #065f46)' : isFailed ? 'var(--adm-soft-rose-text, #991b1b)' : 'var(--adm-soft-amber-text, #92400e)',
-                              fontSize: '0.86rem',
-                              background: isDebit ? 'var(--adm-soft-indigo-bg, #eef2ff)' : isVerified ? 'var(--adm-soft-emerald-bg, #ecfdf5)' : isFailed ? 'var(--adm-soft-rose-bg, #fee2e2)' : 'var(--adm-soft-amber-bg, #fef3c7)',
-                              padding: '2px 6px',
-                              borderRadius: 4,
-                            }}
-                          >
-                            {isDebit ? (tx.ref && tx.ref.startsWith('SYS-') ? tx.ref : (tx.receiptNo || 'DEB-AUTO')) : (tx.receiptNo || tx.receiptNumber || 'RCP-2026')}
-                          </span>
-                        </div>
-
-                        {tx.ref && !isDebit && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                            <span
-                              style={{
-                                fontSize: '0.72rem',
-                                color: 'var(--adm-text-muted, #64748b)',
-                                fontFamily: 'monospace',
-                                wordBreak: 'break-all',
-                              }}
-                            >
-                              {tx.ref}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(tx.ref, tx.ref)}
-                              title="Copy Reference ID"
-                              style={{
-                                background: 'none',
-                                border: 'none',
-                                cursor: 'pointer',
-                                padding: 0,
-                                color: copyFeedback === tx.ref ? '#059669' : '#94a3b8',
-                              }}
-                            >
-                              {copyFeedback === tx.ref ? <Check size={11} /> : <Copy size={11} />}
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* 2. Customer & Entity */}
-                    <td>
-                      <div className="appr-client-cell">
-                        <div
-                          className="appr-client-avatar"
-                          style={{
-                            background: isDebit ? 'var(--adm-soft-indigo-bg, #eef2ff)' : isVerified ? 'var(--adm-soft-emerald-bg, #ecfdf5)' : isFailed ? 'var(--adm-soft-rose-bg, #fee2e2)' : 'var(--adm-bg-muted, #f1f5f9)',
-                            color: isDebit ? 'var(--adm-soft-indigo-text, #4338ca)' : isVerified ? 'var(--adm-soft-emerald-text, #047857)' : isFailed ? 'var(--adm-soft-rose-text, #b91c1c)' : 'var(--adm-text-body, #475569)',
-                          }}
-                        >
-                          {identity.initials}
-                        </div>
-                        <div className="appr-client-info">
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <span style={{ fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)', fontSize: '0.94rem' }}>
-                              {identity.displayName}
-                            </span>
-                            {identity.username && (
-                              <span
-                                style={{
-                                  fontWeight: 800,
-                                  color: '#4f46e5',
-                                  background: 'var(--adm-soft-indigo-bg, #eef2ff)',
-                                  padding: '1px 6px',
-                                  borderRadius: 4,
-                                  fontSize: '0.74rem',
-                                }}
+                  return (
+                    <tr
+                      key={tx.id || tx.ref}
+                      className={`tx-row tx-row-${tone}`}
+                      onClick={() => setSelectedTx(tx)}
+                      style={{ cursor: 'pointer' }}
+                    >
+                      {/* 1. Transaction & Ref */}
+                      <td>
+                        <div className="tx-ref-cell">
+                          <div className="tx-ref-top">
+                            <span className={`tx-ref-badge is-${tone}`}>{primaryRef}</span>
+                            {tx.ref && !isDebit && (
+                              <button
+                                type="button"
+                                className="tx-copy-icon-btn"
+                                onClick={(e) => handleCopy(tx.ref, tx.ref, e)}
+                                title={`Copy UTR / Ref: ${tx.ref}`}
+                                aria-label="Copy Reference ID"
                               >
-                                @{identity.username}
-                              </span>
+                                {copyFeedback === tx.ref ? (
+                                  <Check size={12} color="#059669" />
+                                ) : (
+                                  <Copy size={12} />
+                                )}
+                              </button>
                             )}
                           </div>
-
-                          <div style={{ fontSize: '0.76rem', color: 'var(--adm-text-muted, #64748b)', marginTop: 2 }}>
-                            👤 <b>{identity.contactPerson}</b> •{' '}
-                            <span style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)' }}>
-                              +91 {cleanPhone}
+                          <div className="tx-purpose-line" title={tx.paymentMode || ''}>
+                            <CreditCard size={11} />
+                            <span>
+                              {tx.paymentMode ||
+                                (isDebit ? 'Automated Daily Burn' : 'Razorpay Gateway')}
                             </span>
                           </div>
+                          {tx.ref && !isDebit && tx.ref !== primaryRef && (
+                            <div className="tx-utr-sub" title={tx.ref}>
+                              {tx.ref}
+                            </div>
+                          )}
+                        </div>
+                      </td>
 
-                          <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                            <a
-                              href={`tel:${cleanPhone}`}
-                              className="desk-action-btn"
-                              style={{ padding: '1px 6px', fontSize: '0.68rem', textDecoration: 'none' }}
-                              title="Direct Phone Call"
-                            >
-                              <Phone size={10} /> Call
-                            </a>
-                            <a
-                              href={`https://wa.me/91${cleanPhone}?text=Hello%20${encodeURIComponent(identity.contactPerson)},%20Ad%20Mafia%20Financial%20Ops%20regarding%20transaction%20${encodeURIComponent(tx.ref || tx.receiptNo || 'reference')}.`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="desk-action-btn"
-                              style={{ padding: '1px 6px', fontSize: '0.68rem', textDecoration: 'none' }}
-                              title="Direct WhatsApp"
-                            >
-                              <MessageSquare size={10} /> WhatsApp
-                            </a>
+                      {/* 2. Customer */}
+                      <td>
+                        <div className="tx-customer-cell">
+                          <div className={`tx-avatar is-${tone}`}>{identity.initials}</div>
+                          <div className="tx-customer-info">
+                            <div className="tx-customer-name-row">
+                              <span className="tx-customer-name" title={identity.displayName}>
+                                {identity.displayName}
+                              </span>
+                              {identity.username && (
+                                <span className="tx-username-pill">@{identity.username}</span>
+                              )}
+                            </div>
+                            <div className="tx-customer-meta">
+                              <span>{identity.contactPerson}</span>
+                              {cleanPhone && (
+                                <span className="tx-mono-phone">+91 {cleanPhone}</span>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </td>
+                      </td>
 
-                    {/* 3. Amount */}
-                    <td>
-                      <div>
-                        <span
-                          style={{
-                            fontWeight: 900,
-                            fontSize: '1.02rem',
-                            color: isDebit ? 'var(--adm-soft-indigo-text, #4338ca)' : isVerified ? 'var(--adm-soft-emerald-text, #047857)' : isFailed ? '#dc2626' : 'var(--adm-text-primary, #0f172a)',
-                          }}
-                        >
-                          {isDebit ? `- ${formatINR(tx.amount)}` : isVerified ? `+ ${formatINR(tx.amount)}` : formatINR(tx.amount)}
-                        </span>
-                        {tx.balanceAfter != null && (
-                          <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)', marginTop: 1 }}>
-                            Bal After: {formatINR(tx.balanceAfter)}
+                      {/* 3. Amount */}
+                      <td>
+                        <div className="tx-amount-cell">
+                          <span className={`tx-amount-val is-${tone}`}>
+                            {isDebit
+                              ? `- ${formatINR(tx.amount)}`
+                              : isVerified
+                                ? `+ ${formatINR(tx.amount)}`
+                                : formatINR(tx.amount)}
+                          </span>
+                          {tx.balanceAfter != null && (
+                            <span className="tx-bal-after">
+                              Bal: {formatINR(tx.balanceAfter)}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* 4. Status & Time */}
+                      <td>
+                        <div className="tx-status-cell">
+                          {renderStatusBadge(tx)}
+                          <div className="tx-time-text">
+                            {formatIndianDateTime(tx.date, tx.createdAt || tx.createdAtRaw)}
                           </div>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* 4. Status & Verification */}
-                    <td>
-                      <div>
-                        {isDebit ? (
-                          <span
-                            className="desk-pill"
-                            style={{
-                              background: 'var(--adm-soft-indigo-bg, #eef2ff)',
-                              color: 'var(--adm-soft-indigo-text, #4338ca)',
-                              border: '1px solid var(--adm-soft-indigo-border, #c7d2fe)',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                              padding: '4px 10px',
-                              fontWeight: 800,
-                              fontSize: '0.78rem',
-                            }}
-                          >
-                            <Clock size={13} />
-                            Daily Auto-Debit
-                          </span>
-                        ) : isVerified ? (
-                          <span
-                            className="desk-pill pill-emerald"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                              padding: '4px 10px',
-                              fontWeight: 800,
-                              fontSize: '0.78rem',
-                            }}
-                          >
-                            <CheckCircle2 size={13} />
-                            Verified &amp; Settled
-                          </span>
-                        ) : isFailed ? (
-                          <span
-                            className="desk-pill pill-rose"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                              padding: '4px 10px',
-                              fontWeight: 800,
-                              fontSize: '0.78rem',
-                            }}
-                          >
-                            <AlertCircle size={13} />
-                            Payment Declined
-                          </span>
-                        ) : isPending ? (
-                          <span
-                            className="desk-pill pill-amber"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                              padding: '4px 10px',
-                              fontWeight: 800,
-                              fontSize: '0.78rem',
-                            }}
-                          >
-                            <Clock size={13} />
-                            Pending Capture
-                          </span>
-                        ) : (
-                          <span
-                            className="desk-pill"
-                            style={{
-                              background: 'var(--adm-soft-purple-bg, #f3e8ff)',
-                              color: 'var(--adm-soft-purple-text, #6b21a8)',
-                              border: '1px solid #d8b4fe',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                              padding: '4px 10px',
-                              fontWeight: 800,
-                              fontSize: '0.78rem',
-                            }}
-                          >
-                            <RotateCcw size={13} />
-                            Refunded
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* 5. Purpose & Payment Method */}
-                    <td>
-                      <div>
-                        <div style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--adm-text-primary, #0f172a)' }}>
-                          {tx.typeLabel || (isDebit ? 'Daily Ad Spend Auto-Debit' : 'Marketing Wallet Top-Up')}
+                          {isFailed && tx.failureReason && (
+                            <div className="tx-failure-note" title={tx.failureReason}>
+                              {tx.failureReason}
+                            </div>
+                          )}
                         </div>
-                        <div
-                          style={{
-                            fontSize: '0.74rem',
-                            color: 'var(--adm-text-body, #475569)',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                            marginTop: 2,
-                          }}
-                        >
-                          <CreditCard size={12} color="var(--adm-text-muted, #64748b)" />
-                          <span>{tx.paymentMode || (isDebit ? 'Automated Daily Wallet Burn' : 'Razorpay Gateway')}</span>
-                        </div>
-                      </div>
-                    </td>
+                      </td>
 
-                    {/* 6. Date & Time (IST) */}
-                    <td>
-                      <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--adm-text-secondary, #1e293b)' }}>
-                        {formatIndianDateTime(tx.date, tx.createdAt || tx.createdAtRaw)}
-                      </div>
-                    </td>
-
-                    {/* 7. Audit Notes / Failure Reason */}
-                    <td>
-                      <div
-                        style={{
-                          fontSize: '0.76rem',
-                          color: isFailed ? 'var(--adm-soft-rose-text, #991b1b)' : 'var(--adm-text-muted, #64748b)',
-                          maxWidth: 220,
-                          lineHeight: 1.35,
-                        }}
-                      >
-                        {tx.failureReason || tx.description || (isDebit ? 'Automated daily ad spend deduction' : 'Customer advertising ad wallet recharge')}
-                      </div>
-                    </td>
-
-                    {/* 8. Actions */}
-                    <td style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        {/* 360 Detail Inspector */}
-                        <button
-                          type="button"
-                          className="desk-action-btn"
-                          onClick={() => setSelectedTx(tx)}
-                          title="View 360° transaction dossier"
-                          style={{ padding: '5px 8px' }}
-                        >
-                          <Eye size={13} />
-                        </button>
-
-                        {/* View Official Tax Receipt for verified items */}
-                        {isVerified && (
+                      {/* 5. Actions */}
+                      <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                        <div className="tx-row-actions">
                           <button
                             type="button"
-                            className="desk-action-btn"
-                            onClick={() => setActiveReceipt(tx)}
-                            title="Generate and print official tax receipt"
-                            style={{ padding: '5px 8px', color: '#059669' }}
+                            className="desk-action-btn tx-icon-btn"
+                            onClick={() => setSelectedTx(tx)}
+                            title="Inspect full transaction details"
+                            aria-label="Inspect transaction"
                           >
-                            <Printer size={13} />
+                            <Eye size={14} />
                           </button>
-                        )}
 
-                        {/* Quick Manual Assist for failed items */}
-                        {isFailed && (
-                          <button
-                            type="button"
-                            className="sales-btn-primary"
-                            onClick={() => handleManualCredit(tx)}
-                            title="Sales assisted credit recovery"
-                            style={{
-                              padding: '3px 8px',
-                              fontSize: '0.72rem',
-                              background: '#059669',
-                              borderColor: '#059669',
-                            }}
-                          >
-                            <Plus size={11} /> Top-Up
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+                          {isVerified && (
+                            <button
+                              type="button"
+                              className="desk-action-btn tx-icon-btn tx-btn-emerald"
+                              onClick={() => setActiveReceipt(tx)}
+                              title="View & print official tax receipt"
+                              aria-label="View tax receipt"
+                            >
+                              <Printer size={14} />
+                            </button>
+                          )}
+
+                          {isFailed && (
+                            <button
+                              type="button"
+                              className="tx-topup-btn"
+                              onClick={(e) => handleManualCredit(tx, e)}
+                              title="Sales assisted credit recovery"
+                            >
+                              <Plus size={12} />
+                              <span>Top-Up</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </SmartTable>
       </div>
 
-      {/* 5. TRANSACTION 360° DOSSIER MODAL */}
-      {selectedTx && (() => {
-        const identity = resolveCustomerIdentity(selectedTx, customers);
-        const isDebit = selectedTx.type === 'daily_burn' || (selectedTx.typeLabel && selectedTx.typeLabel.toLowerCase().includes('debit')) || (selectedTx.description && selectedTx.description.toLowerCase().includes('auto-debit'));
-        const isVerified = (selectedTx.status === 'verified' || selectedTx.status === 'paid' || selectedTx.status === 'settled') && !isDebit;
-        const isFailed = selectedTx.status === 'failed';
-        const cleanPhone = String(selectedTx.phone || '').replace(/\D/g, '').slice(-10);
+      {/* 4B. Mobile Native Card List (<= 768px) */}
+      <div className="tx-mobile-list">
+        {filtered.length === 0 ? (
+          <div className="tx-mobile-empty">
+            <Receipt size={34} className="tx-empty-icon" />
+            <div className="tx-empty-title">No Transaction Logs Found</div>
+            <div className="tx-empty-sub">
+              Try clearing your search query or switching the status filter.
+            </div>
+            {hasActiveFilters && (
+              <button type="button" className="tx-reset-btn" onClick={resetAllFilters}>
+                <RotateCcw size={13} />
+                <span>Reset Filters</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="tx-mobile-summary">
+              <span>
+                Showing {(safeMobilePage - 1) * MOBILE_PAGE_SIZE + 1}–
+                {Math.min(safeMobilePage * MOBILE_PAGE_SIZE, filtered.length)} of {filtered.length}
+              </span>
+              <span>Tap a card to inspect</span>
+            </div>
 
-        return (
-          <div className="sales-modal-overlay" onClick={() => setSelectedTx(null)}>
-            <div
-              className="sales-modal-card"
-              onClick={(e) => e.stopPropagation()}
-              style={{ maxWidth: 640, background: 'var(--adm-bg-card, #ffffff)', border: '1px solid var(--adm-border-strong, #cbd5e1)', padding: 26 }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid var(--adm-border, #e2e8f0)', paddingBottom: 16, marginBottom: 18 }}>
-                <div>
-                  <span
-                    className="desk-pill"
-                    style={{
-                      background: isDebit ? 'var(--adm-soft-indigo-bg, #eef2ff)' : isVerified ? 'var(--adm-soft-emerald-bg, #ecfdf5)' : isFailed ? 'var(--adm-soft-rose-bg, #fee2e2)' : 'var(--adm-soft-amber-bg, #fef3c7)',
-                      color: isDebit ? 'var(--adm-soft-indigo-text, #4338ca)' : isVerified ? 'var(--adm-soft-emerald-text, #047857)' : isFailed ? 'var(--adm-soft-rose-text, #991b1b)' : 'var(--adm-soft-amber-text, #92400e)',
-                      border: `1px solid ${isDebit ? 'var(--adm-soft-indigo-border, #c7d2fe)' : isVerified ? 'var(--adm-soft-emerald-border, #a7f3d0)' : isFailed ? 'var(--adm-soft-rose-border, #fca5a5)' : 'var(--adm-soft-amber-border, #fde68a)'}`,
-                      fontSize: '0.72rem',
-                      fontWeight: 800,
-                      marginBottom: 6,
-                    }}
-                  >
-                    {isDebit ? '⚡ DAILY AD SPEND AUTO-DEBIT' : isVerified ? '✓ 100% VERIFIED & SETTLED' : isFailed ? '✗ FAILED TRANSACTION' : '⏳ PENDING CONFIRMATION'}
-                  </span>
-                  <h3 style={{ margin: 0, fontSize: '1.3rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)' }}>
-                    {identity.displayName}
-                  </h3>
-                  <div style={{ fontSize: '0.82rem', color: 'var(--adm-text-muted, #64748b)', marginTop: 2 }}>
-                    Workspace: <code>{selectedTx.customerId || `cust_${cleanPhone}`}</code> • @{identity.username}
+            {mobilePageItems.map((tx) => {
+              const identity = resolveCustomerIdentity(tx, customers);
+              const { isDebit, isVerified, isFailed, tone } = classifyTransaction(tx);
+              const cleanPhone = String(tx.phone || '').replace(/\D/g, '').slice(-10);
+              const primaryRef = isDebit
+                ? tx.ref && tx.ref.startsWith('SYS-')
+                  ? tx.ref
+                  : tx.receiptNo || 'DEB-AUTO'
+                : tx.receiptNo || tx.receiptNumber || 'RCP-2026';
+
+              return (
+                <div
+                  key={tx.id || tx.ref}
+                  className={`tx-mobile-card is-${tone}`}
+                  onClick={() => setSelectedTx(tx)}
+                >
+                  <div className="tx-mc-top">
+                    <div className="tx-customer-cell">
+                      <div className={`tx-avatar is-${tone}`}>{identity.initials}</div>
+                      <div className="tx-customer-info">
+                        <div className="tx-customer-name">{identity.displayName}</div>
+                        <div className="tx-customer-meta">
+                          {identity.username ? `@${identity.username}` : identity.contactPerson}
+                          {cleanPhone ? ` · +91 ${cleanPhone}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="tx-mc-amount-col">
+                      <span className={`tx-amount-val is-${tone}`}>
+                        {isDebit
+                          ? `- ${formatINR(tx.amount)}`
+                          : isVerified
+                            ? `+ ${formatINR(tx.amount)}`
+                            : formatINR(tx.amount)}
+                      </span>
+                      {tx.balanceAfter != null && (
+                        <span className="tx-bal-after">Bal: {formatINR(tx.balanceAfter)}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="tx-mc-mid">
+                    {renderStatusBadge(tx)}
+                    <span className={`tx-ref-badge is-${tone}`}>{primaryRef}</span>
+                    {tx.ref && !isDebit && (
+                      <button
+                        type="button"
+                        className="tx-copy-icon-btn"
+                        onClick={(e) => handleCopy(tx.ref, tx.ref, e)}
+                        aria-label="Copy Reference ID"
+                      >
+                        {copyFeedback === tx.ref ? (
+                          <Check size={12} color="#059669" />
+                        ) : (
+                          <Copy size={12} />
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="tx-mc-meta">
+                    <span className="tx-purpose-line">
+                      <CreditCard size={11} />
+                      <span>
+                        {tx.paymentMode || (isDebit ? 'Automated Daily Burn' : 'Razorpay Gateway')}
+                      </span>
+                    </span>
+                    <span className="tx-time-text">
+                      {formatIndianDateTime(tx.date, tx.createdAt || tx.createdAtRaw)}
+                    </span>
+                  </div>
+
+                  {(tx.failureReason || tx.description) && (
+                    <div className={`tx-mc-note ${isFailed ? 'is-failed' : ''}`.trim()}>
+                      {tx.failureReason || tx.description}
+                    </div>
+                  )}
+
+                  <div className="tx-mc-actions" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className="tx-mc-btn"
+                      onClick={() => setSelectedTx(tx)}
+                    >
+                      <Eye size={13} />
+                      <span>Details</span>
+                    </button>
+
+                    {isVerified && (
+                      <button
+                        type="button"
+                        className="tx-mc-btn is-emerald"
+                        onClick={() => setActiveReceipt(tx)}
+                      >
+                        <Printer size={13} />
+                        <span>Receipt</span>
+                      </button>
+                    )}
+
+                    {isFailed && (
+                      <button
+                        type="button"
+                        className="tx-mc-btn is-solid-emerald"
+                        onClick={(e) => handleManualCredit(tx, e)}
+                      >
+                        <Plus size={13} />
+                        <span>Top-Up</span>
+                      </button>
+                    )}
+
+                    {cleanPhone && (
+                      <a
+                        href={`https://wa.me/91${cleanPhone}?text=Hello%20${encodeURIComponent(identity.contactPerson)},%20Ad%20Mafia%20Financial%20Ops%20regarding%20transaction%20${encodeURIComponent(tx.ref || tx.receiptNo || 'reference')}.`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="tx-mc-btn"
+                      >
+                        <MessageSquare size={13} />
+                        <span>WhatsApp</span>
+                      </a>
+                    )}
                   </div>
                 </div>
-                <button type="button" className="desk-close-btn" onClick={() => setSelectedTx(null)}>
-                  <X size={18} />
-                </button>
-              </div>
+              );
+            })}
 
-              {/* Amount Highlight Banner */}
-              <div
-                style={{
-                  background: isDebit ? 'var(--adm-soft-purple-bg, #f5f3ff)' : isVerified ? 'var(--adm-soft-emerald-bg, #f0fdf4)' : isFailed ? 'var(--adm-soft-rose-bg, #fff5f5)' : 'var(--adm-soft-amber-bg, #fffbeb)',
-                  border: `1px solid ${isDebit ? 'var(--adm-soft-purple-border, #ddd6fe)' : isVerified ? 'var(--adm-soft-emerald-border, #bbf7d0)' : isFailed ? 'var(--adm-soft-rose-border, #fecaca)' : 'var(--adm-soft-amber-border, #fde68a)'}`,
-                  borderRadius: 12,
-                  padding: '16px 20px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: 12,
-                  marginBottom: 18,
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', fontWeight: 800, color: 'var(--adm-text-muted, #64748b)' }}>
-                    Transaction Amount
-                  </div>
-                  <div style={{ fontSize: '1.6rem', fontWeight: 900, color: isDebit ? 'var(--adm-soft-indigo-text, #4338ca)' : isVerified ? 'var(--adm-soft-emerald-text, #047857)' : isFailed ? '#dc2626' : 'var(--adm-text-primary, #0f172a)' }}>
-                    {isDebit ? `- ${formatINR(selectedTx.amount)}` : isVerified ? `+ ${formatINR(selectedTx.amount)}` : formatINR(selectedTx.amount)}
-                  </div>
-                </div>
-
-                <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', fontWeight: 800, color: 'var(--adm-text-muted, #64748b)' }}>
-                    Payment Mode
-                  </div>
-                  <div style={{ fontSize: '0.94rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)' }}>
-                    {selectedTx.paymentMode || (isDebit ? 'Automated Daily Wallet Burn' : 'Razorpay Gateway')}
-                  </div>
-                </div>
-              </div>
-
-              {/* Detailed Breakdown Grid */}
-              <div className="tx-modal-grid">
-                <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)' }}>
-                  <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 800, textTransform: 'uppercase' }}>
-                    Receipt / Reference Number
-                  </div>
-                  <div style={{ fontWeight: 800, fontSize: '0.90rem', color: 'var(--adm-text-primary, #0f172a)', fontFamily: 'monospace', marginTop: 2 }}>
-                    {isDebit ? (selectedTx.ref && selectedTx.ref.startsWith('SYS-') ? selectedTx.ref : (selectedTx.receiptNo || 'DEB-AUTO')) : (selectedTx.receiptNo || selectedTx.receiptNumber || 'RCP-2026-1001')}
-                  </div>
-                </div>
-
-                <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)' }}>
-                  <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 800, textTransform: 'uppercase' }}>
-                    Reference / UTR / Order ID
-                  </div>
-                  <div style={{ fontWeight: 800, fontSize: '0.85rem', color: 'var(--adm-text-primary, #0f172a)', fontFamily: 'monospace', marginTop: 2, wordBreak: 'break-all' }}>
-                    {selectedTx.ref || selectedTx.id}
-                  </div>
-                </div>
-
-                <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)' }}>
-                  <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 800, textTransform: 'uppercase' }}>
-                    Authorized Contact
-                  </div>
-                  <div style={{ fontWeight: 800, fontSize: '0.90rem', color: 'var(--adm-text-primary, #0f172a)', marginTop: 2 }}>
-                    {identity.contactPerson}
-                  </div>
-                  <div style={{ fontSize: '0.80rem', color: '#059669', fontWeight: 700 }}>
-                    +91 {cleanPhone}
-                  </div>
-                </div>
-
-                <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)' }}>
-                  <div style={{ fontSize: '0.70rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 800, textTransform: 'uppercase' }}>
-                    Timestamp (IST)
-                  </div>
-                  <div style={{ fontWeight: 700, fontSize: '0.84rem', color: 'var(--adm-text-primary, #0f172a)', marginTop: 2 }}>
-                    {formatIndianDateTime(selectedTx.date, selectedTx.createdAt || selectedTx.createdAtRaw)}
-                  </div>
-                </div>
-              </div>
-
-              {/* Notes / Reason Box */}
-              <div style={{ background: 'var(--adm-bg-subtle, #f8fafc)', padding: 14, borderRadius: 10, border: '1px solid var(--adm-border, #e2e8f0)', marginBottom: 18 }}>
-                <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', fontWeight: 800, color: 'var(--adm-text-muted, #64748b)', marginBottom: 4 }}>
-                  Audit Trail &amp; Transaction Notes
-                </div>
-                <div style={{ fontSize: '0.88rem', color: isFailed ? 'var(--adm-soft-rose-text, #991b1b)' : 'var(--adm-text-secondary, #1e293b)', fontWeight: 600 }}>
-                  {selectedTx.failureReason || selectedTx.description || 'Customer advertising wallet recharge'}
-                </div>
-              </div>
-
-              {/* Modal Footer Actions */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 14, borderTop: '1px solid var(--adm-border, #e2e8f0)', flexWrap: 'wrap', gap: 10 }}>
+            {mobileTotalPages > 1 && (
+              <div className="tx-mobile-pagination">
                 <button
                   type="button"
                   className="desk-action-btn"
-                  onClick={() => handleCopy(JSON.stringify(selectedTx, null, 2), 'json')}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
+                  disabled={safeMobilePage <= 1}
+                  onClick={() => setMobilePage((p) => Math.max(1, p - 1))}
                 >
-                  {copyFeedback === 'json' ? <Check size={14} color="#059669" /> : <Copy size={14} />}
-                  <span>{copyFeedback === 'json' ? 'JSON Copied' : 'Copy Audit Payload'}</span>
+                  <ChevronLeft size={14} />
+                  <span>Prev</span>
                 </button>
+                <span className="tx-mobile-page-label">
+                  Page {safeMobilePage} of {mobileTotalPages}
+                </span>
+                <button
+                  type="button"
+                  className="desk-action-btn"
+                  disabled={safeMobilePage >= mobileTotalPages}
+                  onClick={() => setMobilePage((p) => Math.min(mobileTotalPages, p + 1))}
+                >
+                  <span>Next</span>
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
 
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      {/* 5. SLIDE-OVER 360° TRANSACTION INSPECTOR DRAWER */}
+      <CleanSlideDrawer
+        isOpen={Boolean(selectedTx && selectedMeta)}
+        onClose={() => setSelectedTx(null)}
+        title={selectedMeta ? selectedMeta.identity.displayName : ''}
+        subtitle={
+          selectedMeta
+            ? `${selectedMeta.identity.username ? `@${selectedMeta.identity.username} · ` : ''}${selectedTx.customerId || `cust_${selectedMeta.cleanPhone}`}`
+            : ''
+        }
+        badge={selectedTx ? renderStatusBadge(selectedTx) : null}
+        width={520}
+        footer={
+          selectedTx && selectedMeta ? (
+            <div className="tx-drawer-footer-row">
+              <button
+                type="button"
+                className="saas-drawer-action-btn"
+                onClick={() => handleCopy(JSON.stringify(selectedTx, null, 2), 'json')}
+              >
+                {copyFeedback === 'json' ? (
+                  <Check size={14} color="#059669" />
+                ) : (
+                  <Copy size={14} />
+                )}
+                <span>{copyFeedback === 'json' ? 'Copied JSON' : 'Copy Audit JSON'}</span>
+              </button>
+
+              {selectedMeta.isVerified && (
+                <button
+                  type="button"
+                  className="saas-drawer-action-btn primary"
+                  onClick={() => {
+                    setActiveReceipt(selectedTx);
+                    setSelectedTx(null);
+                  }}
+                >
+                  <Printer size={14} />
+                  <span>Official Receipt</span>
+                </button>
+              )}
+
+              {selectedMeta.isFailed && (
+                <button
+                  type="button"
+                  className="saas-drawer-action-btn emerald"
+                  onClick={() => {
+                    const target = selectedTx;
+                    setSelectedTx(null);
+                    handleManualCredit(target);
+                  }}
+                >
+                  <Plus size={14} />
+                  <span>Assist Top-Up</span>
+                </button>
+              )}
+            </div>
+          ) : null
+        }
+      >
+        {selectedTx && selectedMeta && (
+          <>
+            {/* Amount Hero Banner */}
+            <div className={`tx-drawer-hero is-${selectedMeta.tone}`}>
+              <div>
+                <div className="saas-drawer-kv-label">Transaction Amount</div>
+                <div className={`tx-drawer-hero-amt is-${selectedMeta.tone}`}>
+                  {selectedMeta.isDebit
+                    ? `- ${formatINR(selectedTx.amount)}`
+                    : selectedMeta.isVerified
+                      ? `+ ${formatINR(selectedTx.amount)}`
+                      : formatINR(selectedTx.amount)}
+                </div>
+              </div>
+              <div className="tx-drawer-hero-right">
+                <div className="saas-drawer-kv-label">Payment Mode</div>
+                <div className="tx-drawer-hero-mode">
+                  {selectedTx.paymentMode ||
+                    (selectedMeta.isDebit ? 'Automated Daily Wallet Burn' : 'Razorpay Gateway')}
+                </div>
+              </div>
+            </div>
+
+            {/* Transaction & Customer Breakdown */}
+            <div className="saas-drawer-section">
+              <div className="saas-drawer-section-title">Transaction Details</div>
+              <div className="saas-drawer-kv-grid">
+                <div>
+                  <div className="saas-drawer-kv-label">Receipt / Ref Number</div>
+                  <div className="saas-drawer-kv-val tx-mono-val">
+                    {selectedMeta.isDebit
+                      ? selectedTx.ref && selectedTx.ref.startsWith('SYS-')
+                        ? selectedTx.ref
+                        : selectedTx.receiptNo || 'DEB-AUTO'
+                      : selectedTx.receiptNo || selectedTx.receiptNumber || 'RCP-2026-1001'}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="saas-drawer-kv-label">UTR / Order Reference</div>
+                  <div className="saas-drawer-kv-val tx-mono-val tx-copy-inline">
+                    <span>{selectedTx.ref || selectedTx.id}</span>
+                    <button
+                      type="button"
+                      className="tx-copy-icon-btn"
+                      onClick={(e) => handleCopy(selectedTx.ref || selectedTx.id, 'drawer_ref', e)}
+                      title="Copy Reference"
+                    >
+                      {copyFeedback === 'drawer_ref' ? (
+                        <Check size={12} color="#059669" />
+                      ) : (
+                        <Copy size={12} />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="saas-drawer-kv-label">Authorized Contact</div>
+                  <div className="saas-drawer-kv-val">
+                    {selectedMeta.identity.contactPerson}
+                    {selectedMeta.cleanPhone && (
+                      <div className="tx-drawer-phone">+91 {selectedMeta.cleanPhone}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="saas-drawer-kv-label">Timestamp (IST)</div>
+                  <div className="saas-drawer-kv-val">
+                    {formatIndianDateTime(
+                      selectedTx.date,
+                      selectedTx.createdAt || selectedTx.createdAtRaw
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="saas-drawer-kv-label">Transaction Type</div>
+                  <div className="saas-drawer-kv-val">
+                    {selectedTx.typeLabel ||
+                      (selectedMeta.isDebit
+                        ? 'Daily Ad Spend Auto-Debit'
+                        : 'Marketing Wallet Top-Up')}
+                  </div>
+                </div>
+
+                {selectedTx.balanceAfter != null && (
+                  <div>
+                    <div className="saas-drawer-kv-label">Balance After</div>
+                    <div className="saas-drawer-kv-val">{formatINR(selectedTx.balanceAfter)}</div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Notes / Failure Reason */}
+            <div className="saas-drawer-section">
+              <div className="saas-drawer-section-title">Audit Trail &amp; Notes</div>
+              <div
+                className={`tx-drawer-notes ${selectedMeta.isFailed ? 'is-failed' : ''}`.trim()}
+              >
+                {selectedTx.failureReason ||
+                  selectedTx.description ||
+                  'Customer advertising wallet recharge'}
+              </div>
+            </div>
+
+            {/* Direct Client Contact */}
+            {selectedMeta.cleanPhone && (
+              <div className="saas-drawer-section">
+                <div className="saas-drawer-section-title">Client Follow-Up</div>
+                <div className="saas-drawer-actions-grid">
+                  <a href={`tel:${selectedMeta.cleanPhone}`} className="saas-drawer-action-btn">
+                    <Phone size={14} color="#4f46e5" />
+                    <span>Call +91 {selectedMeta.cleanPhone}</span>
+                  </a>
                   <a
-                    href={`https://wa.me/91${cleanPhone}?text=Hello%20${encodeURIComponent(identity.contactPerson)},%20Ad%20Mafia%20Financial%20Ops%20regarding%20transaction%20${encodeURIComponent(selectedTx.ref || selectedTx.receiptNo || 'reference')}%20amount%20Rs.${selectedTx.amount}.`}
+                    href={`https://wa.me/91${selectedMeta.cleanPhone}?text=Hello%20${encodeURIComponent(selectedMeta.identity.contactPerson)},%20Ad%20Mafia%20Financial%20Ops%20regarding%20transaction%20${encodeURIComponent(selectedTx.ref || selectedTx.receiptNo || 'reference')}%20amount%20Rs.${selectedTx.amount}.`}
                     target="_blank"
                     rel="noreferrer"
-                    className="desk-action-btn"
-                    style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    className="saas-drawer-action-btn"
                   >
                     <MessageSquare size={14} color="#059669" />
                     <span>WhatsApp Client</span>
                   </a>
-
-                  {isVerified && (
-                    <button
-                      type="button"
-                      className="sales-btn-primary"
-                      onClick={() => {
-                        setActiveReceipt(selectedTx);
-                        setSelectedTx(null);
-                      }}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                    >
-                      <Printer size={14} /> View Receipt
-                    </button>
-                  )}
-
-                  {isFailed && (
-                    <button
-                      type="button"
-                      className="sales-btn-primary"
-                      onClick={() => {
-                        handleManualCredit(selectedTx);
-                        setSelectedTx(null);
-                      }}
-                      style={{ background: '#059669', borderColor: '#059669', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                    >
-                      <Plus size={14} /> Assist Top-Up
-                    </button>
-                  )}
                 </div>
               </div>
-            </div>
-          </div>
-        );
-      })()}
+            )}
+          </>
+        )}
+      </CleanSlideDrawer>
 
-      {/* 6. OFFICIAL TAX RECEIPT MODAL */}
+      {/* 6. RESPONSIVE OFFICIAL TAX RECEIPT MODAL */}
       {activeReceipt && (() => {
         const rcptIdentity = resolveCustomerIdentity(activeReceipt, customers);
         const cleanPhone = String(activeReceipt.phone || '').replace(/\D/g, '').slice(-10);
@@ -1264,149 +1382,93 @@ export default function MasterTransactionLogsDesk({
         return (
           <div className="sales-modal-overlay" onClick={() => setActiveReceipt(null)}>
             <div
-              className="sales-modal-card"
+              className="sales-modal-card tx-receipt-card"
               onClick={(e) => e.stopPropagation()}
-              style={{ maxWidth: 600, background: 'var(--adm-bg-card, #ffffff)', border: '1px solid var(--adm-border-strong, #cbd5e1)', padding: 28 }}
             >
               {/* Receipt Header */}
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'flex-start',
-                  flexWrap: 'wrap',
-                  gap: 10,
-                  borderBottom: '2px solid var(--adm-text-primary, #0f172a)',
-                  paddingBottom: 16,
-                  marginBottom: 18,
-                }}
-              >
+              <div className="tx-receipt-head">
                 <div>
-                  <div style={{ fontSize: '1.25rem', fontWeight: 900, color: 'var(--adm-text-primary, #0f172a)' }}>
-                    AD MAFIA MARKETING
-                  </div>
-                  <div style={{ fontSize: '0.76rem', color: 'var(--adm-text-muted, #64748b)', marginTop: 2 }}>
+                  <div className="tx-receipt-brand">AD MAFIA MARKETING</div>
+                  <div className="tx-receipt-sub">
                     Official Payment Acknowledgement &amp; Tax Receipt
                   </div>
-                  <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
+                  <div className="tx-receipt-gst">
                     GSTIN: 24AAACA9928P1Z8 • SAC: 998311 (Digital Advertising)
                   </div>
                 </div>
-                <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontWeight: 800, fontFamily: 'monospace', fontSize: '0.94rem', color: 'var(--adm-text-primary, #0f172a)' }}>
+                <div className="tx-receipt-meta">
+                  <div className="tx-receipt-no">
                     {activeReceipt.receiptNo || activeReceipt.receiptNumber || 'RCP-2026-1001'}
                   </div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--adm-text-muted, #64748b)' }}>
+                  <div className="tx-receipt-date">
                     Date: {formatIndianDateTime(activeReceipt.date, activeReceipt.createdAt)}
                   </div>
-                  <span
-                    style={{
-                      display: 'inline-block',
-                      background: 'var(--adm-soft-emerald-bg, #ecfdf5)',
-                      color: '#059669',
-                      border: '1px solid var(--adm-soft-emerald-border, #a7f3d0)',
-                      fontWeight: 800,
-                      fontSize: '0.7rem',
-                      padding: '2px 8px',
-                      borderRadius: 9999,
-                      marginTop: 4,
-                    }}
-                  >
-                    PAID &amp; SETTLED
-                  </span>
+                  <span className="tx-status-pill is-verified">PAID &amp; SETTLED</span>
                 </div>
               </div>
 
               {/* Billed To Details */}
-              <div
-                style={{
-                  background: 'var(--adm-bg-subtle, #f8fafc)',
-                  padding: 14,
-                  borderRadius: 10,
-                  marginBottom: 18,
-                  border: '1px solid var(--adm-border, #e2e8f0)',
-                }}
-              >
-                <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', fontWeight: 800, color: 'var(--adm-text-muted, #64748b)', marginBottom: 4 }}>
-                  CUSTOMER / BILLED TO:
-                </div>
-                <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)' }}>
-                  {rcptIdentity.displayName}
-                </div>
-                <div style={{ fontSize: '0.8rem', color: 'var(--adm-text-body, #475569)', marginTop: 2 }}>
-                  Attention: <b>{rcptIdentity.contactPerson}</b> • Phone: <b>+91 {cleanPhone}</b> • Location: {activeReceipt.city || 'India'}
+              <div className="tx-receipt-billed">
+                <div className="saas-drawer-kv-label">CUSTOMER / BILLED TO</div>
+                <div className="tx-receipt-billed-name">{rcptIdentity.displayName}</div>
+                <div className="tx-receipt-billed-sub">
+                  Attention: <b>{rcptIdentity.contactPerson}</b> • Phone:{' '}
+                  <b>+91 {cleanPhone}</b> • Location: {activeReceipt.city || 'India'}
                 </div>
               </div>
 
-              {/* Particulars Table */}
-              <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 20 }}>
-                <thead>
-                  <tr style={{ background: 'var(--adm-bg-muted, #f1f5f9)', borderBottom: '1px solid var(--adm-border-strong, #cbd5e1)' }}>
-                    <th style={{ padding: '8px 10px', textAlign: 'left', fontSize: '0.76rem', fontWeight: 800, color: 'var(--adm-text-body, #334155)' }}>
-                      Particulars / Service Description
-                    </th>
-                    <th style={{ padding: '8px 10px', textAlign: 'center', fontSize: '0.76rem', fontWeight: 800, color: 'var(--adm-text-body, #334155)' }}>
-                      SAC
-                    </th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right', fontSize: '0.76rem', fontWeight: 800, color: 'var(--adm-text-body, #334155)' }}>
-                      Amount
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr style={{ borderBottom: '1px solid var(--adm-border-subtle, #f1f5f9)' }}>
-                    <td style={{ padding: '12px 10px', fontSize: '0.84rem' }}>
-                      <div style={{ fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)' }}>
-                        {activeReceipt.typeLabel || 'Verified B2B Lead Generation & Growth Service'}
-                      </div>
-                      <div style={{ fontSize: '0.74rem', color: 'var(--adm-text-muted, #64748b)' }}>
-                        {activeReceipt.description || 'Marketing Wallet Balance & Campaign Deployment'}
-                      </div>
-                    </td>
-                    <td style={{ padding: '12px 10px', textAlign: 'center', fontSize: '0.8rem', fontFamily: 'monospace', color: 'var(--adm-text-muted, #64748b)' }}>
-                      998311
-                    </td>
-                    <td style={{ padding: '12px 10px', textAlign: 'right', fontWeight: 800, fontSize: '0.94rem', color: 'var(--adm-text-primary, #0f172a)' }}>
-                      {formatINR(activeReceipt.amount)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+              {/* Particulars Table (scroll-safe on small phones) */}
+              <div className="tx-receipt-table-wrap">
+                <table className="tx-receipt-table">
+                  <thead>
+                    <tr>
+                      <th>Particulars / Service Description</th>
+                      <th style={{ textAlign: 'center' }}>SAC</th>
+                      <th style={{ textAlign: 'right' }}>Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>
+                        <div className="tx-receipt-item-title">
+                          {activeReceipt.typeLabel ||
+                            'Verified B2B Lead Generation & Growth Service'}
+                        </div>
+                        <div className="tx-receipt-item-sub">
+                          {activeReceipt.description ||
+                            'Marketing Wallet Balance & Campaign Deployment'}
+                        </div>
+                      </td>
+                      <td className="tx-receipt-sac">998311</td>
+                      <td className="tx-receipt-item-amt">{formatINR(activeReceipt.amount)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
 
               {/* Total Summary */}
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '14px 16px', background: 'var(--adm-receipt-total-bg, #0f172a)', border: '1px solid var(--adm-border-strong, transparent)', color: '#ffffff',
-                  borderRadius: 10,
-                  marginBottom: 20,
-                }}
-              >
+              <div className="tx-receipt-total">
                 <div>
-                  <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Payment Method &amp; Reference:</div>
-                  <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>
+                  <div className="tx-receipt-total-label">Payment Method &amp; Reference</div>
+                  <div className="tx-receipt-total-ref">
                     {activeReceipt.paymentMode} • UTR: {activeReceipt.ref}
                   </div>
                 </div>
-                <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>TOTAL SETTLED</div>
-                  <div style={{ fontSize: '1.3rem', fontWeight: 900, color: '#10b981' }}>
-                    {formatINR(activeReceipt.amount)}
-                  </div>
+                <div className="tx-receipt-total-right">
+                  <div className="tx-receipt-total-label">TOTAL SETTLED</div>
+                  <div className="tx-receipt-total-amt">{formatINR(activeReceipt.amount)}</div>
                 </div>
               </div>
 
               {/* Modal Actions */}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <div className="tx-receipt-actions">
                 <button
                   type="button"
                   className="sales-btn-secondary"
                   onClick={() => window.print()}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
                 >
-                  <Printer size={15} /> Print Receipt
+                  <Printer size={15} />
+                  <span>Print Receipt</span>
                 </button>
                 <button
                   type="button"
@@ -1423,4 +1485,3 @@ export default function MasterTransactionLogsDesk({
     </div>
   );
 }
-
