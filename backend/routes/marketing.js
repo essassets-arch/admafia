@@ -508,17 +508,27 @@ marketingRouter.get('/customers', async (req, res) => {
     const andClauses = [{ $or: [{ profileStatus: 'complete' }, { kycPercent: 100 }] }];
 
     if (q && q.trim()) {
-      const rx = ciRegex(q.trim());
-      andClauses.push({
-        $or: [
+      const tokens = q.trim().split(/\s+/).filter(Boolean).slice(0, 5);
+      for (const rawTok of tokens) {
+        const cleanHandle = rawTok.replace(/^@/, '');
+        const cleanCode = rawTok.replace(/^#/, '');
+        const digitsOnly = rawTok.replace(/\D/g, '');
+        const rx = ciRegex(rawTok);
+        const orTerms = [
           { companyName: rx },
           { contactPerson: rx },
+          { username: cleanHandle ? ciRegex(cleanHandle) : rx },
+          { marketingCode: cleanCode ? ciRegex(cleanCode) : rx },
           { phone: rx },
           { email: rx },
           { city: rx },
           { category: rx },
-        ],
-      });
+        ];
+        if (digitsOnly.length >= 4 && digitsOnly !== rawTok) {
+          orTerms.push({ phone: ciRegex(digitsOnly) });
+        }
+        andClauses.push({ $or: orTerms });
+      }
     }
 
     if (category && category !== 'all') andClauses.push({ category });

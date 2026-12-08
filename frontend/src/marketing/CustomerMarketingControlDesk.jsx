@@ -27,6 +27,7 @@ import {
   CampaignRunWindowCard,
   promptEditCampaignTiming,
 } from '../utils/campaignTimerFormat';
+import TargetCustomerSmartSearch from './TargetCustomerSmartSearch';
 
 const DAYS_OF_WEEK = [
   { code: 'MON', label: 'Monday', short: 'Mon', initial: 'M' },
@@ -51,6 +52,7 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [selectedCampaignCustomer, setSelectedCampaignCustomer] = useState(null);
   const [selectedPostId, setSelectedPostId] = useState('');
   const [approvedPostsForCustomer, setApprovedPostsForCustomer] = useState([]);
   const [campaignName, setCampaignName] = useState('');
@@ -135,25 +137,38 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
       });
   }, [isCreateModalOpen, selectedCustomerId]);
 
-  const handleCustomerSelectedForCampaign = (custId) => {
+  const handleCustomerSelectedForCampaign = (custOrId) => {
+    const found =
+      custOrId && typeof custOrId === 'object'
+        ? custOrId
+        : customers.find((c) => c.id === custOrId) || null;
+    const custId = found ? found.id : (typeof custOrId === 'string' ? custOrId : '');
     setSelectedCustomerId(custId);
-    const found = customers.find((c) => c.id === custId);
+    setSelectedCampaignCustomer(found);
     if (found) {
       setCampaignName(`${found.name} - Meta Inbound Ads`);
       setCreateMarketingCode(found.marketingCode || '');
+    } else {
+      setCampaignName('');
+      setCreateMarketingCode('');
     }
   };
 
   const handleOpenCreateCampaign = (customer = null) => {
     if (customer) {
       setSelectedCustomerId(customer.id);
+      setSelectedCampaignCustomer(customer);
       setCampaignName(`${customer.name} - Meta Inbound Ads`);
       setCreateMarketingCode(customer.marketingCode || '');
     } else if (customers.length > 0) {
       setSelectedCustomerId(customers[0].id);
+      setSelectedCampaignCustomer(customers[0]);
       setCampaignName(`${customers[0].name} - Meta Inbound Ads`);
       setCreateMarketingCode(customers[0].marketingCode || '');
     } else {
+      setSelectedCustomerId('');
+      setSelectedCampaignCustomer(null);
+      setCampaignName('');
       setCreateMarketingCode('');
     }
     setIsCreateModalOpen(true);
@@ -244,7 +259,10 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
       return;
     }
 
-    const cust = customers.find((c) => c.id === selectedCustomerId);
+    const cust =
+      selectedCampaignCustomer?.id === selectedCustomerId
+        ? selectedCampaignCustomer
+        : customers.find((c) => c.id === selectedCustomerId);
     const dailySpend = cust ? (cust.dailyAdSpend || 300) : 300;
 
     const shouldStart = submitMode === 'start';
@@ -1297,19 +1315,13 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
                   <label className="mkt-form-label">
                     Target Customer <span className="req">*</span>
                   </label>
-                  <select
-                    className="mkt-form-select"
-                    value={selectedCustomerId}
-                    onChange={(e) => handleCustomerSelectedForCampaign(e.target.value)}
-                    required
-                  >
-                    <option value="">-- Select Completed Customer --</option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} — {c.category} (Bal: ₹{c.availableBalance})
-                      </option>
-                    ))}
-                  </select>
+                  <TargetCustomerSmartSearch
+                    customers={customers}
+                    selectedCustomerId={selectedCustomerId}
+                    selectedCustomer={selectedCampaignCustomer}
+                    onSelect={(cust) => handleCustomerSelectedForCampaign(cust)}
+                    onClear={() => handleCustomerSelectedForCampaign('')}
+                  />
                 </div>
 
                 <div className="mkt-form-group">
@@ -1394,7 +1406,10 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
                     style={{ fontFamily: 'monospace', fontWeight: 700, letterSpacing: '0.5px' }}
                   />
                   {(() => {
-                    const selCust = customers.find((x) => x.id === selectedCustomerId);
+                    const selCust =
+                      selectedCampaignCustomer?.id === selectedCustomerId
+                        ? selectedCampaignCustomer
+                        : customers.find((x) => x.id === selectedCustomerId);
                     if (!selCust) return null;
                     const copyPreview = buildClientAdCopyBundle(selCust, createMarketingCode || selCust.marketingCode);
                     return (
