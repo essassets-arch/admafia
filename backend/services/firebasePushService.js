@@ -437,7 +437,7 @@ export async function dispatchOutboxNotification(event) {
         type: 'SCHEDULE_SLOTS_BOOKED',
         title: `📅 Client Pre-Booked Delivery${codeTag}`,
         body: `${p.companyName || 'Client'} paid ₹${Number(p.totalDeducted || 0).toLocaleString('en-IN')} for ${datesText}. Prepare creative & start campaign on time!`,
-        deepLink: '/marketing/active-schedule',
+        deepLink: '/marketing/customer-marketing',
         metadata: { customerId: p.customerId || '', bookedDates: p.bookedDates || [] },
       });
       break;
@@ -449,7 +449,7 @@ export async function dispatchOutboxNotification(event) {
         type: 'SCHEDULE_SLOT_UNBOOKED',
         title: `↩️ Future Delivery Slot Cancelled${codeTag}`,
         body: `${p.companyName || 'Client'} cancelled future slot ${p.dateIso || ''} (₹${p.refundedAmount || 0} returned to wallet).`,
-        deepLink: '/marketing/active-schedule',
+        deepLink: '/marketing/customer-marketing',
         metadata: { customerId: p.customerId || '', dateIso: p.dateIso || '' },
       });
       break;
@@ -461,7 +461,7 @@ export async function dispatchOutboxNotification(event) {
         type: 'PAID_CAMPAIGN_NOT_STARTED',
         title: `🚨 URGENT: Paid Client Campaign OFF${codeTag}`,
         body: `${p.companyName || 'Client'} PAID ₹${p.dailyBudget || 300} for Today (${p.dateIso || ''}), but Marketing campaign is NOT Running! Start immediately.`,
-        deepLink: '/marketing/active-schedule',
+        deepLink: '/marketing/customer-marketing',
         metadata: { customerId: p.customerId || '', dateIso: p.dateIso || '' },
       });
       break;

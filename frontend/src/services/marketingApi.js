@@ -239,16 +239,7 @@ export const marketingApi = {
       method: 'POST',
     }),
 
-  // Daily Active Client Schedule, Actual Ad Spend (50% Preset) & SLA Bottlenecks
-  getActiveDeliverySchedule: (params = {}) => {
-    const qs = new URLSearchParams();
-    Object.entries(params).forEach(([k, v]) => {
-      if (v !== undefined && v !== null && v !== '') qs.append(k, v);
-    });
-    const queryStr = qs.toString() ? `?${qs.toString()}` : '';
-    return opsRequest(`/ops/active-schedule${queryStr}`);
-  },
-
+  // Actual Ad Spend (50% Preset) & SLA Bottlenecks
   saveDailyAdSpend: (payload) =>
     opsRequest('/ops/ad-spend', {
       method: 'PUT',

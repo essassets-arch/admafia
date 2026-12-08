@@ -1550,7 +1550,7 @@ operationsCycleRouter.get(
             waitMinutes: waitMins,
             waitFormatted: formatDurationShort(waitMins),
             issue: `Client scheduled for leads TODAY (₹${sched.dailyBudget}/d) — Campaign is NOT Running!`,
-            actionHref: '/marketing/active-schedule',
+            actionHref: '/marketing/customer-marketing',
           });
         }
 
