@@ -13,16 +13,11 @@ import {
   Check,
   Copy,
   Edit3,
-  Sparkles,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import marketingApi from '../services/marketingApi';
 import { SmartTable } from '../components/SmartTabulator';
-import {
-  buildClientAdCopyBundle,
-  normalizeDisplayAmmCode,
-  MarketingAdCopyModal,
-} from '../utils/marketingAdCopy';
+import { normalizeDisplayAmmCode } from '../utils/marketingAdCopy';
 import {
   CampaignRunWindowCard,
   promptEditCampaignTiming,
@@ -67,7 +62,6 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
   const [editPreset, setEditPreset] = useState('weekdays');
   const [savingPacing, setSavingPacing] = useState(false);
   const [copiedCellKey, setCopiedCellKey] = useState('');
-  const [adCopyModalCustomer, setAdCopyModalCustomer] = useState(null);
 
   const handleQuickCopy = (text, key) => {
     if (!text) return;
@@ -354,7 +348,6 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
     const defaultCode = normalizeDisplayAmmCode(
       cust.marketingCode || activeCampaign?.marketingCode || activeCampaign?.externalCampaignId || ''
     );
-    const previewAdCopy = buildClientAdCopyBundle(cust, defaultCode);
 
     const { value: enteredCode, isConfirmed } = await Swal.fire({
       title: `Start Marketing: ${cust.name}`,
@@ -371,10 +364,6 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
             <div style="margin-bottom: 4px;">Current Wallet Balance: <strong>₹${balance.toLocaleString('en-IN')}</strong></div>
             <div style="margin-bottom: 6px;">Balance After Today's Deduction: <strong style="color: #10b981;">₹${(balance - spend).toLocaleString('en-IN')}</strong></div>
           `}
-          <div style="margin-top: 8px; padding: 10px; background: rgba(99, 102, 241, 0.1); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: 8px; font-size: 0.8rem;">
-            <strong>Ad / WhatsApp Pre-fill Text to Paste:</strong><br/>
-            <code style="display:block; margin-top:4px; white-space:pre-wrap;">${previewAdCopy.whatsappGreeting}</code>
-          </div>
           <div style="margin-top: 14px; margin-bottom: 4px; font-weight: 700; font-size: 0.86rem;">
             Assigned #AMM Marketing Code:
           </div>
@@ -496,7 +485,7 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
       Swal.fire({
         icon: 'success',
         title: `Code Saved: ${savedCode}`,
-        text: `Ad text & chatbot routing updated to ${savedCode}.`,
+        text: `Marketing code & chatbot routing updated to ${savedCode}.`,
         timer: 1500,
         showConfirmButton: false,
       });
@@ -623,12 +612,12 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
           <table className="marketing-table">
             <thead>
               <tr>
-                <th style={{ width: '18%' }}>Customer / Business</th>
-                <th style={{ width: '10%' }}>Category</th>
-                <th style={{ width: '25%' }}>Marketing Code &amp; Ad Copy</th>
-                <th style={{ width: '23%' }}>Marketing Pacing &amp; Schedule</th>
-                <th style={{ width: '11%' }}>Ad Wallet</th>
-                <th style={{ width: '13%' }}>Marketing Actions</th>
+                <th style={{ width: '22%' }}>Customer / Business</th>
+                <th style={{ width: '11%' }}>Category</th>
+                <th style={{ width: '14%' }}>Marketing Code</th>
+                <th style={{ width: '27%' }}>Marketing Pacing &amp; Schedule</th>
+                <th style={{ width: '12%' }}>Ad Wallet</th>
+                <th style={{ width: '14%' }}>Marketing Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -682,7 +671,6 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
                     '';
                   const resolvedCode = normalizeDisplayAmmCode(rawResolvedCode);
                   const isCodeFilled = Boolean(resolvedCode);
-                  const adCopy = buildClientAdCopyBundle(c, resolvedCode);
                   const activeDays = c.activeDays && c.activeDays.length > 0 ? c.activeDays : ['MON', 'TUE', 'WED', 'THU', 'FRI'];
                   const isTodayActive = activeDays.includes(todayItem.code);
                   const dailySpend = c.dailyAdSpend || 300;
@@ -788,136 +776,68 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
                         <span className="mkt-pill mkt-pill-slate">{c.category}</span>
                       </td>
 
-                      {/* 3. Marketing Code (#AMM01+) & Direct Copyable Ad Text */}
+                      {/* 3. Marketing Code (#AMM01+) */}
                       <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 210 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            {isCodeFilled ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleQuickCopy(resolvedCode, `code_${c.id}`)}
-                                  title="Click to copy #AMM marketing code"
-                                  style={{
-                                    background: 'linear-gradient(135deg, #4f46e5, #6366f1)',
-                                    color: '#ffffff',
-                                    border: 'none',
-                                    borderRadius: 7,
-                                    padding: '4px 10px',
-                                    fontSize: '0.78rem',
-                                    fontWeight: 900,
-                                    fontFamily: 'monospace',
-                                    letterSpacing: '0.03em',
-                                    cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 5,
-                                  }}
-                                >
-                                  <span>{resolvedCode}</span>
-                                  {copiedCellKey === `code_${c.id}` ? <Check size={12} /> : <Copy size={12} />}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleEditMarketingCode(c)}
-                                  title="Edit marketing code"
-                                  style={{
-                                    background: 'transparent',
-                                    border: '1px solid var(--adm-border, #cbd5e1)',
-                                    borderRadius: 6,
-                                    padding: '3px 6px',
-                                    cursor: 'pointer',
-                                    color: 'var(--adm-text-muted, #64748b)',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                  }}
-                                >
-                                  <Edit3 size={12} />
-                                </button>
-                              </>
-                            ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          {isCodeFilled ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleQuickCopy(resolvedCode, `code_${c.id}`)}
+                                title="Click to copy #AMM marketing code"
+                                style={{
+                                  background: 'linear-gradient(135deg, #4f46e5, #6366f1)',
+                                  color: '#ffffff',
+                                  border: 'none',
+                                  borderRadius: 7,
+                                  padding: '4px 10px',
+                                  fontSize: '0.78rem',
+                                  fontWeight: 900,
+                                  fontFamily: 'monospace',
+                                  letterSpacing: '0.03em',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                }}
+                              >
+                                <span>{resolvedCode}</span>
+                                {copiedCellKey === `code_${c.id}` ? <Check size={12} /> : <Copy size={12} />}
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => handleEditMarketingCode(c)}
-                                className="mkt-pill mkt-pill-rose"
+                                title="Edit marketing code"
                                 style={{
-                                  border: 'none',
+                                  background: 'transparent',
+                                  border: '1px solid var(--adm-border, #cbd5e1)',
+                                  borderRadius: 6,
+                                  padding: '3px 6px',
                                   cursor: 'pointer',
-                                  fontSize: '0.73rem',
-                                  fontWeight: 800,
-                                  padding: '4px 10px',
+                                  color: 'var(--adm-text-muted, #64748b)',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
                                 }}
                               >
-                                + Generate #AMM Code
+                                <Edit3 size={12} />
                               </button>
-                            )}
-                          </div>
-
-                          {/* Ready-to-copy Ad / WhatsApp Greeting Text directly below the code */}
-                          <div
-                            style={{
-                              background: 'var(--adm-bg-subtle, rgba(99, 102, 241, 0.07))',
-                              border: '1px solid var(--adm-border, rgba(148, 163, 184, 0.25))',
-                              borderRadius: 8,
-                              padding: '6px 8px',
-                              fontSize: '0.72rem',
-                              lineHeight: 1.38,
-                              color: 'var(--adm-text-body, #334155)',
-                            }}
-                          >
-                            <div style={{ fontSize: '0.64rem', fontWeight: 800, color: '#6366f1', textTransform: 'uppercase', marginBottom: 2 }}>
-                              Ad / WhatsApp Text to Paste:
-                            </div>
-                            <div style={{ wordBreak: 'break-word', fontWeight: 600 }}>
-                              {adCopy.whatsappGreeting}
-                            </div>
-                          </div>
-
-                          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                            </>
+                          ) : (
                             <button
                               type="button"
-                              onClick={() => handleQuickCopy(adCopy.whatsappGreeting, `wa_${c.id}`)}
+                              onClick={() => handleEditMarketingCode(c)}
+                              className="mkt-pill mkt-pill-rose"
                               style={{
-                                background: copiedCellKey === `wa_${c.id}` ? '#059669' : 'rgba(16, 185, 129, 0.14)',
-                                color: copiedCellKey === `wa_${c.id}` ? '#ffffff' : '#10b981',
-                                border: '1px solid rgba(16, 185, 129, 0.35)',
-                                borderRadius: 6,
-                                padding: '3px 8px',
-                                fontSize: '0.69rem',
-                                fontWeight: 800,
+                                border: 'none',
                                 cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 4,
-                              }}
-                              title="Copy WhatsApp Pre-filled Greeting Message for Ad"
-                            >
-                              {copiedCellKey === `wa_${c.id}` ? <Check size={11} /> : <Copy size={11} />}
-                              <span>{copiedCellKey === `wa_${c.id}` ? 'Copied!' : 'Copy Ad Text'}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => setAdCopyModalCustomer({ customer: c, code: resolvedCode })}
-                              style={{
-                                background: 'rgba(99, 102, 241, 0.12)',
-                                color: '#818cf8',
-                                border: '1px solid rgba(99, 102, 241, 0.32)',
-                                borderRadius: 6,
-                                padding: '3px 8px',
-                                fontSize: '0.69rem',
+                                fontSize: '0.73rem',
                                 fontWeight: 800,
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 4,
+                                padding: '4px 10px',
                               }}
-                              title="Open Primary Caption, Headline, WhatsApp Greeting & Campaign Name"
                             >
-                              <Sparkles size={11} />
-                              <span>All Ad Places</span>
+                              + Generate #AMM Code
                             </button>
-                          </div>
+                          )}
                         </div>
                       </td>
 
@@ -1405,51 +1325,6 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
                     onChange={(e) => setCreateMarketingCode(e.target.value.toUpperCase())}
                     style={{ fontFamily: 'monospace', fontWeight: 700, letterSpacing: '0.5px' }}
                   />
-                  {(() => {
-                    const selCust =
-                      selectedCampaignCustomer?.id === selectedCustomerId
-                        ? selectedCampaignCustomer
-                        : customers.find((x) => x.id === selectedCustomerId);
-                    if (!selCust) return null;
-                    const copyPreview = buildClientAdCopyBundle(selCust, createMarketingCode || selCust.marketingCode);
-                    return (
-                      <div
-                        style={{
-                          marginTop: 8,
-                          padding: '8px 10px',
-                          borderRadius: 8,
-                          background: 'var(--adm-bg-subtle, rgba(99, 102, 241, 0.08))',
-                          border: '1px solid var(--adm-border, rgba(99, 102, 241, 0.25))',
-                          fontSize: '0.76rem',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                          <strong style={{ color: '#6366f1', fontSize: '0.7rem', textTransform: 'uppercase' }}>
-                            WhatsApp / Ad Text to Paste ({copyPreview.code}):
-                          </strong>
-                          <button
-                            type="button"
-                            onClick={() => handleQuickCopy(copyPreview.whatsappGreeting, 'modal_copy')}
-                            style={{
-                              background: '#059669',
-                              color: '#fff',
-                              border: 'none',
-                              borderRadius: 6,
-                              padding: '2px 8px',
-                              fontSize: '0.7rem',
-                              fontWeight: 800,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            {copiedCellKey === 'modal_copy' ? '✓ Copied!' : 'Copy Ad Text'}
-                          </button>
-                        </div>
-                        <div style={{ color: 'var(--adm-text-primary, #0f172a)', fontWeight: 600 }}>
-                          {copyPreview.whatsappGreeting}
-                        </div>
-                      </div>
-                    );
-                  })()}
                 </div>
               </div>
 
@@ -1613,11 +1488,6 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
           </div>
         </div>
       )}
-      <MarketingAdCopyModal
-        customer={adCopyModalCustomer?.customer || null}
-        marketingCode={adCopyModalCustomer?.code || ''}
-        onClose={() => setAdCopyModalCustomer(null)}
-      />
     </div>
   );
 }
