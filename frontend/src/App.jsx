@@ -3,11 +3,12 @@ import Swal from 'sweetalert2';
 import { 
   Menu, X, ChevronRight, ChevronDown, Laptop, Shield, 
   Crown, Sparkles, Palette, Briefcase, Layers, ArrowRight, CheckCircle2,
-  Mail, Phone, MessageCircle 
+  Mail, Phone, MessageCircle, Play
 } from 'lucide-react';
 import MetaAdsCalculator from './components/MetaAdsCalculator';
 import WhatsAppWidget from './components/WhatsAppWidget';
 import HomepageLaunchOfferStrip from './components/HomepageLaunchOfferStrip';
+import WebsiteExplainerSection from './components/WebsiteExplainerSection';
 import countryService, { formatDailyRate, formatDailyBudget, formatMonthlySpend, formatCurrency } from './services/countryService';
 import adminAuthApi from './services/adminAuthApi';
 import crmApi from './services/crmApi';
@@ -1261,9 +1262,14 @@ export default function App({ initialCountry = null } = {}) {
                     </span>
                   </a>
                 )}
-                <a className="btn alt btn-hero-secondary" href="#pricing">
-                  Estimate Monthly Leads ↓
-                </a>
+                <button
+                  type="button"
+                  className="btn alt btn-hero-secondary"
+                  onClick={() => window.dispatchEvent(new CustomEvent('admafia:play-explainer'))}
+                >
+                  <Play size={16} fill="currentColor" aria-hidden="true" />
+                  <span>Watch 2-Min Guide</span>
+                </button>
               </div>
               <div className="hero-cta-trust-strip">
                 <span>
@@ -1319,6 +1325,17 @@ export default function App({ initialCountry = null } = {}) {
           onOpenOfferModal={(detail) => {
             window.dispatchEvent(new CustomEvent('admafia:open-launch-offer', { detail }));
           }}
+        />
+
+        {/* Official 2-Minute 16:9 Hinglish Walkthrough Video Section */}
+        <WebsiteExplainerSection
+          dailyRate={dailyRate}
+          isAuthenticated={Boolean(currentUser)}
+          onPrimaryAction={(e) =>
+            currentUser
+              ? (e?.preventDefault?.(), navigateTo('/app/lead#app/dashboard', 'portal'))
+              : openRegisterWizard(e)
+          }
         />
 
         {/* Section 2: Affordable Lead Generation Services Starting at Daily Minimum */}

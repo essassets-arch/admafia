@@ -6,4 +6,5 @@ backend/pgdata
 backend/uploads
 frontend/.env
 frontend/dist
+marketing-videos
 **/*.log
