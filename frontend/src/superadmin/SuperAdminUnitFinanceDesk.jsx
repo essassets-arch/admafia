@@ -193,10 +193,10 @@ export default function SuperAdminUnitFinanceDesk() {
   const handleRolloverDay = async (item) => {
     const confirm = await Swal.fire({
       icon: 'warning',
-      title: `Rollover ₹${item.paidAmount || 300} to ${item.companyName}?`,
-      html: `Client <strong>${item.companyName} (${item.marketingCode || ''})</strong> paid for <strong>${item.dateIso}</strong>, with <strong>0 leads &amp; 0 confirmed ad spend</strong>.<br/><br/>This credits <strong>₹${item.paidAmount || 300}</strong> back to their Growth Wallet so they can schedule another day.`,
+      title: `Rollover ₹${item.paidAmount || 550} to ${item.companyName}?`,
+      html: `Client <strong>${item.companyName} (${item.marketingCode || ''})</strong> paid for <strong>${item.dateIso}</strong>, with <strong>0 leads &amp; 0 confirmed ad spend</strong>.<br/><br/>This credits <strong>₹${item.paidAmount || 550}</strong> back to their Growth Wallet so they can schedule another day.`,
       showCancelButton: true,
-      confirmButtonText: `Credit ₹${item.paidAmount || 300} Rollover`,
+      confirmButtonText: `Credit ₹${item.paidAmount || 550} Rollover`,
       confirmButtonColor: '#059669',
     });
     if (!confirm.isConfirmed) return;

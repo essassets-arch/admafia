@@ -75,7 +75,7 @@ export default function LeadPipelineInbox({
   leads = [],
   customer,
   walletBalance = 0,
-  dailyAdSpend = 300,
+  dailyAdSpend = 550,
   initialFilter = 'all',
   onUpdateLead,
   onOpenScheduleFollowUp,
@@ -169,7 +169,7 @@ export default function LeadPipelineInbox({
   };
 
   const lockedHeldCount = Number(customer?.lockedHeldLeadsCount ?? customer?.heldLeadsCount ?? 0);
-  const effectiveDaily = Number(dailyAdSpend || customer?.dailyAdSpend || 300);
+  const effectiveDaily = Number(dailyAdSpend || customer?.dailyAdSpend || 550);
   const topupShortfallForUnlock = Math.max(effectiveDaily, Math.ceil(effectiveDaily - walletBalance));
 
   return (

@@ -396,17 +396,17 @@ async function main() {
       JSON.stringify(restoreFail.json)
     );
 
-    const deduct1 = await req('POST', '/api/wallets/deduct', { customerId: custId, amount: 500 });
+    const deduct1 = await req('POST', '/api/wallets/deduct', { customerId: custId, amount: 550 });
     check(
-      'POST /api/wallets/deduct deducts ₹500 (balance -> ₹3080) & activates campaign',
-      deduct1.status === 200 && deduct1.json.alreadyDeducted === false && deduct1.json.walletBalance === 3080,
+      'POST /api/wallets/deduct deducts ₹550 (balance -> ₹3030) & activates campaign',
+      deduct1.status === 200 && deduct1.json.alreadyDeducted === false && deduct1.json.walletBalance === 3030,
       JSON.stringify(deduct1.json)
     );
 
-    const deduct2 = await req('POST', '/api/wallets/deduct', { customerId: custId, amount: 500 });
+    const deduct2 = await req('POST', '/api/wallets/deduct', { customerId: custId, amount: 550 });
     check(
-      'Second POST /api/wallets/deduct same day is idempotent (balance stays ₹3080)',
-      deduct2.status === 200 && deduct2.json.alreadyDeducted === true && deduct2.json.walletBalance === 3080,
+      'Second POST /api/wallets/deduct same day is idempotent (balance stays ₹3030)',
+      deduct2.status === 200 && deduct2.json.alreadyDeducted === true && deduct2.json.walletBalance === 3030,
       JSON.stringify(deduct2.json)
     );
 

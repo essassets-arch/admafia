@@ -330,7 +330,7 @@ async function buildCustomerRows(customers) {
         available_balance: w ? w.availableBalance || 0 : 0,
         daily_ad_spend: w && w.dailyAdSpend !== null && w.dailyAdSpend !== undefined
           ? w.dailyAdSpend
-          : (walletCurrency === 'INR' ? 300 : 10),
+          : (walletCurrency === 'INR' ? 550 : 10),
         total_paid: w ? w.totalLifetimePaid || 0 : 0,
         ad_campaign_active: w ? Boolean(w.adCampaignActive) : false,
         active_days: w && w.activeDays ? w.activeDays : '',
@@ -387,12 +387,12 @@ function mapCustomerRow(r) {
     completedAt: r.completed_at,
     updatedAt: r.updated_at,
     availableBalance: Number(r.available_balance || 0),
-    dailyAdSpend: Number(r.daily_ad_spend || 300),
+    dailyAdSpend: Number(r.daily_ad_spend || 550),
     totalPaid: Number(r.total_paid || 0),
     adCampaignActive: Boolean(r.ad_campaign_active),
     activeDays: resolveActiveDays(r.active_days),
     schedulePreset: r.schedule_preset || 'custom',
-    runwayDays: Math.floor(Number(r.available_balance || 0) / Math.max(Number(r.daily_ad_spend || 300), 1)),
+    runwayDays: Math.floor(Number(r.available_balance || 0) / Math.max(Number(r.daily_ad_spend || 550), 1)),
     totalLeadsCount: Number(r.total_leads_count || 0),
     heldLeadsCount: Number(r.held_leads_count || 0),
     lastDeductedAt: r.last_deducted_at,
@@ -400,7 +400,7 @@ function mapCustomerRow(r) {
     isDeductedToday: isDeductedToday(r.last_deducted_at, new Date(), r.booked_dates),
     isLowBalance:
       !isDeductedToday(r.last_deducted_at, new Date(), r.booked_dates) &&
-      (Number(r.available_balance || 0) < Number(r.daily_ad_spend || 300) || Number(r.available_balance || 0) <= 0),
+      (Number(r.available_balance || 0) < Number(r.daily_ad_spend || 550) || Number(r.available_balance || 0) <= 0),
     approvedPostsCount: Number(r.approved_posts_count || 0),
     draftPostsCount: Number(r.draft_posts_count || 0),
     pendingPostsCount: Number(r.pending_posts_count || 0),
@@ -645,7 +645,7 @@ marketingRouter.get('/customers/:id/wallet-transactions', async (req, res) => {
     ]);
 
     const availableBalance = Number(wallet?.availableBalance || 0);
-    const dailyAdSpend = Number(wallet?.dailyAdSpend || (wallet?.currency === 'USD' ? 10 : 300));
+    const dailyAdSpend = Number(wallet?.dailyAdSpend || (wallet?.currency === 'USD' ? 10 : 550));
 
     res.json({
       ok: true,
@@ -1645,7 +1645,7 @@ marketingRouter.get('/campaigns', async (req, res) => {
             targetAudience: r.targetAudience,
             startDate: r.startDate,
             endDate: r.endDate,
-            dailyBudget: Number(r.dailyBudget || 300),
+            dailyBudget: Number(r.dailyBudget || 550),
             totalBudget: Number(campaignBudgetTotal(r) || 0),
             status: r.status,
             externalPlatformStatus: r.externalPlatformStatus,
@@ -1690,13 +1690,13 @@ marketingRouter.post('/campaigns', async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Customer not found.' });
     }
     const savedCurrency = String(customer.currency || 'INR').toUpperCase();
-    const minimumDailyBudget = savedCurrency === 'INR' ? 300 : savedCurrency === 'USD' ? 10 : null;
+    const minimumDailyBudget = savedCurrency === 'INR' ? 550 : savedCurrency === 'USD' ? 10 : null;
     if (minimumDailyBudget === null) {
       return res.status(409).json({ ok: false, error: 'This wallet currency is unsupported for campaign spending.' });
     }
     const resolvedDailyBudget = dailyBudget === undefined ? minimumDailyBudget : Number(dailyBudget);
     if (!Number.isFinite(resolvedDailyBudget) || resolvedDailyBudget < minimumDailyBudget) {
-      return res.status(400).json({ ok: false, error: `Minimum campaign daily budget is ${savedCurrency === 'INR' ? '₹300' : '$10'}/day.` });
+      return res.status(400).json({ ok: false, error: `Minimum campaign daily budget is ${savedCurrency === 'INR' ? '₹550' : '$10'}/day.` });
     }
 
     // 2. Determine optional creative post (strictly verified whenever explicitly provided;
@@ -1940,13 +1940,13 @@ marketingRouter.post('/campaigns/:id/start', async (req, res) => {
       }
       const balance = Number(wallet.availableBalance || 0);
       const currency = String(wallet.currency || 'INR').toUpperCase();
-      const minimumDailySpend = currency === 'INR' ? 300 : currency === 'USD' ? 10 : null;
+      const minimumDailySpend = currency === 'INR' ? 550 : currency === 'USD' ? 10 : null;
       if (minimumDailySpend === null || String(camp.currency || currency).toUpperCase() !== currency) {
         throw new HttpError(409, 'Campaign and wallet currencies are unsupported or mismatched.');
       }
       const dailySpend = Number(camp.dailyBudget || wallet.dailyAdSpend || minimumDailySpend);
       if (!Number.isFinite(dailySpend) || dailySpend < minimumDailySpend) {
-        throw new HttpError(400, `Campaign daily spend minimum is ${currency === 'INR' ? '₹300' : '$10'}.`);
+        throw new HttpError(400, `Campaign daily spend minimum is ${currency === 'INR' ? '₹550' : '$10'}.`);
       }
 
       const now = new Date();
@@ -2095,7 +2095,7 @@ marketingRouter.post('/customers/:id/start-marketing', async (req, res) => {
             $setOnInsert: {
               _id: `wal_${custId}`,
               availableBalance: 0,
-              dailyAdSpend: initCurrency === 'INR' ? 300 : 10,
+              dailyAdSpend: initCurrency === 'INR' ? 550 : 10,
               adCampaignActive: false,
               currency: initCurrency,
             },
@@ -2112,7 +2112,7 @@ marketingRouter.post('/customers/:id/start-marketing', async (req, res) => {
       if (!wallet) throw new HttpError(400, 'Customer wallet not found.');
       const balance = Number(wallet.availableBalance || 0);
       const currency = String(wallet.currency || 'INR').toUpperCase();
-      const minimumDailySpend = currency === 'INR' ? 300 : currency === 'USD' ? 10 : null;
+      const minimumDailySpend = currency === 'INR' ? 550 : currency === 'USD' ? 10 : null;
       if (minimumDailySpend === null) throw new HttpError(409, 'Unsupported wallet currency.');
       const dailySpend = Number(wallet.dailyAdSpend || minimumDailySpend);
       if (!Number.isFinite(dailySpend) || dailySpend < minimumDailySpend || String(cust.currency || currency).toUpperCase() !== currency) {
@@ -2854,7 +2854,7 @@ marketingRouter.put('/customers/:id/pacing', async (req, res) => {
     const kolkataNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
     const todayDayCode = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][kolkataNow.getDay()];
     const walletCurrency = String(w.currency || 'INR').toUpperCase();
-    const minDaily = walletCurrency === 'INR' ? 300 : walletCurrency === 'USD' ? 10 : null;
+    const minDaily = walletCurrency === 'INR' ? 550 : walletCurrency === 'USD' ? 10 : null;
     if (minDaily === null) return res.status(409).json({ ok: false, error: 'Unsupported wallet currency.' });
     const nextDaily = dailyAdSpend !== undefined ? Math.max(minDaily, Number(dailyAdSpend)) : Number(w.dailyAdSpend);
     const existingDays = Array.isArray(w.activeDays) ? w.activeDays.join(',') : String(w.activeDays || '');
@@ -2967,7 +2967,7 @@ export async function processDailyAdSpendPacing() {
               companyName,
               marketingCode: cust.marketingCode || w.marketingCode || '',
               dateIso: todayDateStr,
-              dailyBudget: Number(w.dailyAdSpend || 300),
+              dailyBudget: Number(w.dailyAdSpend || 550),
             },
           }).catch(() => {});
         }
@@ -3012,7 +3012,7 @@ export async function processDailyAdSpendPacing() {
       }
 
       const balance = Number(w.availableBalance || 0);
-      const spend = Number(w.dailyAdSpend || 300);
+      const spend = Number(w.dailyAdSpend || 550);
 
       let result = { status: 'insufficient', wallet: w };
       // 3. Check customer balance

@@ -368,7 +368,7 @@ export async function dispatchOutboxNotification(event) {
     case 'WALLET_DEBITED': {
       const customerId = p.customerId || p.customer_id || event.aggregateId;
       const balanceAfter = Number(p.balanceAfter ?? p.availableBalance ?? -1);
-      const dailySpend = Number(p.dailyAdSpend || p.amount || 300);
+      const dailySpend = Number(p.dailyAdSpend || p.amount || 550);
       if (customerId && balanceAfter >= 0 && balanceAfter < dailySpend * 2) {
         await createAndPushNotification({
           recipientType: 'customer',
@@ -460,7 +460,7 @@ export async function dispatchOutboxNotification(event) {
       await notifyStaffDepartments(['Marketing'], {
         type: 'PAID_CAMPAIGN_NOT_STARTED',
         title: `🚨 URGENT: Paid Client Campaign OFF${codeTag}`,
-        body: `${p.companyName || 'Client'} PAID ₹${p.dailyBudget || 300} for Today (${p.dateIso || ''}), but Marketing campaign is NOT Running! Start immediately.`,
+        body: `${p.companyName || 'Client'} PAID ₹${p.dailyBudget || 550} for Today (${p.dateIso || ''}), but Marketing campaign is NOT Running! Start immediately.`,
         deepLink: '/marketing/customer-marketing',
         metadata: { customerId: p.customerId || '', dateIso: p.dateIso || '' },
       });
@@ -475,7 +475,7 @@ export async function dispatchOutboxNotification(event) {
           recipientId: customerId,
           type: 'LEAD_HELD_FOR_PAYMENT',
           title: '🔒 New Buyer Enquiry Waiting to Unlock!',
-          body: 'A verified buyer enquiry arrived for your business while delivery is paused/unpaid. Activate Today (₹300) to unlock mobile details instantly!',
+          body: 'A verified buyer enquiry arrived for your business while delivery is paused/unpaid. Activate Today (₹550) to unlock mobile details instantly!',
           deepLink: '/app/lead#app/dashboard',
           metadata: { held: true },
         });
@@ -483,7 +483,7 @@ export async function dispatchOutboxNotification(event) {
       await notifyStaffDepartments(['Sales'], {
         type: 'LEAD_HELD_FOR_PAYMENT',
         title: `📦 Lead Queued in Line-Up (${p.companyName || 'Client'})`,
-        body: `Enquiry held in Line-Up Archive for ${p.companyName || customerId}. Follow up to collect ₹300 & unlock!`,
+        body: `Enquiry held in Line-Up Archive for ${p.companyName || customerId}. Follow up to collect ₹550 & unlock!`,
         deepLink: '/sales#leads',
         metadata: { customerId },
       });

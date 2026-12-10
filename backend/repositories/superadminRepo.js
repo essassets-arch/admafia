@@ -6,6 +6,7 @@ import {
 } from '../models/index.js';
 import { genId } from './tx.js';
 import { recordMongoOutboxEvent } from '../services/mongoOutbox.js';
+import { INDIA_DAILY_BUDGET, resolveIndiaTopupPack } from '../utils/pricingPacks.js';
 
 /**
  * Super Admin data-access helpers (MongoDB / Mongoose).
@@ -122,17 +123,26 @@ export async function creditWalletLedger({
 }) {
   const now = new Date();
   const opts = { new: true, session };
+  const packInfo = resolveIndiaTopupPack(amount, receiptCustomer?.currency || 'INR');
 
+  const incFields = { availableBalance: amount, totalLifetimePaid: amount };
+  const setFields = { updatedAt: now };
+  if (packInfo.bonusCredit > 0) {
+    incFields.promoBalance = packInfo.bonusCredit;
+    incFields.promoTotalIssued = packInfo.bonusCredit;
+    setFields.promoExpiresAt = null;
+    setFields.promoCode = packInfo.days === 30 ? 'PACK_30D_13999' : 'PACK_10D_4999';
+  }
   const update = {
-    $inc: { availableBalance: amount, totalLifetimePaid: amount },
-    $set: { updatedAt: now },
+    $inc: incFields,
+    $set: setFields,
   };
   let wallet;
   if (createWalletIfMissing) {
     update.$setOnInsert = {
       _id: newWalletId,
       currency: 'INR',
-      dailyAdSpend: 300,
+      dailyAdSpend: INDIA_DAILY_BUDGET,
       totalAdSpent: 0,
       adCampaignActive: false,
       createdAt: now,
@@ -142,9 +152,14 @@ export async function creditWalletLedger({
     wallet = await Wallet.findOneAndUpdate({ customerId }, update, opts);
     if (!wallet) throw new Error('Wallet not found for customer.');
   }
-  registerUndo(() =>
-    Wallet.updateOne({ customerId }, { $inc: { availableBalance: -amount, totalLifetimePaid: -amount } })
-  );
+  registerUndo(() => {
+    const undoInc = { availableBalance: -amount, totalLifetimePaid: -amount };
+    if (packInfo.bonusCredit > 0) {
+      undoInc.promoBalance = -packInfo.bonusCredit;
+      undoInc.promoTotalIssued = -packInfo.bonusCredit;
+    }
+    return Wallet.updateOne({ customerId }, { $inc: undoInc });
+  });
 
   const newBalance = round2(wallet.availableBalance);
   const previousBalance = round2(wallet.availableBalance - amount);

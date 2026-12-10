@@ -98,7 +98,7 @@ export async function getCustomerWorkspaceView(customerId) {
         completedAt: '$completedAt',
         balance: { $ifNull: ['$wallet.availableBalance', 0] },
         walletBalance: { $ifNull: ['$wallet.availableBalance', 0] },
-        dailyPacing: { $ifNull: ['$wallet.dailyAdSpend', 300] },
+        dailyPacing: { $ifNull: ['$wallet.dailyAdSpend', 550] },
         amountPaid: { $ifNull: ['$wallet.totalLifetimePaid', 0] },
         totalAdSpent: { $ifNull: ['$wallet.totalAdSpent', 0] },
         adCampaignActive: { $ifNull: ['$wallet.adCampaignActive', false] },
@@ -108,8 +108,8 @@ export async function getCustomerWorkspaceView(customerId) {
         runwayDays: {
           $floor: {
             $divide: [
-              { $ifNull: ['$wallet.availableBalance', 0] },
-              { $max: [{ $ifNull: ['$wallet.dailyAdSpend', 300] }, 1] }
+              { $add: [{ $ifNull: ['$wallet.availableBalance', 0] }, { $ifNull: ['$wallet.promoBalance', 0] }] },
+              { $max: [{ $ifNull: ['$wallet.dailyAdSpend', 550] }, 1] }
             ]
           }
         },
@@ -182,7 +182,7 @@ export async function listSalesCustomerAccounts(filters = {}) {
         registeredAt: '$registeredAt',
         balance: { $ifNull: ['$wallet.availableBalance', 0] },
         walletBalance: { $ifNull: ['$wallet.availableBalance', 0] },
-        dailyPacing: { $ifNull: ['$wallet.dailyAdSpend', 300] },
+        dailyPacing: { $ifNull: ['$wallet.dailyAdSpend', 550] },
         amountPaid: { $ifNull: ['$wallet.totalLifetimePaid', 0] },
         totalAdSpent: { $ifNull: ['$wallet.totalAdSpent', 0] },
         adCampaignActive: { $ifNull: ['$wallet.adCampaignActive', false] },
@@ -190,8 +190,8 @@ export async function listSalesCustomerAccounts(filters = {}) {
         runwayDays: {
           $floor: {
             $divide: [
-              { $ifNull: ['$wallet.availableBalance', 0] },
-              { $max: [{ $ifNull: ['$wallet.dailyAdSpend', 300] }, 1] }
+              { $add: [{ $ifNull: ['$wallet.availableBalance', 0] }, { $ifNull: ['$wallet.promoBalance', 0] }] },
+              { $max: [{ $ifNull: ['$wallet.dailyAdSpend', 550] }, 1] }
             ]
           }
         }
@@ -236,7 +236,7 @@ export async function creditWalletAtomic({
         $setOnInsert: {
           _id: `wal_${String(customerId).replace(/^cust_/, '')}`,
           currency: 'INR',
-          dailyAdSpend: 300,
+          dailyAdSpend: 550,
           totalAdSpent: 0,
           adCampaignActive: false,
           createdAt: new Date()
@@ -431,7 +431,7 @@ export async function createOrUpdateCustomerMongo({
   paymentStatus = 'pending',
   kycPercent,
   verified,
-  dailyBudget = 300,
+  dailyBudget = 550,
 }) {
   const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
   const custId = id || `cust_reg_${cleanPhone}`;

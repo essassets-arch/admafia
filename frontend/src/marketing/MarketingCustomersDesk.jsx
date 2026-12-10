@@ -586,7 +586,7 @@ export default function MarketingCustomersDesk() {
                   const cashBalance = Number(c.balance ?? c.walletBalance ?? 0);
                   const promoBalance = Number(c.promoBalance || 0);
                   const spendableBalance = Number(c.spendableBalance ?? (cashBalance + promoBalance));
-                  const dailyBudget = Number(c.dailyPacing || c.dailyAdSpend || 300);
+                  const dailyBudget = Number(c.dailyPacing || c.dailyAdSpend || 550);
                   const runwayDays = Number(
                     c.runwayDays ?? Math.floor(spendableBalance / Math.max(dailyBudget, 1))
                   );
@@ -929,7 +929,7 @@ export default function MarketingCustomersDesk() {
                       color:
                         selectedCust.isDeductedToday ||
                         Number(selectedCust.spendableBalance ?? selectedCust.balance ?? 0) >=
-                          Number(selectedCust.dailyPacing || 300)
+                          Number(selectedCust.dailyPacing || 550)
                           ? '#059669'
                           : '#e11d48',
                     }}
@@ -948,7 +948,7 @@ export default function MarketingCustomersDesk() {
                 <div>
                   <div className="saas-drawer-kv-label">Daily Budget / Runway</div>
                   <div className="saas-drawer-kv-val">
-                    {formatMoney(selectedCust.dailyPacing || 300, selectedCust.currency)}/day ({selectedCust.runwayDays || 0} days)
+                    {formatMoney(selectedCust.dailyPacing || 550, selectedCust.currency)}/day ({selectedCust.runwayDays || 0} days)
                   </div>
                 </div>
                 <div>

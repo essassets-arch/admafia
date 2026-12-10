@@ -118,7 +118,7 @@ function mapWalletRow(w) {
     customer_id: w.customerId,
     available_balance: num(w.availableBalance),
     currency: w.currency || 'INR',
-    daily_ad_spend: num(w.dailyAdSpend ?? 300),
+    daily_ad_spend: num(w.dailyAdSpend ?? 550),
     total_lifetime_paid: num(w.totalLifetimePaid),
     total_ad_spent: num(w.totalAdSpent),
     ad_campaign_active: Boolean(w.adCampaignActive),
@@ -731,7 +731,7 @@ superadminRouter.get('/finance/accounts', async (req, res) => {
         available_balance: num(c.w?.availableBalance),
         total_lifetime_paid: num(c.w?.totalLifetimePaid),
         total_ad_spent: num(c.w?.totalAdSpent),
-        daily_ad_spend: num(c.w?.dailyAdSpend ?? 300),
+        daily_ad_spend: num(c.w?.dailyAdSpend ?? 550),
         ad_campaign_active: Boolean(c.w?.adCampaignActive),
         last_transaction_at: c.lt?.[0]?.last ?? null,
       })),
@@ -1564,8 +1564,8 @@ superadminRouter.post('/topups', async (req, res) => {
     const cleanUtr = String(referenceUtr || '').trim();
 
     if (!customerId) return res.status(400).json({ ok: false, error: 'Customer ID is required.' });
-    if (!topupAmount || topupAmount < 300) {
-      return res.status(400).json({ ok: false, error: 'Minimum top-up amount is ₹300.00.' });
+    if (!topupAmount || topupAmount < 550) {
+      return res.status(400).json({ ok: false, error: 'Minimum top-up amount is ₹550.00.' });
     }
     if (!cleanUtr) {
       return res.status(400).json({ ok: false, error: 'Payment Bank UTR / Reference ID is required.' });
@@ -2008,7 +2008,7 @@ superadminRouter.get('/accounts', async (req, res) => {
           registered_at: c.registeredAt,
           created_at: c.registeredAt || new Date(),
           available_balance: num(w?.availableBalance),
-          daily_ad_spend: num(w?.dailyAdSpend ?? 300),
+          daily_ad_spend: num(w?.dailyAdSpend ?? 550),
           ad_campaign_active: Boolean(w?.adCampaignActive),
           running_campaigns: runMap.get(c._id) || 0,
           total_leads: leadMap.get(c._id) || 0,
@@ -2497,7 +2497,7 @@ superadminRouter.post('/businesses', async (req, res) => {
               _id: walletId,
               customerId: custId,
               availableBalance: parsedInitialBalance,
-              dailyAdSpend: 300,
+              dailyAdSpend: 550,
               totalLifetimePaid: parsedInitialBalance,
               totalAdSpent: 0,
               adCampaignActive: false,

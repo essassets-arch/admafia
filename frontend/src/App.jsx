@@ -559,9 +559,9 @@ export default function App({ initialCountry = null } = {}) {
     };
   }, []);
 
-  const dailyRate = activeCountry ? formatDailyRate(activeCountry) : '₹300/Day';
+  const dailyRate = activeCountry ? formatDailyRate(activeCountry) : '₹550/Day';
   const dailyRateLower = dailyRate.toLowerCase();
-  const dailyBudget = activeCountry ? formatDailyBudget(activeCountry) : '₹300';
+  const dailyBudget = activeCountry ? formatDailyBudget(activeCountry) : '₹550';
   const currencySymbol = activeCountry?.currency_symbol || '₹';
 
   const dynamicGets = [
@@ -1336,7 +1336,110 @@ export default function App({ initialCountry = null } = {}) {
               </div>
             </div>
 
-            <div style={{ marginTop: '36px', marginBottom: '44px' }}>
+            {(!activeCountry || activeCountry.currency_code === 'INR') && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
+                  gap: '16px',
+                  marginTop: '28px',
+                }}
+              >
+                {[
+                  {
+                    badge: 'Flexible Daily',
+                    title: '1 Day Starter',
+                    price: '₹550',
+                    unit: '/ day',
+                    detail: 'Pay per active day · Pause or resume anytime',
+                    amount: 550,
+                    featured: false,
+                  },
+                  {
+                    badge: 'Most Popular · Save ₹501',
+                    title: '10 Days Value Pack',
+                    price: '₹4,999',
+                    unit: '/ 10 days',
+                    detail: 'Includes ₹501 instant pack bonus (₹5,500 value)',
+                    amount: 4999,
+                    featured: true,
+                  },
+                  {
+                    badge: 'Best Value · Save ₹2,501',
+                    title: '1 Month Growth Pack',
+                    price: '₹13,999',
+                    unit: '/ 30 days',
+                    detail: 'Includes ₹2,501 instant pack bonus (₹16,500 value)',
+                    amount: 13999,
+                    featured: false,
+                  },
+                ].map((tier) => (
+                  <div
+                    key={tier.title}
+                    style={{
+                      background: tier.featured ? '#0f172a' : '#ffffff',
+                      color: tier.featured ? '#ffffff' : '#0f172a',
+                      border: tier.featured ? '2px solid #4f46e5' : '1px solid #e2e8f0',
+                      borderRadius: '16px',
+                      padding: '22px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      boxShadow: tier.featured ? '0 16px 36px rgba(79,70,229,0.18)' : '0 4px 16px rgba(15,23,42,0.04)',
+                    }}
+                  >
+                    <div>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          fontSize: '0.72rem',
+                          fontWeight: 800,
+                          letterSpacing: '0.03em',
+                          textTransform: 'uppercase',
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          background: tier.featured ? 'rgba(99,102,241,0.22)' : '#eef2ff',
+                          color: tier.featured ? '#c7d2fe' : '#4338ca',
+                          marginBottom: '12px',
+                        }}
+                      >
+                        {tier.badge}
+                      </span>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '6px' }}>{tier.title}</div>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginBottom: '8px' }}>
+                        <span style={{ fontSize: '2rem', fontWeight: 900, letterSpacing: '-0.03em' }}>{tier.price}</span>
+                        <span style={{ fontSize: '0.88rem', opacity: 0.72, fontWeight: 600 }}>{tier.unit}</span>
+                      </div>
+                      <p style={{ fontSize: '0.84rem', margin: 0, opacity: 0.8, lineHeight: 1.45 }}>{tier.detail}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) =>
+                        currentUser
+                          ? navigateTo('/app/lead#app/wallet', 'portal')
+                          : openRegisterWizard(e, { initialBudget: tier.amount })
+                      }
+                      style={{
+                        marginTop: '18px',
+                        width: '100%',
+                        padding: '11px 14px',
+                        borderRadius: '10px',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontWeight: 800,
+                        fontSize: '0.88rem',
+                        background: tier.featured ? '#6366f1' : '#0f172a',
+                        color: '#ffffff',
+                      }}
+                    >
+                      Choose {tier.price} →
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div style={{ marginTop: '32px', marginBottom: '44px' }}>
               <MetaAdsCalculator
                 initialCountry={activeCountry}
                 onStartWithBudget={(e, chosenBudget) =>

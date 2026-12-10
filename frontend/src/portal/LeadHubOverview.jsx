@@ -102,7 +102,7 @@ export default function LeadHubOverview({
   const daysList = getKolkataWeekDays(weekOffset);
   const savedCurrency = String(customer?.currency || 'INR').toUpperCase();
   const currencySymbol = savedCurrency === 'USD' ? '$' : '₹';
-  const dailySpend = Number(customer.dailyAdSpend || (savedCurrency === 'USD' ? 10 : 300));
+  const dailySpend = Number(customer.dailyAdSpend || (savedCurrency === 'USD' ? 10 : 550));
   const currentTodayItem = daysList.find((d) => d.isToday) || daysList[0];
   const todayCode = currentTodayItem?.code || 'MON';
 

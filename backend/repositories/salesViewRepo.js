@@ -77,7 +77,7 @@ function isSettledRealPaymentRecord(p) {
 export function buildCustomerViewRow(c, w, leadCount = 0, heldLeadCount = 0, paidRecordsTotal = 0) {
   if (!c) return null;
   const currency = w?.currency || c.currency || 'INR';
-  const dailyPacing = num(w?.dailyAdSpend, currency === 'INR' ? 300 : 10);
+  const dailyPacing = num(w?.dailyAdSpend, currency === 'INR' ? 550 : 10);
   const balance = num(w?.availableBalance, 0);
   const promoBalance = getActivePromoBalance(w);
   const spendableBalance = balance + promoBalance;

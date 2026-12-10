@@ -453,7 +453,7 @@ export async function settleTodayAndUnlockHeldLeadsIfFunded(
     const currencySym = walletCurrency === 'USD' ? '$' : '₹';
     const dailyBudget = Math.max(
       1,
-      Number(wallet.dailyAdSpend || (walletCurrency === 'USD' ? 10 : 300))
+      Number(wallet.dailyAdSpend || (walletCurrency === 'USD' ? 10 : 550))
     );
     const curBal = Number(wallet.availableBalance || 0);
 

@@ -280,8 +280,8 @@ export default function SuperAdminCountryPricingDesk() {
             <span>Base Indian Rate</span>
             <DollarSign size={18} color="#059669" />
           </div>
-          <div className="cp-kpi-value">₹300 / Day</div>
-          <div className="cp-kpi-sub">Domestic baseline budget (₹9,000/mo)</div>
+          <div className="cp-kpi-value">₹550 / Day</div>
+          <div className="cp-kpi-sub">10d ₹4,999 · 1 Month ₹13,999</div>
         </div>
 
         <div className="cp-kpi-card">

@@ -339,7 +339,7 @@ export default function AccountProfileKYC({
   const profEval = evaluateCustomerProfileCompletion({ ...customer, ...profileData, website: profileData.websiteUrl });
   const isProfileComplete = profEval.isComplete;
   const effectiveWallet = Number(customer?.walletBalance ?? customer?.balance ?? 0);
-  const effectivePacing = Number(customer?.dailyAdSpend || 300);
+  const effectivePacing = Number(customer?.dailyAdSpend || 550);
   const isLeadEligible = effectiveWallet >= effectivePacing && isProfileComplete;
   const missingKeySet = new Set(profEval.missingKeys || []);
   const missingFieldStyle = {

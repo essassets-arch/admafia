@@ -244,7 +244,7 @@ otpAuthRouter.post('/auth/otp/login', otpLoginRouteLimiter, async (req, res) => 
     const evalProf = evaluateCustomerProfileCompletion(viewRow || cust);
     const balance = Number(viewRow?.balance ?? 0);
     const promoBalance = Number(viewRow?.promo_balance ?? 0);
-    const dailyPacing = Number(viewRow?.daily_pacing ?? 300);
+    const dailyPacing = Number(viewRow?.daily_pacing ?? 550);
 
     const customerPayload = {
       id: cust._id,

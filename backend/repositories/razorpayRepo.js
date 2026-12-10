@@ -14,6 +14,7 @@ import { withMongoTransaction, genId } from './tx.js';
 import { recordMongoOutboxEvent } from '../services/mongoOutbox.js';
 import { ciExact, escapeRegex } from './salesViewRepo.js';
 import { getActivePromoBalance } from '../services/promoService.js';
+import { INDIA_DAILY_BUDGET, INDIA_MIN_TOPUP, resolveIndiaTopupPack } from '../utils/pricingPacks.js';
 
 /**
  * Razorpay / wallet-credit / wallet-deduct data access (server.js slice C).
@@ -358,7 +359,7 @@ export async function recordFailedTransaction(body = {}) {
   return upsertDeclinedTransaction({
     customerId: cust._id,
     walletId,
-    amount: cleanAmount > 0 ? cleanAmount : 300,
+    amount: cleanAmount > 0 ? cleanAmount : INDIA_MIN_TOPUP,
     balanceAfter: currentBal,
     referenceUtr: utr,
     description: txDesc,
@@ -408,8 +409,8 @@ async function creditOnce({ customerId, cleanPhone, username, cleanAmount, utr, 
     const custCurrency = String(existingWallet?.currency || cust.currency || currency || 'INR').toUpperCase();
     const currencySymbol = currencySymbolOf(custCurrency);
 
-    if (custCurrency === 'INR' && cleanAmount < 300) {
-      throw new Error('Minimum wallet top-up amount is ₹300.');
+    if (custCurrency === 'INR' && cleanAmount < INDIA_MIN_TOPUP) {
+      throw new Error(`Minimum wallet top-up amount is ₹${INDIA_MIN_TOPUP}.`);
     } else if (custCurrency !== 'INR' && cleanAmount < 10) {
       throw new Error(`Minimum wallet top-up amount is ${currencySymbol}10.`);
     }
@@ -439,13 +440,22 @@ async function creditOnce({ customerId, cleanPhone, username, cleanAmount, utr, 
       };
     }
 
-    // 3. Atomic wallet upsert ($inc)
-    const defaultDailyMin = custCurrency === 'INR' ? 300 : 10;
+    // 3. Atomic wallet upsert ($inc) + automatic India Pack Bonus (₹4,999 -> +₹501 = 10d, ₹13,999 -> +₹2,501 = 30d)
+    const defaultDailyMin = custCurrency === 'INR' ? INDIA_DAILY_BUDGET : 10;
+    const packInfo = resolveIndiaTopupPack(cleanAmount, custCurrency);
+    const incFields = { availableBalance: cleanAmount, totalLifetimePaid: cleanAmount };
+    const setFields = { updatedAt: now };
+    if (packInfo.bonusCredit > 0) {
+      incFields.promoBalance = packInfo.bonusCredit;
+      incFields.promoTotalIssued = packInfo.bonusCredit;
+      setFields.promoExpiresAt = null;
+      setFields.promoCode = packInfo.days === 30 ? 'PACK_30D_13999' : 'PACK_10D_4999';
+    }
     const wallet = await Wallet.findOneAndUpdate(
       { customerId: cust._id },
       {
-        $inc: { availableBalance: cleanAmount, totalLifetimePaid: cleanAmount },
-        $set: { updatedAt: now },
+        $inc: incFields,
+        $set: setFields,
         $setOnInsert: {
           _id: genId('wal'),
           currency: custCurrency,
@@ -464,7 +474,13 @@ async function creditOnce({ customerId, cleanPhone, username, cleanAmount, utr, 
     await Customer.updateOne({ _id: cust._id }, { $set: { paymentStatus: 'paid', updatedAt: now } }, { session });
 
     // 5. Ledger transaction ('Verified ✓') - insert or upgrade a previous failed attempt with the same reference
-    const txDesc = description || `Growth Wallet Balance Top-Up (${currencySymbol}${cleanAmount.toLocaleString()} Added)`;
+    const packSuffix =
+      packInfo.bonusCredit > 0
+        ? ` + ${currencySymbol}${packInfo.bonusCredit.toLocaleString('en-IN')} Instant Pack Bonus (${packInfo.days} Days)`
+        : '';
+    const txDesc = description
+      ? `${description}${packSuffix}`
+      : `Growth Wallet Balance Top-Up (${currencySymbol}${cleanAmount.toLocaleString()} Added${packSuffix})`;
     let txDoc;
     if (existingTx) {
       txDoc = await WalletTransaction.findOneAndUpdate(
@@ -626,6 +642,11 @@ async function creditOnce({ customerId, cleanPhone, username, cleanAmount, utr, 
       alreadyCredited: false,
       customerId: cust._id,
       walletBalance: newBalance,
+      promoBalance: round2(wallet.promoBalance || 0),
+      spendableBalance: round2(newBalance + Number(wallet.promoBalance || 0)),
+      packBonusCredit: packInfo.bonusCredit || 0,
+      packDays: packInfo.days || 0,
+      packName: packInfo.packName || null,
       transaction: txDoc,
       paymentRecord: payDoc.toObject(),
       invoice: invDoc.toObject(),
@@ -816,7 +837,7 @@ export async function deductWalletForDay({ cust, amount, activeDays, force, manu
     }
     const walletCurrency = String(wallet.currency || 'INR').toUpperCase();
     const currencySymbol = walletCurrency === 'USD' ? '$' : '₹';
-    const minimumDailySpend = walletCurrency === 'INR' ? 300 : walletCurrency === 'USD' ? 10 : null;
+    const minimumDailySpend = walletCurrency === 'INR' ? INDIA_DAILY_BUDGET : walletCurrency === 'USD' ? 10 : null;
     if (minimumDailySpend === null || String(cust.currency || walletCurrency).toUpperCase() !== walletCurrency) {
       throw new HttpError(409, 'Unsupported or mismatched customer and wallet currency.');
     }
@@ -825,7 +846,7 @@ export async function deductWalletForDay({ cust, amount, activeDays, force, manu
         ? Number(wallet.dailyAdSpend || minimumDailySpend)
         : Number(amount);
     if (!Number.isFinite(requestedSpend) || requestedSpend < minimumDailySpend) {
-      throw new HttpError(400, `Daily spend minimum is ${walletCurrency === 'INR' ? '₹300' : '$10'}.`);
+      throw new HttpError(400, `Daily spend minimum is ${walletCurrency === 'INR' ? `₹${INDIA_DAILY_BUDGET}` : '$10'}.`);
     }
     const spendAmt = requestedSpend;
 
@@ -891,10 +912,12 @@ export async function deductWalletForDay({ cust, amount, activeDays, force, manu
     const promoUse = Math.min(activePromo, spendAmt);
     const cashUse = round2(spendAmt - promoUse);
 
-    if (promoUse > 0 && !skipDailyGuard && cust.profileStatus !== 'complete') {
+    const isFreeTrialOnlyPromo =
+      promoUse > 0 && cashBal <= 0 && !String(wallet.promoCode || '').startsWith('PACK_');
+    if (isFreeTrialOnlyPromo && !skipDailyGuard && cust.profileStatus !== 'complete') {
       throw new HttpError(
         400,
-        'Complete your Business Profile (Company, Category, City & State) before activating leads with your free ₹300 promo credit.'
+        `Complete your Business Profile (Company, Category, City & State) before activating leads with your free ₹${INDIA_DAILY_BUDGET} promo credit.`
       );
     }
 

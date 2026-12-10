@@ -15,7 +15,7 @@ export const OPERATIONAL_DESKS_DATA = [
     kpis: ['Total Accounts', '100% Profile Done', 'Profile Incomplete', 'Active Ad Budget'],
     filters: ['All', 'Verified Done', 'Profile Done', 'Profile Incomplete', 'Active', 'Suspended'],
     workflows: [
-      'Customer 360 Modal: Displays Entity Type, Brand Assets, Daily ₹300 Ad Pacing & Invoices.',
+      'Customer 360 Modal: Displays Entity Type, Brand Assets, Daily ₹550 Ad Pacing & Invoices.',
       '1-Click Toggle Profile Done/Incomplete with SweetAlert2 confirmation dialog.',
       'Reason-mandated Account Suspension: Blocks lead delivery & campaign spend with audit log.',
       'Delete Customer Account with cascade safety checks.',
@@ -37,7 +37,7 @@ export const OPERATIONAL_DESKS_DATA = [
       '100% Automated Intake: All customer registrations and KYC submissions are automatically verified.',
       'Instant Wallet Unlocking: Ad wallets activate automatically upon online payment settlement.',
       'Zero Manual Admin Gating: Pure audit logging without manual approve/reject hurdles.',
-      'Automatic Ad Runway Day Calculator: Floor(Budget / 300) active days funded.',
+      'Automatic Ad Runway Day Calculator: Floor(Budget / 550) active days funded.',
     ],
   },
   {
@@ -110,7 +110,7 @@ export const OPERATIONAL_DESKS_DATA = [
     kpis: ['Total Unspent Float', 'Healthy Accounts (>15d)', 'Low Balance (<=7d)', 'Depleted (0d)'],
     filters: ['All Wallets', 'Healthy Runway (Green)', 'Low Balance Warning (Amber)', 'Depleted (Red)'],
     workflows: [
-      'Automated ₹300/Day Ad Spend Pacing: Daily deduction engine powering active Ad Mafia campaigns.',
+      'Automated ₹550/Day Ad Spend Pacing: Daily deduction engine powering active Ad Mafia campaigns.',
       'Runway Health Calculation: Healthy (>15 days), Low Balance (<=7 days, ₹2,100), Depleted (0 days).',
       'Client Balance Ledger Audit: Detailed chronological history of deposits and daily burns.',
       'Manual Wallet Top-Up Modal: Instant credit injection with bank settlement UTR documentation.',

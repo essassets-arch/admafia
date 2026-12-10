@@ -9,7 +9,7 @@ const PendingVerificationSchema = new mongoose.Schema({
   phone: { type: String, default: '' },
   packageTier: { type: String, default: 'Self-Registered (Wallet Top-Up)' },
   amount: { type: Number, default: 0 },
-  dailyRate: { type: Number, default: 300 },
+  dailyRate: { type: Number, default: 550 },
   utrNumber: { type: String, default: 'Awaiting Payment' },
   paymentStatus: { type: String, default: 'pending' }, // pending | verified | paid
   profileStatus: { type: String, default: 'incomplete' }, // incomplete | complete

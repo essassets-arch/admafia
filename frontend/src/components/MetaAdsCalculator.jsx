@@ -5,7 +5,7 @@ export default function MetaAdsCalculator({ initialCountry = null, onStartWithBu
   const [country, setCountry] = useState(() => initialCountry || countryService.getCurrentCountry());
   const minDaily = Number(country?.daily_min_budget || 300);
   const maxDaily = minDaily * 10;
-  const sliderStep = minDaily === 300 ? 100 : (minDaily === 10 ? 5 : Math.max(1, Math.round(minDaily / 5)));
+  const sliderStep = minDaily >= 100 ? 110 : (minDaily === 10 ? 5 : Math.max(1, Math.round(minDaily / 5)));
 
   const [dailyBudget, setDailyBudget] = useState(minDaily);
 
@@ -22,16 +22,19 @@ export default function MetaAdsCalculator({ initialCountry = null, onStartWithBu
   }, []);
 
   // Recalculate metrics:
-  // Formula: Monthly Growth Investment = Daily Growth Budget × 30
-  const monthlySpend = dailyBudget * 30;
+  // Formula: Monthly Growth Investment (1-Month Pack ₹13,999 at ₹550/day baseline)
+  const monthlySpend =
+    country?.currency_code === 'INR' && dailyBudget === 550
+      ? 13999
+      : dailyBudget * 30;
 
   // Reach multipliers (scaled proportionally to visibility index)
-  const reachFactor = minDaily === 300 ? 1 : 30; // normalizing factor if currency base differs
+  const reachFactor = country?.currency_code === 'INR' ? 1 : 30; // normalizing factor if currency base differs
   const minReach = Math.round(dailyBudget * 6.5 * reachFactor * 30);
   const maxReach = Math.round(dailyBudget * 14 * reachFactor * 30);
 
   // Enquiry projections:
-  const costPerLeadRef = minDaily === 300 ? 120 : (minDaily * 0.4);
+  const costPerLeadRef = country?.currency_code === 'INR' ? 120 : (minDaily * 0.4);
   const minLeads = Math.max(3, Math.round(monthlySpend / (costPerLeadRef * 1.5)));
   const maxLeads = Math.max(8, Math.round(monthlySpend / costPerLeadRef));
   const fillPct = maxDaily > minDaily ? Math.min(100, Math.max(0, ((dailyBudget - minDaily) / (maxDaily - minDaily)) * 100)) : 0;

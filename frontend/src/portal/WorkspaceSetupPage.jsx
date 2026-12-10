@@ -199,7 +199,7 @@ export default function WorkspaceSetupPage({
             payment_status: updatedUser.payment_status || 'pending',
             amountPaid: updatedUser.amountPaid || 0,
             balance: updatedUser.walletBalance || 0,
-            runwayDays: Math.floor((updatedUser.walletBalance || 0) / 300),
+            runwayDays: Math.floor((updatedUser.walletBalance || 0) / 550),
             status: 'active',
             kycPercent: 100,
             verified: true,

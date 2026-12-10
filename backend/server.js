@@ -250,7 +250,7 @@ function getRazorpayConfigInfo() {
     mode: isLive ? 'LIVE MODE' : 'TEST MODE',
     isLive,
     currency: 'INR',
-    minAmount: 300,
+    minAmount: 550,
     maxAmount: 1000000,
   };
 }
@@ -292,7 +292,7 @@ function mapCustomerRow(row, passwordPlain = '•••••••••••�
   const balance = Number(row.balance ?? row.wallet_balance ?? 0);
   const promoBalance = Number(row.promo_balance ?? 0);
   const spendableBalance = balance + promoBalance;
-  const dailyPacing = Number(row.daily_pacing ?? 300);
+  const dailyPacing = Number(row.daily_pacing ?? 550);
   const amountPaid = Number(row.amount_paid ?? 0);
   const evalProf = evaluateCustomerProfileCompletion(row);
   const resolvedPaymentStatus =
@@ -375,7 +375,7 @@ function mapCustomerRow(row, passwordPlain = '•••••••••••�
       const kToday = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
       const byTimestamp = Boolean(
         row.last_deducted_at &&
-          new Date(row.last_deducted_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) === kToday
+        new Date(row.last_deducted_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) === kToday
       );
       if (byTimestamp) return true;
       const bList = String(row.booked_dates || '')
@@ -1154,7 +1154,7 @@ app.get('/api/state', requireStaff(), async (req, res) => {
           phone: (r.phone || '').trim(),
           packageTier: r.package_tier,
           amount: Number(r.amount || 0),
-          dailyRate: Number(r.daily_rate || 300),
+          dailyRate: Number(r.daily_rate || 550),
           utrNumber: r.utr_number,
           paymentStatus: r.payment_status,
           profileStatus: r.profile_status,
@@ -1275,10 +1275,10 @@ app.post('/api/auth/logout', async (req, res) => {
       req.body?.allDevices === true;
     if (revokeAll && req.auth?.sub) {
       if (req.auth.actorType === 'customer') {
-        await Customer.updateOne({ _id: String(req.auth.customerId || req.auth.sub) }, { $inc: { tokenVersion: 1 } }).catch(() => {});
+        await Customer.updateOne({ _id: String(req.auth.customerId || req.auth.sub) }, { $inc: { tokenVersion: 1 } }).catch(() => { });
         invalidateAuthTokenCache('customer', req.auth.customerId || req.auth.sub);
       } else if (req.auth.actorType === 'staff') {
-        await SystemUser.updateOne({ _id: String(req.auth.sub) }, { $inc: { tokenVersion: 1 } }).catch(() => {});
+        await SystemUser.updateOne({ _id: String(req.auth.sub) }, { $inc: { tokenVersion: 1 } }).catch(() => { });
         invalidateAuthTokenCache('staff', req.auth.sub);
       }
     }
@@ -1546,7 +1546,7 @@ app.post('/api/auth/register', registerAbuseLimiter, async (req, res) => {
             amount: initialDeposit,
             paymentStatus: payStatus,
             packageTier: 'Self-Registered (Wallet Top-Up)',
-            dailyRate: 300,
+            dailyRate: 550,
             utrNumber: 'Awaiting Payment',
             submittedAt: now,
             verifiedAt: null,
@@ -1691,7 +1691,7 @@ app.post('/api/auth/login', loginBruteForceLimiter, async (req, res) => {
         path: '/api/auth/login',
         method: 'POST',
         detail: `Failed customer login for identifier "${q.slice(0, 32)}"`,
-      }).catch(() => {});
+      }).catch(() => { });
       return res.status(401).json({ ok: false, error: 'Incorrect password for this account.' });
     }
 
@@ -1699,9 +1699,9 @@ app.post('/api/auth/login', loginBruteForceLimiter, async (req, res) => {
     if (pwdCheck.needsUpgrade) {
       const upgradedHash = await hashPassword(cleanInputPassword);
       if (custDoc) {
-        await Customer.updateOne({ _id: custDoc._id }, { $set: { passwordHash: upgradedHash } }, { timestamps: false }).catch(() => {});
+        await Customer.updateOne({ _id: custDoc._id }, { $set: { passwordHash: upgradedHash } }, { timestamps: false }).catch(() => { });
       } else if (authUser?.id) {
-        await SystemUser.updateOne({ _id: authUser.id }, { $set: { passwordHash: upgradedHash } }, { timestamps: false }).catch(() => {});
+        await SystemUser.updateOne({ _id: authUser.id }, { $set: { passwordHash: upgradedHash } }, { timestamps: false }).catch(() => { });
       }
     }
 
@@ -1901,13 +1901,13 @@ app.post('/api/auth/admin-login', loginBruteForceLimiter, async (req, res) => {
         path: '/api/auth/admin-login',
         method: 'POST',
         detail: `Failed staff login for "${q.slice(0, 32)}"`,
-      }).catch(() => {});
+      }).catch(() => { });
       return res.status(401).json({ ok: false, error: 'Incorrect password for this administrator account.' });
     }
 
     if (pwdCheck.needsUpgrade) {
       const upgraded = await hashPassword(cleanInputPassword);
-      await SystemUser.updateOne({ _id: uRow.id }, { $set: { passwordHash: upgraded } }, { timestamps: false }).catch(() => {});
+      await SystemUser.updateOne({ _id: uRow.id }, { $set: { passwordHash: upgraded } }, { timestamps: false }).catch(() => { });
     }
 
     if (uRow.status === 'suspended' || uRow.status === 'inactive') {
@@ -2139,7 +2139,7 @@ app.post('/api/sales/wallet/topup', requireStaff(['sales', 'super admin']), asyn
     const targetCustId = customer._id;
     const custCurrency = customer.currency || 'INR';
     const isUsd = custCurrency === 'USD';
-    const minCreditAmount = isUsd ? 10 : 300;
+    const minCreditAmount = isUsd ? 10 : 550;
     const minCreditSymbol = isUsd ? '$' : '₹';
 
     if (!creditAmount || creditAmount < minCreditAmount) {
@@ -2687,7 +2687,7 @@ app.get('/api/sales/failed-transactions', requireStaff(['sales', 'super admin'])
       const properContact = rawContact || capUser || (cleanP ? `Customer ${cleanP.slice(-4)}` : 'Client Admin');
       const rawCompany = String(c.company_name || '').trim();
       const properCompany = rawCompany || (capUser ? `${capUser} Enterprises` : '') || properContact;
-      const planAmount = Number(c.daily_pacing || 300);
+      const planAmount = Number(c.daily_pacing || 550);
 
       const sanitizedUnpaid = sanitizeCustomerProfileFields(c);
       const hasAttemptedOrder = Boolean(c.latest_order_id);
@@ -2967,7 +2967,7 @@ const handleUpdateCustomerRecord = async (req, res) => {
         method: req.method,
         actorId: req.auth?.sub || cust._id,
         detail: `Blocked unauthorized wallet balance tamper attempt (${updates.balance}) on ${cust._id}`,
-      }).catch(() => {});
+      }).catch(() => { });
       return res.status(403).json({
         ok: false,
         code: 'WALLET_TAMPER_BLOCKED',
@@ -3093,7 +3093,7 @@ const handleUpdateCustomerRecord = async (req, res) => {
       if (w) {
         const walletCurrency = String(w.currency || 'INR').toUpperCase();
         const currencySym = walletCurrency === 'USD' ? '$' : '₹';
-        const minimumDailySpend = walletCurrency === 'INR' ? 300 : walletCurrency === 'USD' ? 10 : null;
+        const minimumDailySpend = walletCurrency === 'INR' ? 550 : walletCurrency === 'USD' ? 10 : null;
         if (minimumDailySpend === null) return res.status(409).json({ ok: false, error: 'Unsupported wallet currency.' });
         const nextDaily = updates.dailyAdSpend !== undefined ? Math.max(minimumDailySpend, Number(updates.dailyAdSpend)) : Number(w.dailyAdSpend);
         let nextActive = updates.adCampaignActive !== undefined ? Boolean(updates.adCampaignActive) : Boolean(w.adCampaignActive);
@@ -3112,8 +3112,8 @@ const handleUpdateCustomerRecord = async (req, res) => {
         const bookedDatesSet = new Set(toList(w.bookedDates));
         const isDeductedToday = Boolean(
           bookedDatesSet.has(kTodayIso) ||
-            (w.lastDeductedAt &&
-              new Date(w.lastDeductedAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) === kTodayIso)
+          (w.lastDeductedAt &&
+            new Date(w.lastDeductedAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) === kTodayIso)
         );
         if (isDeductedToday) {
           bookedDatesSet.add(kTodayIso);
@@ -3204,10 +3204,12 @@ const handleUpdateCustomerRecord = async (req, res) => {
               const promoUse = Math.min(curPromoBal, requiredSpotAmount);
               const cashUse = Math.round((requiredSpotAmount - promoUse + Number.EPSILON) * 100) / 100;
 
-              // Anti-abuse gate: Require 100% Business Profile completion before spending Free ₹300 Promo Credit
-              if (promoUse > 0 && !isStaffActor && nextProfile !== 'complete') {
+              // Anti-abuse gate: Require 100% Business Profile completion before spending Free ₹550 Promo Credit
+              const isFreeTrialOnlyPromo =
+                promoUse > 0 && curCashBal <= 0 && !String(freshWallet?.promoCode || '').startsWith('PACK_');
+              if (isFreeTrialOnlyPromo && !isStaffActor && nextProfile !== 'complete') {
                 const err = new Error(
-                  'Complete your 100% Business Profile (Company Name, Business Email, Category, City & State) before booking Tomorrow with your free ₹300 promotional credit.'
+                  'Complete your 100% Business Profile (Company Name, Business Email, Category, City & State) before booking Tomorrow with your free ₹550 promotional credit.'
                 );
                 err.statusCode = 400;
                 err.code = 'PROFILE_INCOMPLETE_FOR_PROMO';
@@ -3326,7 +3328,7 @@ const handleUpdateCustomerRecord = async (req, res) => {
         if (newlyBookedDates.includes(kTodayIso) || nextActive === true) {
           await settleTodayAndUnlockHeldLeadsIfFunded(cust._id, {
             trigger: 'schedule_booked_today',
-          }).catch(() => {});
+          }).catch(() => { });
         }
       }
     }
@@ -3346,9 +3348,9 @@ const handleUpdateCustomerRecord = async (req, res) => {
       customer: mappedCustomer,
       ...(spotBookedTransactions.length > 0
         ? {
-            spotBookedDates: spotBookedTransactions.length,
-            transactions: spotBookedTransactions,
-          }
+          spotBookedDates: spotBookedTransactions.length,
+          transactions: spotBookedTransactions,
+        }
         : {}),
     });
   } catch (err) {
@@ -3517,16 +3519,16 @@ app.post('/api/sales/customers/register', requireStaff(['sales', 'super admin'])
     const cleanNote = String(initialRemark || '').trim().slice(0, 1500);
     const initialRemarksArr = cleanNote
       ? [
-          {
-            remarkId: `rmk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            note: cleanNote,
-            followUpAt: null,
-            followUpStatus: 'none',
-            authorName: staffName,
-            authorRole: staffRole,
-            createdAt: now,
-          },
-        ]
+        {
+          remarkId: `rmk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          note: cleanNote,
+          followUpAt: null,
+          followUpStatus: 'none',
+          authorName: staffName,
+          authorRole: staffRole,
+          createdAt: now,
+        },
+      ]
       : [];
 
     const effectiveCustId = await withMongoTransaction(async (session) => {
@@ -3694,8 +3696,8 @@ app.post('/api/sales/customers/:id/remarks', requireStaff(['sales', 'super admin
       followUpStatus === 'done'
         ? 'done'
         : parsedFollowUp || followUpStatus === 'pending'
-        ? 'pending'
-        : 'none';
+          ? 'pending'
+          : 'none';
 
     const repName =
       String(authorName || req.auth?.name || req.auth?.username || 'Sales Executive').trim() ||
@@ -4031,8 +4033,8 @@ app.post('/api/payments/razorpay/order', paymentOrderLimiter, async (req, res) =
       }
     }
     const amount = Number(req.body?.amount);
-    if (!Number.isSafeInteger(amount) || amount < 300 || amount > 1000000) {
-      return res.status(400).json({ ok: false, error: 'Enter an amount from ₹300 to ₹10,00,000.' });
+    if (!Number.isSafeInteger(amount) || amount < 550 || amount > 1000000) {
+      return res.status(400).json({ ok: false, error: 'Enter an amount from ₹550 to ₹10,00,000.' });
     }
     const cleanPhone = String(req.body?.phone || req.body?.customerId || '').replace(/\D/g, '').slice(-10);
     let custDoc = await findCustomerFlexible({
@@ -4071,7 +4073,7 @@ app.post('/api/payments/razorpay/order', paymentOrderLimiter, async (req, res) =
           },
         },
         { upsert: true }
-      ).catch(() => {});
+      ).catch(() => { });
       custDoc = await findCustomerFlexible({
         id: newCustId,
         phone: fallbackPhone,
@@ -4082,13 +4084,13 @@ app.post('/api/payments/razorpay/order', paymentOrderLimiter, async (req, res) =
     const cust = custDoc
       ? customerSummaryFromDoc(custDoc)
       : {
-          id: req.body?.customerId || `cust_${Date.now()}`,
-          phone: cleanPhone || '9999999999',
-          username: req.body?.username || 'client',
-          contact_person: req.body?.contactPerson || 'Client',
-          company_name: 'Ad Mafia Client',
-          email: `${cleanPhone || 'client'}@admafia.marketing`,
-        };
+        id: req.body?.customerId || `cust_${Date.now()}`,
+        phone: cleanPhone || '9999999999',
+        username: req.body?.username || 'client',
+        contact_person: req.body?.contactPerson || 'Client',
+        company_name: 'Ad Mafia Client',
+        email: `${cleanPhone || 'client'}@admafia.marketing`,
+      };
     const billingCurrency = await getBillingCurrency(cust.id);
     if (billingCurrency && billingCurrency !== 'INR') {
       return res.status(400).json({ ok: false, error: 'Razorpay only supports INR wallets. International wallet payments are not enabled.' });
@@ -4168,131 +4170,131 @@ app.post(
   paymentOrderLimiter,
   requireCustomerSelfOrStaff((req) => req.body?.customerId || req.body?.phone || req.body?.username),
   async (req, res) => {
-  try {
-    if (!razorpayKeyId || !razorpayKeySecret) {
-      return res.status(503).json({ ok: false, error: 'Razorpay is not configured on the server.' });
-    }
-    const amount = Number(req.body?.amount);
-    if (!Number.isSafeInteger(amount) || amount < 300 || amount > 1000000) {
-      return res.status(400).json({ ok: false, error: 'Enter an amount from ₹300 to ₹10,00,000.' });
-    }
-    const cleanPhone = String(req.body?.phone || req.body?.customerId || '').replace(/\D/g, '').slice(-10);
-    let custDoc = await findCustomerFlexible({
-      id: req.body?.customerId || '',
-      phone: cleanPhone,
-      username: req.body?.username || '',
-    });
-    if (!custDoc && req.auth && (cleanPhone || req.body?.username)) {
-      const newCustId = req.body?.customerId && !String(req.body.customerId).startsWith('rzp_') ? String(req.body.customerId) : `cust_${Date.now()}`;
-      const newPhone = cleanPhone || '9999999999';
-      const newName = req.body?.contactPerson || req.body?.username || `Client ${newPhone.slice(-4)}`;
-      await Customer.updateOne(
-        { _id: newCustId },
-        {
-          $setOnInsert: {
-            phone: newPhone,
-            username: req.body?.username || newPhone,
-            contactPerson: newName,
-            companyName: req.body?.companyName || newName,
-            email: req.body?.email || `${newPhone}@client.admafia.marketing`,
-            passwordHash: `$2b$12$${randomBytes(32).toString('hex')}!LOCKED`,
-            status: 'active',
-            paymentStatus: 'pending',
-            registeredAt: new Date(),
-          },
-        },
-        { upsert: true }
-      ).catch(() => {});
-      custDoc = await findCustomerFlexible({
-        id: newCustId,
-        phone: newPhone,
+    try {
+      if (!razorpayKeyId || !razorpayKeySecret) {
+        return res.status(503).json({ ok: false, error: 'Razorpay is not configured on the server.' });
+      }
+      const amount = Number(req.body?.amount);
+      if (!Number.isSafeInteger(amount) || amount < 550 || amount > 1000000) {
+        return res.status(400).json({ ok: false, error: 'Enter an amount from ₹550 to ₹10,00,000.' });
+      }
+      const cleanPhone = String(req.body?.phone || req.body?.customerId || '').replace(/\D/g, '').slice(-10);
+      let custDoc = await findCustomerFlexible({
+        id: req.body?.customerId || '',
+        phone: cleanPhone,
         username: req.body?.username || '',
       });
-    }
-    if (!custDoc) {
-      return res.status(404).json({ ok: false, error: 'Customer account not found.' });
-    }
-    const cust = customerSummaryFromDoc(custDoc);
+      if (!custDoc && req.auth && (cleanPhone || req.body?.username)) {
+        const newCustId = req.body?.customerId && !String(req.body.customerId).startsWith('rzp_') ? String(req.body.customerId) : `cust_${Date.now()}`;
+        const newPhone = cleanPhone || '9999999999';
+        const newName = req.body?.contactPerson || req.body?.username || `Client ${newPhone.slice(-4)}`;
+        await Customer.updateOne(
+          { _id: newCustId },
+          {
+            $setOnInsert: {
+              phone: newPhone,
+              username: req.body?.username || newPhone,
+              contactPerson: newName,
+              companyName: req.body?.companyName || newName,
+              email: req.body?.email || `${newPhone}@client.admafia.marketing`,
+              passwordHash: `$2b$12$${randomBytes(32).toString('hex')}!LOCKED`,
+              status: 'active',
+              paymentStatus: 'pending',
+              registeredAt: new Date(),
+            },
+          },
+          { upsert: true }
+        ).catch(() => { });
+        custDoc = await findCustomerFlexible({
+          id: newCustId,
+          phone: newPhone,
+          username: req.body?.username || '',
+        });
+      }
+      if (!custDoc) {
+        return res.status(404).json({ ok: false, error: 'Customer account not found.' });
+      }
+      const cust = customerSummaryFromDoc(custDoc);
 
-    const billingCurrency = await getBillingCurrency(cust.id);
-    if (billingCurrency && billingCurrency !== 'INR') {
-      return res.status(400).json({ ok: false, error: 'Razorpay only supports INR wallets. International wallet payments are not enabled.' });
-    }
+      const billingCurrency = await getBillingCurrency(cust.id);
+      if (billingCurrency && billingCurrency !== 'INR') {
+        return res.status(400).json({ ok: false, error: 'Razorpay only supports INR wallets. International wallet payments are not enabled.' });
+      }
 
-    const baseUrl = resolvePublicBaseUrl(req);
-    const callbackUrl = `${baseUrl}/api/payments/razorpay/callback`;
-    const phoneDigits = cleanPhone || String(cust.phone || '').replace(/\D/g, '').slice(-10);
-    const formattedContact = phoneDigits.length === 10 ? `+91${phoneDigits}` : (cust.phone || '9999999999');
+      const baseUrl = resolvePublicBaseUrl(req);
+      const callbackUrl = `${baseUrl}/api/payments/razorpay/callback`;
+      const phoneDigits = cleanPhone || String(cust.phone || '').replace(/\D/g, '').slice(-10);
+      const formattedContact = phoneDigits.length === 10 ? `+91${phoneDigits}` : (cust.phone || '9999999999');
 
-    const response = await fetch('https://api.razorpay.com/v1/payment_links', {
-      method: 'POST',
-      headers: {
-        Authorization: razorpayBasicAuthHeader(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        amount: amount * 100,
-        currency: 'INR',
-        accept_partial: false,
-        reference_id: `plink_ref_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-        description: `Ad Mafia Instant Wallet Top-Up (₹${amount.toLocaleString('en-IN')})`,
-        customer: {
-          name: cust.contact_person || cust.company_name || cust.username || 'Customer',
-          contact: formattedContact,
-          email: cust.email || 'support@admafia.marketing',
+      const response = await fetch('https://api.razorpay.com/v1/payment_links', {
+        method: 'POST',
+        headers: {
+          Authorization: razorpayBasicAuthHeader(),
+          'Content-Type': 'application/json',
         },
-        notify: { sms: false, email: false },
-        reminder_enable: false,
-        notes: {
-          customer_id: String(cust.id),
-          customer_phone: phoneDigits,
-          customer_username: String(cust.username || ''),
-        },
-        callback_url: callbackUrl,
-        callback_method: 'get',
-      }),
-    });
-
-    const plink = await response.json();
-    if (!response.ok || !plink.id || !plink.short_url) {
-      console.error('[Razorpay Payment Link] Creation failed:', plink.error?.description || response.status);
-      return res.status(502).json({
-        ok: false,
-        error: plink.error?.description || 'Could not generate Razorpay payment link. Please try again.',
+        body: JSON.stringify({
+          amount: amount * 100,
+          currency: 'INR',
+          accept_partial: false,
+          reference_id: `plink_ref_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+          description: `Ad Mafia Instant Wallet Top-Up (₹${amount.toLocaleString('en-IN')})`,
+          customer: {
+            name: cust.contact_person || cust.company_name || cust.username || 'Customer',
+            contact: formattedContact,
+            email: cust.email || 'support@admafia.marketing',
+          },
+          notify: { sms: false, email: false },
+          reminder_enable: false,
+          notes: {
+            customer_id: String(cust.id),
+            customer_phone: phoneDigits,
+            customer_username: String(cust.username || ''),
+          },
+          callback_url: callbackUrl,
+          callback_method: 'get',
+        }),
       });
+
+      const plink = await response.json();
+      if (!response.ok || !plink.id || !plink.short_url) {
+        console.error('[Razorpay Payment Link] Creation failed:', plink.error?.description || response.status);
+        return res.status(502).json({
+          ok: false,
+          error: plink.error?.description || 'Could not generate Razorpay payment link. Please try again.',
+        });
+      }
+
+      // SEC-05: Persist Payment Link into RazorpayOrder so background reconciliation recovers dropped mobile links
+      await upsertRazorpayOrder({
+        orderId: plink.order_id || plink.id,
+        paymentLinkId: plink.id,
+        customerId: cust.id,
+        phone: phoneDigits || cust.phone || '',
+        username: cust.username || '',
+        companyName: cust.company_name || '',
+        contactPerson: cust.contact_person || '',
+        amount,
+        amountPaise: amount * 100,
+        currency: plink.currency || 'INR',
+        receipt: plink.reference_id || plink.id,
+        source: 'payment_link',
+      }).catch((e) => console.warn('[Razorpay PaymentLink persist warning]', e.message));
+
+      res.status(201).json({
+        ok: true,
+        paymentLinkId: plink.id,
+        paymentUrl: plink.short_url,
+        short_url: plink.short_url,
+        url: plink.short_url,
+        amount,
+        currency: plink.currency || 'INR',
+        keyId: razorpayKeyId,
+        mode: razorpayKeyId.startsWith('rzp_live_') ? 'LIVE MODE' : 'TEST MODE',
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
     }
-
-    // SEC-05: Persist Payment Link into RazorpayOrder so background reconciliation recovers dropped mobile links
-    await upsertRazorpayOrder({
-      orderId: plink.order_id || plink.id,
-      paymentLinkId: plink.id,
-      customerId: cust.id,
-      phone: phoneDigits || cust.phone || '',
-      username: cust.username || '',
-      companyName: cust.company_name || '',
-      contactPerson: cust.contact_person || '',
-      amount,
-      amountPaise: amount * 100,
-      currency: plink.currency || 'INR',
-      receipt: plink.reference_id || plink.id,
-      source: 'payment_link',
-    }).catch((e) => console.warn('[Razorpay PaymentLink persist warning]', e.message));
-
-    res.status(201).json({
-      ok: true,
-      paymentLinkId: plink.id,
-      paymentUrl: plink.short_url,
-      short_url: plink.short_url,
-      url: plink.short_url,
-      amount,
-      currency: plink.currency || 'INR',
-      keyId: razorpayKeyId,
-      mode: razorpayKeyId.startsWith('rzp_live_') ? 'LIVE MODE' : 'TEST MODE',
-    });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
-  }
-});
+  });
 
 // Authoritative Atomic Wallet Crediting Engine (MongoDB ACID Transaction + UTR Idempotency)
 export async function creditCustomerWallet({
@@ -4431,8 +4433,8 @@ async function reconcileAndCaptureRazorpayOrder({
       return { ok: false, status: 'invalid_currency', error: 'Razorpay payment currency must be INR.' };
     }
     const cleanAmount = Number(winningPayment.amount || 0) / 100;
-    if (cleanAmount < 300) {
-      return { ok: false, status: 'below_minimum', error: 'Payment amount is below minimum ₹300.' };
+    if (cleanAmount < 550) {
+      return { ok: false, status: 'below_minimum', error: 'Payment amount is below minimum ₹550.' };
     }
 
     let resolvedCustomerId =
@@ -4442,10 +4444,10 @@ async function reconcileAndCaptureRazorpayOrder({
       '';
     let resolvedPhone = String(
       orderDoc?.phone ||
-        phone ||
-        winningPayment.notes?.customer_phone ||
-        winningPayment.contact ||
-        resolvedCustomerId
+      phone ||
+      winningPayment.notes?.customer_phone ||
+      winningPayment.contact ||
+      resolvedCustomerId
     )
       .replace(/\D/g, '')
       .slice(-10);
@@ -4491,7 +4493,7 @@ async function reconcileAndCaptureRazorpayOrder({
         paymentMethod: winningPayment.method || 'razorpay',
         creditedAt: new Date(),
         failureReason: '',
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     return {
@@ -4511,7 +4513,7 @@ async function reconcileAndCaptureRazorpayOrder({
       await markRazorpayOrderStatus(cleanOrderId, {
         status: activeAttempt?.status === 'authorized' ? 'authorized' : 'created',
         paymentId: activeAttempt?.id || null,
-      }).catch(() => {});
+      }).catch(() => { });
     }
     return {
       ok: true,
@@ -4536,19 +4538,19 @@ async function reconcileAndCaptureRazorpayOrder({
         paymentId: failedAttempt.id,
         paymentMethod: failedAttempt.method || '',
         failureReason: failReason,
-      }).catch(() => {});
+      }).catch(() => { });
     }
     if (failCustId && failedAttempt.id) {
       const walDoc = await Wallet.findOne({ customerId: failCustId }, { _id: 1, availableBalance: 1 }).lean().catch(() => null);
       await upsertDeclinedTransaction({
         customerId: failCustId,
         walletId: walDoc?._id || `wal_${failCustId}`,
-        amount: Number(failedAttempt.amount || 0) / 100 || orderDoc?.amount || 300,
+        amount: Number(failedAttempt.amount || 0) / 100 || orderDoc?.amount || 550,
         balanceAfter: Number(walDoc?.availableBalance || 0),
         referenceUtr: failedAttempt.id,
         description: `Online recharge failed: ${failReason}`,
         paymentMethod: failedAttempt.method ? `Razorpay ${String(failedAttempt.method).toUpperCase()}` : 'Razorpay Gateway',
-      }).catch(() => {});
+      }).catch(() => { });
     }
     return {
       ok: true,
@@ -4560,7 +4562,7 @@ async function reconcileAndCaptureRazorpayOrder({
   }
 
   if (cleanOrderId) {
-    await markRazorpayOrderStatus(cleanOrderId, {}).catch(() => {});
+    await markRazorpayOrderStatus(cleanOrderId, {}).catch(() => { });
   }
   return {
     ok: true,
@@ -4639,7 +4641,7 @@ app.all('/api/payments/razorpay/callback', async (req, res) => {
             status: 'failed',
             paymentId: effectivePaymentId || null,
             failureReason: failMsg,
-          }).catch(() => {});
+          }).catch(() => { });
         }
         return res.redirect(
           303,
@@ -4689,7 +4691,7 @@ app.all('/api/payments/razorpay/callback', async (req, res) => {
           customerId,
           referenceUtr: paymentId || `FAIL_${Date.now()}`,
           description: `Online recharge ${failReason.toLowerCase()}`,
-        }).catch(() => {});
+        }).catch(() => { });
       }
       return res.redirect(303, `${baseUrl}/app/lead?payment_status=failed&reason=${encodeURIComponent(failReason)}#app/wallet`);
     }
@@ -4709,7 +4711,7 @@ app.all('/api/payments/razorpay/callback', async (req, res) => {
     }
 
     const cleanAmount = Number(payment.amount || 0) / 100;
-    if (cleanAmount < 300) {
+    if (cleanAmount < 550) {
       return res.redirect(303, `${baseUrl}/app/lead?payment_status=failed&payment_id=${encodeURIComponent(paymentId)}&reason=Amount+below+minimum#app/wallet`);
     }
 
@@ -4863,9 +4865,9 @@ app.post('/api/payments/razorpay/reconcile', paymentOrderLimiter, async (req, re
         transaction: rec.creditResult?.transaction || null,
         ...(canViewDetails
           ? {
-              customer: rec.creditResult?.customer || null,
-              invoice: rec.creditResult?.invoice || null,
-            }
+            customer: rec.creditResult?.customer || null,
+            invoice: rec.creditResult?.invoice || null,
+          }
           : {}),
         message: rec.creditResult?.message || 'Payment captured and credited.',
       });
@@ -4911,7 +4913,7 @@ async function sweepPendingRazorpayOrders() {
         ord.createdAt &&
         new Date(ord.createdAt).getTime() < twoHoursAgo
       ) {
-        await markRazorpayOrderStatus(ord._id, { status: 'expired' }).catch(() => {});
+        await markRazorpayOrderStatus(ord._id, { status: 'expired' }).catch(() => { });
       }
     } catch (err) {
       console.warn(`[Razorpay Order Sweep] Warning checking ${ord._id}:`, err.message);
@@ -4971,10 +4973,10 @@ async function processRazorpayWebhookEventBody(body) {
           customerId = customerId || custByOrder.customerId;
           cleanPhone = cleanPhone || String(custByOrder.phone || '').replace(/\D/g, '').slice(-10);
         }
-      } catch {}
+      } catch { }
     }
 
-    if (payment?.status === 'captured' && (customerId || cleanPhone) && amount >= 300) {
+    if (payment?.status === 'captured' && (customerId || cleanPhone) && amount >= 550) {
       await creditCustomerWallet({
         customerId,
         phone: cleanPhone,
@@ -5049,7 +5051,7 @@ async function processRazorpayWebhookEventBody(body) {
         paymentId: payment.id || null,
         paymentMethod: payment.method || '',
         failureReason: failReason,
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     if (customerId && payment?.id) {
@@ -5061,7 +5063,7 @@ async function processRazorpayWebhookEventBody(body) {
       await upsertDeclinedTransaction({
         customerId,
         walletId,
-        amount: failAmount > 0 ? failAmount : 300,
+        amount: failAmount > 0 ? failAmount : 550,
         balanceAfter: currentBal,
         referenceUtr: payment.id,
         description: `Online recharge failed: ${failReason}`,
@@ -5140,7 +5142,7 @@ app.post('/api/payments/razorpay/webhook', async (req, res) => {
         path: '/api/payments/razorpay/webhook',
         method: 'POST',
         detail: 'Rejected Razorpay webhook: cryptographic HMAC signature mismatch',
-      }).catch(() => {});
+      }).catch(() => { });
       console.error('[Razorpay Webhook] Cryptographic signature mismatch. Check RAZORPAY_WEBHOOK_SECRET.');
       return res.status(400).json({ ok: false, error: 'Invalid webhook signature.' });
     }
@@ -5206,11 +5208,11 @@ app.post('/api/wallets/failed-transaction', requireAuth, async (req, res) => {
     const scopedBody =
       req.auth.actorType === 'customer'
         ? {
-            ...rawBody,
-            customerId: String(req.auth.customerId || req.auth.sub),
-            phone: String(req.auth.phone || ''),
-            username: String(req.auth.username || ''),
-          }
+          ...rawBody,
+          customerId: String(req.auth.customerId || req.auth.sub),
+          phone: String(req.auth.phone || ''),
+          username: String(req.auth.username || ''),
+        }
         : rawBody;
     const txDoc = await recordFailedTransaction(scopedBody);
     res.json({
@@ -5227,66 +5229,66 @@ app.post(
   '/api/wallets/deduct',
   requireCustomerSelfOrStaff((req) => req.body?.customerId || req.body?.phone || req.body?.username),
   async (req, res) => {
-  try {
-    const { customerId, phone, username, amount, activeDays, force, manual } = req.body || {};
-    const cleanPhone = String(phone || customerId || '').replace(/\D/g, '').slice(-10);
+    try {
+      const { customerId, phone, username, amount, activeDays, force, manual } = req.body || {};
+      const cleanPhone = String(phone || customerId || '').replace(/\D/g, '').slice(-10);
 
-    const cust = await findCustomerFlexible({
-      id: customerId || '',
-      phone: cleanPhone,
-      username: username || '',
-    });
-    if (!cust) {
-      return res.status(404).json({ ok: false, error: 'Customer not found' });
-    }
-
-    if (req.auth?.actorType === 'customer') {
-      const kTodayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-      const walCheck = await Wallet.findOne({ customerId: cust._id })
-        .select('bookedDates lastDeductedAt')
-        .lean();
-      const bDates = Array.isArray(walCheck?.bookedDates)
-        ? walCheck.bookedDates.map((s) => String(s || '').trim())
-        : [];
-      const lastDedStr = walCheck?.lastDeductedAt
-        ? new Date(walCheck.lastDeductedAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-        : '';
-      const isTodayPreBooked = bDates.includes(kTodayStr) || lastDedStr === kTodayStr;
-      if (!isTodayPreBooked) {
-        return res.status(400).json({
-          ok: false,
-          code: 'ADVANCE_BOOKING_REQUIRED',
-          error:
-            'Same-day activation is closed. Marketing requires advance preparation — please pre-book Tomorrow or an upcoming date.',
-        });
+      const cust = await findCustomerFlexible({
+        id: customerId || '',
+        phone: cleanPhone,
+        username: username || '',
+      });
+      if (!cust) {
+        return res.status(404).json({ ok: false, error: 'Customer not found' });
       }
+
+      if (req.auth?.actorType === 'customer') {
+        const kTodayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+        const walCheck = await Wallet.findOne({ customerId: cust._id })
+          .select('bookedDates lastDeductedAt')
+          .lean();
+        const bDates = Array.isArray(walCheck?.bookedDates)
+          ? walCheck.bookedDates.map((s) => String(s || '').trim())
+          : [];
+        const lastDedStr = walCheck?.lastDeductedAt
+          ? new Date(walCheck.lastDeductedAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+          : '';
+        const isTodayPreBooked = bDates.includes(kTodayStr) || lastDedStr === kTodayStr;
+        if (!isTodayPreBooked) {
+          return res.status(400).json({
+            ok: false,
+            code: 'ADVANCE_BOOKING_REQUIRED',
+            error:
+              'Same-day activation is closed. Marketing requires advance preparation — please pre-book Tomorrow or an upcoming date.',
+          });
+        }
+      }
+
+      const outcome = await deductWalletForDay({
+        cust,
+        amount,
+        activeDays,
+        force,
+        manual,
+      });
+
+      const unlockOut = await settleTodayAndUnlockHeldLeadsIfFunded(cust._id, {
+        trigger: 'wallet_deduct_today',
+      }).catch(() => ({ unlockedCount: 0 }));
+
+      const viewRow = await getCustomerViewRowById(cust._id);
+      res.json({
+        ok: true,
+        ...outcome.result,
+        unlockedHeldLeadsCount: unlockOut.unlockedCount || 0,
+        ...(outcome.txDoc ? { transaction: mapWalletTxRow(walletTxToRow(outcome.txDoc)) } : {}),
+        customer: viewRow ? mapCustomerRow(viewRow) : null,
+      });
+    } catch (err) {
+      const status = err.statusCode || (err.message && err.message.includes('Insufficient wallet balance') ? 400 : 500);
+      res.status(status).json({ ok: false, error: err.message });
     }
-
-    const outcome = await deductWalletForDay({
-      cust,
-      amount,
-      activeDays,
-      force,
-      manual,
-    });
-
-    const unlockOut = await settleTodayAndUnlockHeldLeadsIfFunded(cust._id, {
-      trigger: 'wallet_deduct_today',
-    }).catch(() => ({ unlockedCount: 0 }));
-
-    const viewRow = await getCustomerViewRowById(cust._id);
-    res.json({
-      ok: true,
-      ...outcome.result,
-      unlockedHeldLeadsCount: unlockOut.unlockedCount || 0,
-      ...(outcome.txDoc ? { transaction: mapWalletTxRow(walletTxToRow(outcome.txDoc)) } : {}),
-      customer: viewRow ? mapCustomerRow(viewRow) : null,
-    });
-  } catch (err) {
-    const status = err.statusCode || (err.message && err.message.includes('Insufficient wallet balance') ? 400 : 500);
-    res.status(status).json({ ok: false, error: err.message });
-  }
-});
+  });
 
 // =============================================================================
 // 5. LEADS PIPELINE (Strict Per-Account Isolation + Sales Desk 03 Dispatch)
@@ -5370,8 +5372,7 @@ app.post('/api/leads', requireStaff(['sales', 'super admin', 'marketing']), asyn
 
 app.patch('/api/leads/:id', requireAuth, async (req, res) => {
   try {
-    const isCustomerActor = req.auth.actorType === 'customer';
-    if (isCustomerActor) {
+    if (req.auth.actorType === 'customer') {
       const targetLead = await Lead.findById(req.params.id)
         .select('customerId customerPhone deliveryStatus')
         .lean();
@@ -5389,25 +5390,13 @@ app.patch('/api/leads/:id', requireAuth, async (req, res) => {
         }
       }
     }
-    const rawBody = req.body || {};
-    const safePayload = isCustomerActor
-      ? {
-          ...(rawBody.status !== undefined ? { status: rawBody.status } : {}),
-          ...(rawBody.read !== undefined ? { read: rawBody.read } : {}),
-          ...(rawBody.is_read !== undefined ? { is_read: rawBody.is_read } : {}),
-          ...(rawBody.notes !== undefined ? { notes: rawBody.notes } : {}),
-        }
-      : rawBody;
-    const updatedRow = await updateLeadAndSyncAssignment(req.params.id, safePayload, {
-      isStaff: !isCustomerActor,
-    });
+    const updatedRow = await updateLeadAndSyncAssignment(req.params.id, req.body || {});
     if (!updatedRow) {
       return res.status(404).json({ ok: false, error: 'Lead not found' });
     }
     res.json({ ok: true, lead: mapLeadRow(updatedRow) });
   } catch (err) {
-    const code = Number(err.statusCode) || 500;
-    res.status(code).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 
@@ -5461,7 +5450,7 @@ app.get('/api/verifications', requireStaff(), async (req, res) => {
       phone: (r.phone || '').trim(),
       packageTier: r.package_tier,
       amount: Number(r.amount || 0),
-      dailyRate: Number(r.daily_rate || 300),
+      dailyRate: Number(r.daily_rate || 550),
       utrNumber: r.utr_number,
       paymentStatus: r.payment_status,
       profileStatus: r.profile_status,
@@ -6085,7 +6074,7 @@ app.listen(PORT, () => {
             { _id: 'razorpay_webhook_inbox' },
             { $set: { lastRunAt: new Date(), lastSuccessAt: new Date(), lastError: null, lastSummary: res }, $inc: { runsCount: 1 } },
             { upsert: true }
-          ).catch(() => {});
+          ).catch(() => { });
           return res;
         }).catch((err) => console.warn('[Webhook Inbox Sweep Warning]', err.message));
       }, 30 * 1000);
@@ -6098,7 +6087,7 @@ app.listen(PORT, () => {
             { _id: 'razorpay_order_reconcile' },
             { $set: { lastRunAt: new Date(), lastSuccessAt: new Date(), lastError: null, lastSummary: res }, $inc: { runsCount: 1 } },
             { upsert: true }
-          ).catch(() => {});
+          ).catch(() => { });
           return res;
         }).catch((err) =>
           console.warn('[Razorpay Order Sweep] Initial run warning:', err.message)

@@ -7,6 +7,7 @@ import {
   launchRazorpayStandardCheckout,
   reconcilePendingOrderWithBackend,
 } from '../utils/razorpayCheckout';
+import { computeFundedDaysForAmount } from '../utils/pricingPacks';
 
 // Reusable SweetAlert2-Style Popup Dialog
 export function SweetAlertModal({
@@ -542,12 +543,12 @@ export function AddFundsModal({
   onTopUp,
   onPaymentFailed,
   transactions = [],
-  dailyAdSpend = 300,
+  dailyAdSpend = 550,
   walletBalance = 0,
   customer = {},
 }) {
-  const [budget, setBudget] = useState('600');
-  const [selectedPreset, setSelectedPreset] = useState(600);
+  const [budget, setBudget] = useState('4999');
+  const [selectedPreset, setSelectedPreset] = useState(4999);
   const [isProcessing, setIsProcessing] = useState(false);
   const [txSuccess, setTxSuccess] = useState(false);
   const [sweetAlert, setSweetAlert] = useState(null);
@@ -567,19 +568,20 @@ export function AddFundsModal({
   );
 
   const durationPresets = [
-    { days: 1, amount: 300, label: '1 Day', tag: 'Min' },
-    { days: 2, amount: 600, label: '2 Days', tag: null },
-    { days: 3, amount: 900, label: '3 Days', tag: null },
-    { days: 5, amount: 1500, label: '5 Days', tag: null },
-    { days: 7, amount: 2100, label: '7 Days', tag: '1 Wk' },
-    { days: 15, amount: 4500, label: '15 Days', tag: null },
-    { days: 30, amount: 9000, label: '30 Days', tag: '1 MONTH' },
-    { days: 60, amount: 18000, label: '60 Days', tag: '2 MONTHS' },
+    { days: 1, amount: 550, label: '1 Day', tag: 'Min' },
+    { days: 2, amount: 1100, label: '2 Days', tag: null },
+    { days: 3, amount: 1650, label: '3 Days', tag: null },
+    { days: 5, amount: 2750, label: '5 Days', tag: null },
+    { days: 7, amount: 3850, label: '7 Days', tag: '1 Wk' },
+    { days: 10, amount: 4999, label: '10 Days', tag: 'SAVE ₹501' },
+    { days: 30, amount: 13999, label: '1 Month', tag: 'SAVE ₹2,501' },
+    { days: 60, amount: 27998, label: '2 Months', tag: '2 MONTHS' },
   ];
 
   const currentAmount = budget ? parseInt(budget, 10) : 0;
-  const pacingRate = dailyAdSpend || 300;
-  const calculatedDays = currentAmount > 0 ? Math.max(1, Math.round(currentAmount / pacingRate)) : 0;
+  const pacingRate = dailyAdSpend || 550;
+  const packSummary = computeFundedDaysForAmount(currentAmount, pacingRate, walletCurrency);
+  const calculatedDays = currentAmount > 0 ? Math.max(1, packSummary.days) : 0;
 
   const handleSelectPreset = (p) => {
     setSelectedPreset(p.amount);
@@ -626,15 +628,15 @@ export function AddFundsModal({
 
   const handleTopUpSubmit = async (e) => {
     e.preventDefault();
-    if (!currentAmount || currentAmount < 300) {
+    if (!currentAmount || currentAmount < 550) {
       setSweetAlert({
         type: 'warning',
-        title: 'Minimum Top-Up is ₹300',
-        message: 'Please enter a wallet top-up amount of ₹300 or more to continue.',
-        confirmText: 'Set ₹300',
+        title: 'Minimum Top-Up is ₹550',
+        message: 'Please enter a wallet top-up amount of ₹550 or more to continue.',
+        confirmText: 'Set ₹550',
         onConfirm: () => {
-          setBudget('300');
-          setSelectedPreset(300);
+          setBudget('550');
+          setSelectedPreset(550);
           setSweetAlert(null);
         },
         secondaryText: 'Close',
@@ -832,7 +834,7 @@ export function AddFundsModal({
           </div>
         ) : (
           <form onSubmit={handleTopUpSubmit}>
-            {/* 1. GROWTH WALLET BUDGET | ÷ ₹300/day → | ESTIMATED ACTIVE DAYS Split Row */}
+            {/* 1. GROWTH WALLET BUDGET | ÷ ₹550/day → | ESTIMATED ACTIVE DAYS Split Row */}
             <div className="payment-calc-split-row">
               <div className="calc-col-budget">
                 <label className="calc-col-label">GROWTH WALLET BUDGET</label>
@@ -843,7 +845,7 @@ export function AddFundsModal({
                     className="budget-number-input"
                     value={budget}
                     onChange={handleCustomChange}
-                    placeholder="600"
+                    placeholder="550"
                     autoFocus
                   />
                 </div>
@@ -861,7 +863,11 @@ export function AddFundsModal({
                   </div>
                   <div className="runtime-text-stack">
                     <strong className="runtime-days-text">{calculatedDays} Days</strong>
-                    <span className="runtime-sub-text">Enter budget or select duration below</span>
+                    <span className="runtime-sub-text">
+                      {packSummary.bonusCredit > 0
+                        ? `Includes +₹${packSummary.bonusCredit.toLocaleString('en-IN')} instant pack bonus`
+                        : 'Enter budget or select duration below'}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -933,7 +939,7 @@ export function AddFundsModal({
 export function SetDailyLimitModal({
   isOpen,
   onClose,
-  currentLimit = 300,
+  currentLimit = 550,
   onUpdateLimit,
   walletBalance = 0,
   onOpenTopUp,
@@ -943,7 +949,7 @@ export function SetDailyLimitModal({
 }) {
   const savedCurrency = String(customer?.currency || 'INR').toUpperCase();
   const currencySymbol = savedCurrency === 'USD' ? '$' : '₹';
-  const minDailySpend = savedCurrency === 'USD' ? 10 : 300;
+  const minDailySpend = savedCurrency === 'USD' ? 10 : 550;
   const [amount, setAmount] = useState(currentLimit || minDailySpend);
   const todayIdx = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })).getDay();
   const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -2085,10 +2091,10 @@ export function MarketingGrowthPaymentModal({
   onPay,
   onPaymentFailed,
   customer = {},
-  dailyAdSpend = 300,
+  dailyAdSpend = 550,
 }) {
-  const [budget, setBudget] = useState('600');
-  const [selectedPreset, setSelectedPreset] = useState(600);
+  const [budget, setBudget] = useState('4999');
+  const [selectedPreset, setSelectedPreset] = useState(4999);
   const [isProcessing, setIsProcessing] = useState(false);
   const [sweetAlert, setSweetAlert] = useState(null);
   const walletCurrency = String(customer?.currency || 'INR').toUpperCase();
@@ -2106,19 +2112,20 @@ export function MarketingGrowthPaymentModal({
   );
 
   const durationPresets = [
-    { days: 1, amount: 300, label: '1 Day', tag: 'Min' },
-    { days: 2, amount: 600, label: '2 Days', tag: null },
-    { days: 3, amount: 900, label: '3 Days', tag: null },
-    { days: 5, amount: 1500, label: '5 Days', tag: null },
-    { days: 7, amount: 2100, label: '7 Days', tag: '1 Wk' },
-    { days: 15, amount: 4500, label: '15 Days', tag: null },
-    { days: 30, amount: 9000, label: '30 Days', tag: '1 MONTH' },
-    { days: 60, amount: 18000, label: '60 Days', tag: '2 MONTHS' },
+    { days: 1, amount: 550, label: '1 Day', tag: 'Min' },
+    { days: 2, amount: 1100, label: '2 Days', tag: null },
+    { days: 3, amount: 1650, label: '3 Days', tag: null },
+    { days: 5, amount: 2750, label: '5 Days', tag: null },
+    { days: 7, amount: 3850, label: '7 Days', tag: '1 Wk' },
+    { days: 10, amount: 4999, label: '10 Days', tag: 'SAVE ₹501' },
+    { days: 30, amount: 13999, label: '1 Month', tag: 'SAVE ₹2,501' },
+    { days: 60, amount: 27998, label: '2 Months', tag: '2 MONTHS' },
   ];
 
   const currentAmount = budget ? parseInt(budget, 10) : 0;
-  const pacingRate = dailyAdSpend || 300;
-  const calculatedDays = currentAmount > 0 ? Math.max(1, Math.round(currentAmount / pacingRate)) : 0;
+  const pacingRate = dailyAdSpend || 550;
+  const packSummary = computeFundedDaysForAmount(currentAmount, pacingRate, walletCurrency);
+  const calculatedDays = currentAmount > 0 ? Math.max(1, packSummary.days) : 0;
 
   const handleSelectPreset = (p) => {
     setSelectedPreset(p.amount);
@@ -2149,15 +2156,15 @@ export function MarketingGrowthPaymentModal({
 
   const handlePaySubmit = async (e) => {
     e.preventDefault();
-    if (!currentAmount || currentAmount < 300) {
+    if (!currentAmount || currentAmount < 550) {
       setSweetAlert({
         type: 'warning',
-        title: 'Minimum Top-Up is ₹300',
-        message: 'Minimum wallet top-up amount is ₹300. Please enter ₹300 or higher to continue.',
-        confirmText: 'Set ₹300',
+        title: 'Minimum Top-Up is ₹550',
+        message: 'Minimum wallet top-up amount is ₹550. Please enter ₹550 or higher to continue.',
+        confirmText: 'Set ₹550',
         onConfirm: () => {
-          setBudget('300');
-          setSelectedPreset(300);
+          setBudget('550');
+          setSelectedPreset(550);
           setSweetAlert(null);
         },
         secondaryText: 'OK',
@@ -2328,7 +2335,7 @@ export function MarketingGrowthPaymentModal({
 
         {/* Set Amount Input & Quick Presets */}
         <form onSubmit={handlePaySubmit}>
-          {/* 1. GROWTH WALLET BUDGET | ÷ ₹300/day → | ESTIMATED ACTIVE DAYS Split Row */}
+          {/* 1. GROWTH WALLET BUDGET | ÷ ₹550/day → | ESTIMATED ACTIVE DAYS Split Row */}
           <div className="payment-calc-split-row">
             <div className="calc-col-budget">
               <label className="calc-col-label">GROWTH WALLET BUDGET</label>
@@ -2339,7 +2346,7 @@ export function MarketingGrowthPaymentModal({
                   className="budget-number-input"
                   value={budget}
                   onChange={handleCustomChange}
-                  placeholder="600"
+                  placeholder="550"
                   autoFocus
                 />
               </div>
@@ -2357,7 +2364,11 @@ export function MarketingGrowthPaymentModal({
                 </div>
                 <div className="runtime-text-stack">
                   <strong className="runtime-days-text">{calculatedDays} Days</strong>
-                  <span className="runtime-sub-text">Enter budget or select duration below</span>
+                  <span className="runtime-sub-text">
+                    {packSummary.bonusCredit > 0
+                      ? `Includes +₹${packSummary.bonusCredit.toLocaleString('en-IN')} instant pack bonus`
+                      : 'Enter budget or select duration below'}
+                  </span>
                 </div>
               </div>
             </div>

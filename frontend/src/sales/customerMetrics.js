@@ -60,7 +60,7 @@ export function getCustomerWalletState(c) {
       : cashBalance + promoBalance;
   const dailyPacing = Math.max(
     1,
-    Number(c?.dailyPacing || c?.dailyAdSpend || c?.daily_pacing || (currency === 'INR' ? 300 : 10))
+    Number(c?.dailyPacing || c?.dailyAdSpend || c?.daily_pacing || (currency === 'INR' ? 550 : 10))
   );
   const amountPaid = Math.max(
     0,

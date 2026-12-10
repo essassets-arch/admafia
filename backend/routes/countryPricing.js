@@ -216,11 +216,11 @@ superadminCountryPricingRouter.post('/', async (req, res) => {
     if (cleanCode !== 'IN' && cleanCode !== 'ZZ') {
       return res.status(400).json({ ok: false, error: 'Only India (INR) and all other countries (USD) pricing rules are supported.' });
     }
-    if (String(currency_code || '').toUpperCase() !== (cleanCode === 'IN' ? 'INR' : 'USD') || Number(daily_min_budget) !== (cleanCode === 'IN' ? 300 : 10)) {
+    if (String(currency_code || '').toUpperCase() !== (cleanCode === 'IN' ? 'INR' : 'USD') || Number(daily_min_budget) !== (cleanCode === 'IN' ? 550 : 10)) {
       return res.status(400).json({ ok: false, error: 'Currency and daily price are fixed for the selected global pricing rule.' });
     }
     const cleanDaily = Math.max(1, Number(daily_min_budget) || 10);
-    const cleanMonthly = cleanDaily * 30;
+    const cleanMonthly = cleanCode === 'IN' ? 13999 : cleanDaily * 30;
     const cleanTopup = Math.max(1, Number(min_wallet_topup) || cleanDaily);
 
     const fields = {
@@ -334,12 +334,12 @@ superadminCountryPricingRouter.put('/:idOrCode', async (req, res) => {
     if (currency_code && String(currency_code).toUpperCase() !== expectedCurrency) {
       return res.status(400).json({ ok: false, error: `Pricing rule currency is fixed to ${expectedCurrency}.` });
     }
-    const expectedDaily = oldRecord.country_code === 'IN' ? 300 : 10;
+    const expectedDaily = oldRecord.country_code === 'IN' ? 550 : 10;
     if (daily_min_budget !== undefined && Number(daily_min_budget) !== expectedDaily) {
-      return res.status(400).json({ ok: false, error: `Daily price is fixed to ${expectedCurrency === 'INR' ? '₹300' : '$10'}.` });
+      return res.status(400).json({ ok: false, error: `Daily price is fixed to ${expectedCurrency === 'INR' ? '₹550' : '$10'}.` });
     }
     const cleanDaily = daily_min_budget !== undefined ? Math.max(1, Number(daily_min_budget)) : Number(oldRecord.daily_min_budget);
-    const cleanMonthly = cleanDaily * 30;
+    const cleanMonthly = oldRecord.country_code === 'IN' ? 13999 : cleanDaily * 30;
     const cleanTopup = min_wallet_topup !== undefined ? Math.max(1, Number(min_wallet_topup)) : Number(oldRecord.min_wallet_topup);
 
     // COALESCE semantics: only provided (non-null) values overwrite the stored value

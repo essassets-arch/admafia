@@ -131,7 +131,7 @@ promoOfferRouter.post('/auth/whatsapp-quick-claim', quickClaimLimiter, async (re
     const ipAddress = getClientIp(req);
     const billingCountryCode = norm.countryCode || effectiveCountry || visitorPricing.detectedCode || 'IN';
     const pricing = getPricingForCountryCode(billingCountryCode) || getPricingForCountryCode('IN');
-    const dailyBudget = Number(pricing.daily_min_budget || 300);
+    const dailyBudget = Number(pricing.daily_min_budget || 550);
     const registeredCurrency = pricing.currency_code || 'INR';
     const registeredCountryName = pricing.country_name || 'India';
 
@@ -307,7 +307,7 @@ function formatQuickCustomer(cust, viewRow) {
   const evalProf = evaluateCustomerProfileCompletion(viewRow || cust);
   const balance = Number(viewRow?.balance ?? 0);
   const promoBalance = Number(viewRow?.promo_balance ?? 0);
-  const dailyPacing = Number(viewRow?.daily_pacing ?? 300);
+  const dailyPacing = Number(viewRow?.daily_pacing ?? 550);
   const currency = viewRow?.currency || cust.currency || 'INR';
   return {
     id: cust._id,

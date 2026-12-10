@@ -12,7 +12,7 @@ const WalletSchema = new mongoose.Schema({
   promoTotalIssued: { type: Number, default: 0, min: 0 },
   promoTotalUsed: { type: Number, default: 0, min: 0 },
   currency: { type: String, required: true, default: 'INR' },
-  dailyAdSpend: { type: Number, required: true, default: 300, min: 0 },
+  dailyAdSpend: { type: Number, required: true, default: 550, min: 0 },
   totalLifetimePaid: { type: Number, required: true, default: 0, min: 0 },
   totalAdSpent: { type: Number, required: true, default: 0, min: 0 },
   adCampaignActive: { type: Boolean, default: false, index: true },

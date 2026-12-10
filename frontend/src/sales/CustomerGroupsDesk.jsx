@@ -1060,11 +1060,11 @@ export default function CustomerGroupsDesk({ customers = [] }) {
                               <div style={{ fontSize: '0.74rem', color: '#94a3b8' }}>{m.phone}</div>
                             </td>
                             <td style={{ padding: '10px 14px', fontSize: '0.8rem', color: 'var(--adm-text-body, #334155)' }}>
-                              <div style={{ fontWeight: 700, color: Number(m.balance || 0) >= Number(m.dailyAdSpend || 300) ? 'var(--adm-soft-emerald-text, #15803d)' : 'var(--adm-soft-rose-text, #b91c1c)' }}>
+                              <div style={{ fontWeight: 700, color: Number(m.balance || 0) >= Number(m.dailyAdSpend || 550) ? 'var(--adm-soft-emerald-text, #15803d)' : 'var(--adm-soft-rose-text, #b91c1c)' }}>
                                 ₹{Number(m.balance || 0).toLocaleString('en-IN')}
                               </div>
                               <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)' }}>
-                                Spend: ₹{Number(m.dailyAdSpend || 300)}/day
+                                Spend: ₹{Number(m.dailyAdSpend || 550)}/day
                               </div>
                             </td>
                             <td style={{ padding: '10px 14px', textAlign: 'right' }}>

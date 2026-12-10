@@ -139,7 +139,7 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
       selectedCampaignCustomer?.id === selectedCustomerId
         ? selectedCampaignCustomer
         : customers.find((c) => c.id === selectedCustomerId);
-    const dailySpend = cust ? (cust.dailyAdSpend || 300) : 300;
+    const dailySpend = cust ? (cust.dailyAdSpend || 550) : 550;
 
     const shouldStart = submitMode === 'start';
     let finalCode = createMarketingCode.trim().toUpperCase();
@@ -213,7 +213,7 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
 
   // Start Marketing: Deducts daily ad spend for today's per-day service (if not already deducted today) & activates pacing
   const handleStartMarketingForCustomer = async (cust, activeCampaign) => {
-    const spend = cust.dailyAdSpend || 300;
+    const spend = cust.dailyAdSpend || 550;
     const balance = cust.availableBalance || 0;
     const isAlreadyDeducted = Boolean(cust.isDeductedToday);
 
@@ -421,7 +421,7 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
         <div className="marketing-header-title-col">
           <h1>Customer Marketing Control</h1>
           <p>
-            Manage active advertising pacing, daily burn rate (min ₹300), running schedules, and live customer marketing campaigns.
+            Manage active advertising pacing, daily burn rate (min ₹550), running schedules, and live customer marketing campaigns.
           </p>
         </div>
         <div className="marketing-header-actions">
@@ -550,7 +550,7 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
                     '';
                   const resolvedCode = normalizeDisplayAmmCode(rawResolvedCode);
                   const isCodeFilled = Boolean(resolvedCode);
-                  const dailySpend = c.dailyAdSpend || 300;
+                  const dailySpend = c.dailyAdSpend || 550;
                   const isLowBalance = !c.isDeductedToday && (c.availableBalance < dailySpend || c.availableBalance <= 0);
 
                   return (

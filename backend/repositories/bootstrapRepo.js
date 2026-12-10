@@ -23,7 +23,7 @@ const DEFAULT_SYSTEM_USERS = [
 ];
 
 const BASELINE_COUNTRY_PRICING = [
-  { _id: 'IN', countryCode: 'IN', countryName: 'India', currencyCode: 'INR', currencySymbol: '₹', currencyPosition: 'before', decimalPrecision: 0, dailyMinBudget: 300, monthlyBudget: 9000, minWalletTopup: 300, taxName: 'GST', taxRate: 18, paymentGateway: 'razorpay', phoneCode: '+91', flagEmoji: '', isActive: true, isDefault: true },
+  { _id: 'IN', countryCode: 'IN', countryName: 'India', currencyCode: 'INR', currencySymbol: '₹', currencyPosition: 'before', decimalPrecision: 0, dailyMinBudget: 550, monthlyBudget: 13999, minWalletTopup: 550, taxName: 'GST', taxRate: 18, paymentGateway: 'razorpay', phoneCode: '+91', flagEmoji: '', isActive: true, isDefault: true },
   { _id: 'ZZ', countryCode: 'ZZ', countryName: 'All Other Countries', currencyCode: 'USD', currencySymbol: '$', currencyPosition: 'before', decimalPrecision: 2, dailyMinBudget: 10, monthlyBudget: 300, minWalletTopup: 10, taxName: 'Tax', taxRate: 0, paymentGateway: 'disabled', phoneCode: '', flagEmoji: '', isActive: true, isDefault: false },
 ];
 

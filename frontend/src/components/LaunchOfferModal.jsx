@@ -227,7 +227,7 @@ export default function LaunchOfferModal({
 
   if (!open) return null;
 
-  const creditAmt = Number(offer?.creditAmount || 300);
+  const creditAmt = Number(offer?.creditAmount || 550);
   const maxClaims = Number(offer?.maxClaims || 200);
   const remainingSlots = Number(offer?.remainingSlots ?? maxClaims);
   const validityDays = Number(offer?.validityDays || 7);

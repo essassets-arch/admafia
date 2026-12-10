@@ -27,12 +27,12 @@ import { SmartTable } from '../components/SmartTabulator';
 import { useAdminTheme } from '../utils/adminTheme';
 
 const TOPUP_PRESETS = [
-  { amount: 600, label: '₹600', runway: '+2 Days Runtime', subtitle: 'Starter Trial' },
-  { amount: 1500, label: '₹1,500', runway: '+5 Days Runtime', subtitle: 'Standard Boost' },
-  { amount: 3000, label: '₹3,000', runway: '+10 Days Runtime', subtitle: 'Most Popular' },
-  { amount: 4500, label: '₹4,500', runway: '+15 Days Runtime', subtitle: 'Mid-Month Plan' },
-  { amount: 9000, label: '₹9,000', runway: '+30 Days Runtime', subtitle: '1 Month Full' },
-  { amount: 18000, label: '₹18,000', runway: '+60 Days Runtime', subtitle: '2 Months Scale' },
+  { amount: 550, label: '₹550', runway: '+1 Day (Min)', subtitle: 'Daily Starter' },
+  { amount: 1650, label: '₹1,650', runway: '+3 Days Runtime', subtitle: '3-Day Run' },
+  { amount: 2750, label: '₹2,750', runway: '+5 Days Runtime', subtitle: '5-Day Sprint' },
+  { amount: 4999, label: '₹4,999', runway: '+10 Days (Save ₹501)', subtitle: 'Most Popular' },
+  { amount: 13999, label: '₹13,999', runway: '+30 Days (Save ₹2,501)', subtitle: '1 Month Full' },
+  { amount: 27998, label: '₹27,998', runway: '+60 Days Runtime', subtitle: '2 Months Scale' },
 ];
 
 export default function SuperAdminTopupsDesk() {
@@ -123,7 +123,7 @@ export default function SuperAdminTopupsDesk() {
           category: c.category || 'IT & Software',
           city: c.city || 'India',
           available_balance: Number(c.balance || 0),
-          daily_ad_spend: 300,
+          daily_ad_spend: 550,
           ad_campaign_active: false,
         }));
         setCustomers(mapped);
@@ -542,7 +542,7 @@ export default function SuperAdminTopupsDesk() {
                       const cName = c.company_name || c.companyName || c.name || 'Client Business';
                       const cContact = c.contact_person || c.contactPerson || c.name || 'Owner';
                       const bal = Number(c.available_balance ?? c.balance ?? 0);
-                      const dailyRate = Number(c.daily_ad_spend || 300);
+                      const dailyRate = Number(c.daily_ad_spend || 550);
                       const runwayDays = dailyRate > 0 ? Math.floor(bal / dailyRate) : 0;
 
                       return (
@@ -973,7 +973,7 @@ export default function SuperAdminTopupsDesk() {
                         <span>New Balance After Top-Up:</span>
                         <span>
                           ₹{(Number(selectedCustomer.available_balance ?? selectedCustomer.balance ?? 0) + parseFloat(manualForm.amount)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                          {' '}(+{Math.floor(parseFloat(manualForm.amount) / 300)} Days Runway)
+                          {' '}(+{Math.floor(parseFloat(manualForm.amount) / 550)} Days Runway)
                         </span>
                       </div>
                     )}
@@ -983,7 +983,7 @@ export default function SuperAdminTopupsDesk() {
                 {/* 2. Top-Up Amount Presets */}
                 <div style={{ marginBottom: 16 }}>
                   <label className="sa-form-label" style={{ fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)', marginBottom: 6 }}>
-                    <Wallet size={14} color={isDark ? '#34d399' : '#059669'} /> 2. Top-Up Amount Presets (₹300/day pacing)
+                    <Wallet size={14} color={isDark ? '#34d399' : '#059669'} /> 2. Top-Up Amount Presets (₹550/day pacing)
                   </label>
                   <div className="sa-presets-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
                     {TOPUP_PRESETS.map((p) => {

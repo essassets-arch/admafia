@@ -38,7 +38,7 @@ export function getActivePromoBalance(wallet, now = new Date()) {
 }
 
 /**
- * Idempotently seeds the default LAUNCH200 offer campaign (200 users × ₹300 free credit).
+ * Idempotently seeds the default LAUNCH200 offer campaign (200 users × ₹550 free credit).
  */
 export async function ensureDefaultPromoCampaign() {
   const existing = await PromoCampaign.findById(DEFAULT_PROMO_SLUG).lean();
@@ -50,14 +50,14 @@ export async function ensureDefaultPromoCampaign() {
     const created = await PromoCampaign.create({
       _id: DEFAULT_PROMO_SLUG,
       slug: DEFAULT_PROMO_SLUG,
-      name: 'Launch 200 — Free ₹300 Business Trial Pass',
+      name: 'Launch 200 — Free ₹550 Business Trial Pass',
       status: 'active',
       maxClaims: 200,
       claimedCount: 0,
-      creditAmount: 300,
+      creditAmount: 550,
       currency: 'INR',
       validityDays: 7,
-      headline: '₹300',
+      headline: '₹550',
       subheadline: '1 Free Advance Lead Day',
       badgeText: 'Business Trial Pass',
       startsAt: now,
@@ -94,7 +94,7 @@ export async function getPublicPromoOfferState(slug = DEFAULT_PROMO_SLUG) {
       maxClaims: 200,
       claimedCount: 200,
       remainingSlots: 0,
-      creditAmount: 300,
+      creditAmount: 550,
       currency: 'INR',
       validityDays: 7,
       showOnHomepage: false,
@@ -119,10 +119,10 @@ export async function getPublicPromoOfferState(slug = DEFAULT_PROMO_SLUG) {
     maxClaims,
     claimedCount,
     remainingSlots,
-    creditAmount: Number(camp.creditAmount || 300),
+    creditAmount: Number(camp.creditAmount || 550),
     currency: camp.currency || 'INR',
     validityDays: Number(camp.validityDays || 7),
-    headline: camp.headline || `₹${Number(camp.creditAmount || 300)}`,
+    headline: camp.headline || `₹${Number(camp.creditAmount || 550)}`,
     subheadline: camp.subheadline || '1 Free Advance Lead Day',
     badgeText: camp.badgeText || 'Business Trial Pass',
     expiresAt: expiresAt.toISOString(),
@@ -275,7 +275,7 @@ export async function claimPromoCreditAtomic({
     );
   }
 
-  const creditAmount = Number(updatedCamp.creditAmount || 300);
+  const creditAmount = Number(updatedCamp.creditAmount || 550);
   const validityDays = Math.max(1, Number(updatedCamp.validityDays || 7));
   const promoExpiresAt = new Date(now.getTime() + validityDays * 24 * 60 * 60 * 1000);
   const claimId = `pclaim_${slug}_${slotNumber}_${Date.now()}`;

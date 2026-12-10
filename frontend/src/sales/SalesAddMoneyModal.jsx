@@ -15,7 +15,7 @@ export default function SalesAddMoneyModal({ customer, initialAmount, initialNot
   const defaultSalesName = currentUser?.fullName || currentUser?.username || 'Sales Executive';
 
   const [amount, setAmount] = useState(() =>
-    initialAmount && Number(initialAmount) >= 300 ? String(Math.round(Number(initialAmount))) : '1500'
+    initialAmount && Number(initialAmount) >= 550 ? String(Math.round(Number(initialAmount))) : '4999'
   );
   const [paymentMethod, setPaymentMethod] = useState('Instant UPI / GPay Transfer');
   const [referenceUtr, setReferenceUtr] = useState('');
@@ -31,10 +31,10 @@ export default function SalesAddMoneyModal({ customer, initialAmount, initialNot
   const displayPhone = customer.phone || 'N/A';
 
   const PRESETS = [
-    { amt: 600, label: '₹600', runway: '+2 Days Runtime' },
-    { amt: 1500, label: '₹1,500', runway: '+5 Days Runtime' },
-    { amt: 3000, label: '₹3,000', runway: '+10 Days Runtime' },
-    { amt: 6000, label: '₹6,000', runway: '+20 Days Runtime' },
+    { amt: 550, label: '₹550', runway: '+1 Day (Min)' },
+    { amt: 1650, label: '₹1,650', runway: '+3 Days Runtime' },
+    { amt: 4999, label: '₹4,999', runway: '+10 Days (Save ₹501)' },
+    { amt: 13999, label: '₹13,999', runway: '+30 Days (Save ₹2,501)' },
   ];
 
   const handleGenerateOfflineRef = () => {
@@ -51,8 +51,8 @@ export default function SalesAddMoneyModal({ customer, initialAmount, initialNot
     e.preventDefault();
     setErrorMsg('');
     const numAmt = parseFloat(amount);
-    if (!numAmt || numAmt < 300) {
-      setErrorMsg('Minimum wallet credit amount is ₹300.');
+    if (!numAmt || numAmt < 550) {
+      setErrorMsg('Minimum wallet credit amount is ₹550.');
       return;
     }
     if (!referenceUtr.trim()) {
@@ -119,7 +119,7 @@ export default function SalesAddMoneyModal({ customer, initialAmount, initialNot
             walletBalance: res.newBalance,
             paymentStatus: 'paid',
             payment_status: 'paid',
-            runwayDays: Math.floor((res.newBalance || 0) / (customer.dailyPacing || 300)),
+            runwayDays: Math.floor((res.newBalance || 0) / (customer.dailyPacing || 550)),
           });
         }
         onClose();
@@ -177,7 +177,7 @@ export default function SalesAddMoneyModal({ customer, initialAmount, initialNot
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 700, textTransform: 'uppercase' }}>Runway</div>
             <div style={{ fontSize: '0.90rem', fontWeight: 800, color: currentBal > 0 ? '#059669' : '#e11d48' }}>
-              {Math.floor(currentBal / (customer.dailyPacing || 300))} Days
+              {Math.floor(currentBal / (customer.dailyPacing || 550))} Days
             </div>
           </div>
         </div>
@@ -192,7 +192,7 @@ export default function SalesAddMoneyModal({ customer, initialAmount, initialNot
           {/* Amount Presets */}
           <div style={{ marginBottom: 14 }}>
             <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: 'var(--adm-text-body, #334155)', marginBottom: 6 }}>
-              Select Top-Up Amount (Min. ₹300) <span style={{ color: '#dc2626' }}>*</span>
+              Select Top-Up Amount (Min. ₹550) <span style={{ color: '#dc2626' }}>*</span>
             </label>
             <div className="sales-presets-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 105px), 1fr))', gap: 8, marginBottom: 8 }}>
               {PRESETS.map((p) => {
@@ -224,9 +224,9 @@ export default function SalesAddMoneyModal({ customer, initialAmount, initialNot
               <span style={{ position: 'absolute', left: 12, top: 9, color: 'var(--adm-text-muted, #64748b)', fontWeight: 700 }}>₹</span>
               <input
                 type="number"
-                min="300"
+                min="550"
                 step="1"
-                placeholder="Or enter custom amount (e.g. 1500)"
+                placeholder="Or enter custom amount (e.g. 4999)"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 style={{ width: '100%', padding: '9px 12px 9px 28px', border: '1px solid var(--adm-border-strong, #cbd5e1)', borderRadius: 8, fontSize: '0.90rem', fontWeight: 700 }}

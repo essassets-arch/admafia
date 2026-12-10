@@ -13,11 +13,12 @@ import {
   clearPendingRazorpayOrder,
   reconcilePendingOrderWithBackend,
 } from '../utils/razorpayCheckout';
+import { computeFundedDaysForAmount } from '../utils/pricingPacks';
 
 export default function MarketingWallet({
   walletBalance = 0,
   transactions = [],
-  dailyAdSpend = 300,
+  dailyAdSpend = 550,
   customer = {},
   leadsCount = 0,
   onTopUpWallet,
@@ -30,7 +31,7 @@ export default function MarketingWallet({
 }) {
   const currency = customer?.currency || 'INR';
   const symbol = customer?.currencySymbol || (currency === 'INR' ? '₹' : (currency === 'USD' ? '$' : (currency === 'GBP' ? '£' : (currency === 'AED' ? 'AED ' : (currency === 'SAR' ? 'SAR ' : `${currency} `)))));
-  const minDailyBudget = Number(dailyAdSpend || customer?.dailyAdSpend || (currency === 'INR' ? 300 : 10));
+  const minDailyBudget = Number(dailyAdSpend || customer?.dailyAdSpend || (currency === 'INR' ? 550 : 10));
   const minTopUp = minDailyBudget;
 
   const [selectedPreset, setSelectedPreset] = useState(minTopUp);
@@ -53,7 +54,8 @@ export default function MarketingWallet({
   const promoBalance = Number(customer?.promoBalance || 0);
   const spendableBalance = Number(walletBalance || 0) + promoBalance;
   const activeAmount = customAmount ? Number(customAmount) || 0 : (selectedPreset || minTopUp);
-  const calculatedRuntimeDays = Math.max(1, Math.floor(activeAmount / (dailyAdSpend || minTopUp)));
+  const packInfo = computeFundedDaysForAmount(activeAmount, dailyAdSpend || minTopUp, currency);
+  const calculatedRuntimeDays = Math.max(1, packInfo.days);
   const daysRunway = Math.floor(spendableBalance / (dailyAdSpend || minTopUp));
 
   const kolkataNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
@@ -73,12 +75,12 @@ export default function MarketingWallet({
 
   // Presets exact specification (Pure wallet amounts — no days configuration)
   const presets = currency === 'INR' ? [
-    { label: '₹300', amount: 300, tag: 'Min' },
-    { label: '₹500', amount: 500, tag: null },
-    { label: '₹1,000', amount: 1000, tag: 'Popular' },
-    { label: '₹2,000', amount: 2000, tag: null },
-    { label: '₹5,000', amount: 5000, tag: null },
-    { label: '₹10,000', amount: 10000, tag: 'Best Value' },
+    { label: '₹550', amount: 550, tag: '1 Day · Min' },
+    { label: '₹1,650', amount: 1650, tag: '3 Days' },
+    { label: '₹2,750', amount: 2750, tag: '5 Days' },
+    { label: '₹4,999', amount: 4999, tag: '10 Days · Save ₹501' },
+    { label: '₹13,999', amount: 13999, tag: '1 Month · Save ₹2,501' },
+    { label: '₹27,998', amount: 27998, tag: '2 Months' },
   ] : [
     { label: `${symbol}${minTopUp}`, amount: minTopUp, tag: 'Min' },
     { label: `${symbol}${minTopUp * 2}`, amount: minTopUp * 2, tag: null },
@@ -182,7 +184,7 @@ export default function MarketingWallet({
             customerId: customer?.id,
             phone: customer?.phone,
             username: customer?.username,
-            amount: failedAmount > 0 ? failedAmount : 300,
+            amount: failedAmount > 0 ? failedAmount : 550,
             referenceUtr: refUtr,
             description: `Online recharge failed: ${reason}`,
             failureReason: reason,

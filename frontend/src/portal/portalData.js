@@ -32,7 +32,7 @@ export const initialCustomer = {
   paymentStatus: 'pending',
   walletBalance: 0,
   balance: 0,
-  dailyAdSpend: 300,
+  dailyAdSpend: 550,
   adCampaignActive: false,
   activeDays: [getKolkataTodayCode()],
   totalLifetimePaid: 0,
@@ -47,7 +47,7 @@ export const initialCustomer = {
     pincode: '',
   },
   tier: 'Standard Workspace',
-  tierFee: '₹300 / day',
+  tierFee: '₹550 / day',
 };
 
 // Zero static leads — populated strictly per customer account

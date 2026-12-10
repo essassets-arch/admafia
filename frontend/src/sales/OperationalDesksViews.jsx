@@ -442,7 +442,7 @@ function QuickBulkLeadDispatchModal({
       return true;
     }
     const bal = Number(selectedCustomer.balance ?? selectedCustomer.walletBalance ?? 0);
-    const daily = Number(selectedCustomer.dailyAdSpend ?? selectedCustomer.dailyPacing ?? 300);
+    const daily = Number(selectedCustomer.dailyAdSpend ?? selectedCustomer.dailyPacing ?? 550);
     return bal >= daily;
   }, [selectedCustomer]);
 
@@ -1300,7 +1300,7 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
           ...c,
           paymentStatus: nextPayment,
           balance: nextBal,
-          runwayDays: Math.floor(nextBal / 300),
+          runwayDays: Math.floor(nextBal / 550),
           amountPaid: isPaid ? 0 : 3540,
         };
       })
@@ -1403,9 +1403,9 @@ export function CustomerRegistrationsDesk({ customers: propsCustomers = [], setC
       kycPercent: 25,
       paymentStatus: Number(newCust.deposit) > 0 ? 'paid' : 'pending',
       amountPaid: Number(newCust.deposit) || 0,
-      dailyPacing: 300,
+      dailyPacing: 550,
       balance: Number(newCust.deposit) || 0,
-      runwayDays: Math.floor((Number(newCust.deposit) || 0) / 300),
+      runwayDays: Math.floor((Number(newCust.deposit) || 0) / 550),
       verified: false,
       isSelfRegistered: true,
       registeredAt: getLiveNowFormatted(),
@@ -2404,7 +2404,7 @@ export function PendingVerificationDesk({ verifications: propsVerifications = []
                           {formatINR(item.amount)}
                         </div>
                         <div style={{ fontSize: '0.75rem', color: '#059669', fontWeight: 700, marginTop: 2 }}>
-                          {item.runwayDays || 0} Days @ ₹300/d
+                          {item.runwayDays || 0} Days @ ₹550/d
                         </div>
                       </td>
 
@@ -2549,13 +2549,13 @@ export function PendingVerificationDesk({ verifications: propsVerifications = []
                   <div>
                     <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)' }}>Daily Campaign Ad Spend</div>
                     <div style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--adm-text-primary, #0f172a)' }}>
-                      {formatINR(cust.dailyPacing || selectedDetail.dailyRate || 300)} / day
+                      {formatINR(cust.dailyPacing || selectedDetail.dailyRate || 550)} / day
                     </div>
                   </div>
                   <div>
                     <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)' }}>Active Funded Runway</div>
                     <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)' }}>
-                      {cust.runwayDays || selectedDetail.runwayDays || 0} Days @ ₹300/day
+                      {cust.runwayDays || selectedDetail.runwayDays || 0} Days @ ₹550/day
                     </div>
                   </div>
                   <div>
@@ -4895,7 +4895,7 @@ Website: ${cust.website || cust.domain || 'Not Configured'}
 Location: ${cust.city || 'Not Specified'}, ${cust.state || 'Not Specified'}, ${cust.country || 'India'}
 KYC Status: ${(cust.kycPercent === 100 || cust.profileStatus === 'complete') ? '100% KYC Complete & Verified' : 'Pending KYC Audit (' + (cust.kycPercent || 25) + '%)'}
 Wallet Balance: ₹${(cust.walletBalance ?? cust.balance ?? 0).toLocaleString('en-IN')}
-Daily Budget Pacing: ₹${(cust.dailyAdSpend ?? cust.dailyPacing ?? 300).toLocaleString('en-IN')}/day
+Daily Budget Pacing: ₹${(cust.dailyAdSpend ?? cust.dailyPacing ?? 550).toLocaleString('en-IN')}/day
 Total Lifetime Paid: ₹${(cust.amountPaid || cust.totalLifetimePaid || 0).toLocaleString('en-IN')}
 Lead Delivery Status: ${(cust.kycPercent === 100 || cust.profileStatus === 'complete') ? 'Active & Delivering' : 'Pending Verification'}
 Scheduled Active Days: ${Array.isArray(cust.activeDays) ? cust.activeDays.join(', ') : 'MON, TUE, WED, THU, FRI'}
@@ -5467,7 +5467,7 @@ Profile Completed At: ${cust.completedAt || 'Recently Active'}
                   <div>
                     <div style={{ fontSize: '0.72rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 700, textTransform: 'uppercase' }}>Daily Ad Spend Pacing</div>
                     <div style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--adm-text-primary, #0f172a)', marginTop: 2 }}>
-                      ₹{(selectedProfileCust.dailyAdSpend ?? selectedProfileCust.dailyPacing ?? 300).toLocaleString('en-IN')}<span style={{ fontSize: '0.76rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 600 }}>/day</span>
+                      ₹{(selectedProfileCust.dailyAdSpend ?? selectedProfileCust.dailyPacing ?? 550).toLocaleString('en-IN')}<span style={{ fontSize: '0.76rem', color: 'var(--adm-text-muted, #64748b)', fontWeight: 600 }}>/day</span>
                     </div>
                   </div>
                   <div>
@@ -5891,7 +5891,7 @@ export function PaymentCollectionDesk({
     const phoneNo = targetCust.phone || newPayData.phone || '9980820319';
     const city = targetCust.city || newPayData.city || 'India';
     const amt = Number(newPayData.amount) || 3000;
-    const addedDays = Math.floor(amt / 300);
+    const addedDays = Math.floor(amt / 550);
 
     const newRecord = {
       id: `pay_${Date.now()}`,
@@ -6381,12 +6381,18 @@ export function PaymentCollectionDesk({
                   className="desk-form-input"
                   value={newPayData.amount}
                   onChange={(e) => setNewPayData({ ...newPayData, amount: Number(e.target.value) })}
-                  min={300}
-                  step={300}
+                  min={550}
+                  step={1}
                   required
                 />
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-                  {[600, 1200, 3000, 4500, 9000, 15000].map((amt) => (
+                  {[
+                    { amt: 550, label: '1d' },
+                    { amt: 1650, label: '3d' },
+                    { amt: 2750, label: '5d' },
+                    { amt: 4999, label: '10d · Save ₹501' },
+                    { amt: 13999, label: '30d · Save ₹2,501' },
+                  ].map(({ amt, label }) => (
                     <button
                       key={amt}
                       type="button"
@@ -6402,7 +6408,7 @@ export function PaymentCollectionDesk({
                         cursor: 'pointer',
                       }}
                     >
-                      ₹{amt.toLocaleString('en-IN')} (+{Math.floor(amt / 300)}d)
+                      ₹{amt.toLocaleString('en-IN')} (+{label})
                     </button>
                   ))}
                 </div>
@@ -6459,7 +6465,7 @@ export function PaymentCollectionDesk({
                   style={{ width: 16, height: 16, cursor: 'pointer', flexShrink: 0 }}
                 />
                 <label htmlFor="creditWalletCheck" style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--adm-text-primary, #0f172a)', cursor: 'pointer' }}>
-                  Immediately credit customer ad wallet (+₹{newPayData.amount.toLocaleString('en-IN')} &amp; +{Math.floor(newPayData.amount / 300)} days ad runway)
+                  Immediately credit customer ad wallet (+₹{newPayData.amount.toLocaleString('en-IN')} &amp; +{Math.floor(newPayData.amount / 550)} days ad runway)
                 </label>
               </div>
 
@@ -8659,7 +8665,7 @@ export function ApprovedMembersDesk({ customers: propsCustomers = [], setCustome
     return true;
   });
 
-  // Authoritative KPI Calculations (zero hardcoded ₹300, exhaustive Healthy + Low + Needs Top-Up === Total)
+  // Authoritative KPI Calculations (zero hardcoded ₹550, exhaustive Healthy + Low + Needs Top-Up === Total)
   const totalApproved = approvedList.length;
   const totalCashReserves = approvedList.reduce(
     (sum, c) => sum + getCustomerWalletState(c).cashBalance,
@@ -9369,7 +9375,7 @@ export function FailedTransactionsDesk({ customers = [], setCustomers, allTransa
 
   const handleSendDirectPaymentLink = async (tx, contactTitle) => {
     const cleanPhone = String(tx.phone || '').replace(/\D/g, '').slice(-10);
-    const amountNum = Math.max(300, Math.round(Number(tx.amount || 300)));
+    const amountNum = Math.max(550, Math.round(Number(tx.amount || 550)));
     const rowKey = tx.id || tx.ref;
     setSendingLinkId(rowKey);
     try {
@@ -9445,7 +9451,7 @@ export function FailedTransactionsDesk({ customers = [], setCustomers, allTransa
       matchedCust?.contactPerson ||
       matchedCust?.contact ||
       resolvedCompany;
-    const attemptedAmt = Math.max(300, Math.round(Number(tx?.amount || 1500)));
+    const attemptedAmt = Math.max(550, Math.round(Number(tx?.amount || 1500)));
     const refStr = tx?.ref || tx?.id || '';
 
     setTopupCust({
@@ -9456,7 +9462,7 @@ export function FailedTransactionsDesk({ customers = [], setCustomers, allTransa
       name: resolvedCompany,
       contactPerson: resolvedContact,
       balance: matchedCust?.balance ?? matchedCust?.walletBalance ?? 0,
-      dailyPacing: matchedCust?.dailyPacing || matchedCust?.dailyAdSpend || 300,
+      dailyPacing: matchedCust?.dailyPacing || matchedCust?.dailyAdSpend || 550,
       recoveryTx: tx,
       recoveryAmount: attemptedAmt,
       recoveryNotes: `Recovered failed payment${refStr ? ` (${refStr})` : ''} of ₹${attemptedAmt}`,

@@ -107,7 +107,7 @@ export async function promptEditCampaignTiming({
         <div style="margin-bottom:12px;">
           <label style="display:block; font-weight:800; margin-bottom:4px;">2. Running For Which Paid Slot Day? *</label>
           <input id="swal-camp-slot" type="date" value="${defaultSlot}" class="swal2-input" style="margin:0; width:100%; box-sizing:border-box; font-size:0.9rem;" />
-          <div style="font-size:0.74rem; color:#64748b; margin-top:3px;">Which client paid date (₹300 slot) this ad run belongs to.</div>
+          <div style="font-size:0.74rem; color:#64748b; margin-top:3px;">Which client paid date (₹550 slot) this ad run belongs to.</div>
         </div>
         <div>
           <label style="display:block; font-weight:800; margin-bottom:4px;">3. Target Optimization Cycle (Hours)</label>

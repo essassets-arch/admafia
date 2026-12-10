@@ -220,7 +220,7 @@ export default function CustomerLeadWorkspacePage({ customers: propsCustomers = 
       return true;
     }
     const bal = Number(targetCustomer.balance ?? targetCustomer.walletBalance ?? 0);
-    const daily = Number(targetCustomer.dailyAdSpend ?? targetCustomer.dailyPacing ?? 300);
+    const daily = Number(targetCustomer.dailyAdSpend ?? targetCustomer.dailyPacing ?? 550);
     return bal >= daily;
   }, [targetCustomer]);
 
@@ -1369,7 +1369,7 @@ export default function CustomerLeadWorkspacePage({ customers: propsCustomers = 
                   >
                     <div>📦 Save to Line-Up / Archive (Hold)</div>
                     <div style={{ fontSize: '0.69rem', fontWeight: 600, opacity: 0.85, marginTop: 2 }}>
-                      100% hidden from client until they pay ₹300 (or you click Release)
+                      100% hidden from client until they pay ₹550 (or you click Release)
                     </div>
                   </button>
 

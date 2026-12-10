@@ -13,9 +13,9 @@ export default function SuperAdminLaunchOfferDesk() {
   const [form, setForm] = useState({
     status: 'active',
     maxClaims: 200,
-    creditAmount: 300,
+    creditAmount: 550,
     validityDays: 7,
-    headline: '₹300',
+    headline: '₹550',
     subheadline: '1 Free Advance Lead Day',
     badgeText: 'Business Trial Pass',
     showOnHomepage: true,
@@ -44,9 +44,9 @@ export default function SuperAdminLaunchOfferDesk() {
         setForm({
           status: c.status === 'paused' ? 'paused' : 'active',
           maxClaims: Number(c.maxClaims || 200),
-          creditAmount: Number(c.creditAmount || 300),
+          creditAmount: Number(c.creditAmount || 550),
           validityDays: Number(c.validityDays || 7),
-          headline: c.headline || `₹${c.creditAmount || 300}`,
+          headline: c.headline || `₹${c.creditAmount || 550}`,
           subheadline: c.subheadline || '1 Free Advance Lead Day',
           badgeText: c.badgeText || 'Business Trial Pass',
           showOnHomepage: Boolean(c.showOnHomepage),

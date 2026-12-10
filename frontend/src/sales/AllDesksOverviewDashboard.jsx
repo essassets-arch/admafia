@@ -1020,7 +1020,7 @@ export default function AllDesksOverviewDashboard({
                   const cashBal = Number(c.balance ?? c.walletBalance ?? 0);
                   const promoBal = Number(c.promoBalance || 0);
                   const spendable = Number(c.spendableBalance ?? cashBal + promoBal);
-                  const pacing = Number(c.dailyPacing || c.dailyAdSpend || 300);
+                  const pacing = Number(c.dailyPacing || c.dailyAdSpend || 550);
                   const hasFundsOrSettled = Boolean(c.isDeductedToday) || spendable >= pacing;
 
                   return (

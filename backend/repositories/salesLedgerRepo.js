@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { randomBytes } from 'crypto';
+import { INDIA_DAILY_BUDGET, resolveIndiaTopupPack } from '../utils/pricingPacks.js';
 import {
   Customer,
   CustomerGroup,
@@ -260,7 +261,7 @@ export async function loadFailedTransactionData() {
       registered_at: c.registeredAt,
       payment_status: c.paymentStatus,
       balance,
-      daily_pacing: num(w?.dailyAdSpend, 300),
+      daily_pacing: num(w?.dailyAdSpend, INDIA_DAILY_BUDGET),
       latest_order_id: latestOrd?._id || null,
       latest_order_status: latestOrd?.status || null,
       latest_order_source: latestOrd?.source || null,
@@ -454,20 +455,33 @@ export async function creditSalesTopup({
   const targetCustId = customer._id;
   const custCurrency = customer.currency || 'INR';
   const isUsd = custCurrency === 'USD';
-  const defaultDailySpend = isUsd ? 10 : 300;
+  const defaultDailySpend = isUsd ? 10 : INDIA_DAILY_BUDGET;
+  const packInfo = resolveIndiaTopupPack(creditAmount, custCurrency);
   const salesLabel = salesPersonName ? `${salesPersonName} (Sales Team)` : 'Sales Desk';
   const cleanNotes = typeof notes === 'string' ? notes : notes ? String(notes) : '';
-  const txDesc = `Growth Wallet Top-Up by Sales (${salesLabel})${cleanNotes ? ` - ${cleanNotes.trim()}` : ''}`;
+  const packSuffix =
+    packInfo.bonusCredit > 0
+      ? ` + ₹${packInfo.bonusCredit.toLocaleString('en-IN')} Instant Pack Bonus (${packInfo.days} Days)`
+      : '';
+  const txDesc = `Growth Wallet Top-Up by Sales (${salesLabel})${packSuffix}${cleanNotes ? ` - ${cleanNotes.trim()}` : ''}`;
   const cleanMethod = `Sales Deposit (${paymentMethod})`;
 
   const runOnce = () =>
     withMongoTransaction(async (session) => {
       const now = new Date();
+      const incFields = { availableBalance: creditAmount, totalLifetimePaid: creditAmount };
+      const setFields = { updatedAt: now };
+      if (packInfo.bonusCredit > 0) {
+        incFields.promoBalance = packInfo.bonusCredit;
+        incFields.promoTotalIssued = packInfo.bonusCredit;
+        setFields.promoExpiresAt = null;
+        setFields.promoCode = packInfo.days === 30 ? 'PACK_30D_13999' : 'PACK_10D_4999';
+      }
       const wallet = await Wallet.findOneAndUpdate(
         { customerId: targetCustId },
         {
-          $inc: { availableBalance: creditAmount, totalLifetimePaid: creditAmount },
-          $set: { updatedAt: now },
+          $inc: incFields,
+          $set: setFields,
           $setOnInsert: {
             _id: genId('wal'),
             currency: custCurrency,

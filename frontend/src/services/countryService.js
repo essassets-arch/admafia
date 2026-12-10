@@ -53,9 +53,9 @@ export function formatCurrency(amount, country = currentCountry) {
  */
 export function formatDailyRate(country = currentCountry) {
   const c = country || currentCountry;
-  if (!c) return '₹300/Day';
+  if (!c) return '₹550/Day';
   const symbol = c.currency_symbol || (c.currency_code === 'USD' ? '$' : '₹');
-  const budget = c.daily_min_budget != null ? Number(c.daily_min_budget) : 300;
+  const budget = c.daily_min_budget != null ? Number(c.daily_min_budget) : 550;
   return `${symbol}${budget.toLocaleString()}/Day`;
 }
 
@@ -64,9 +64,9 @@ export function formatDailyRate(country = currentCountry) {
  */
 export function formatDailyBudget(country = currentCountry) {
   const c = country || currentCountry;
-  if (!c) return '₹300';
+  if (!c) return '₹550';
   const symbol = c.currency_symbol || (c.currency_code === 'USD' ? '$' : '₹');
-  const budget = c.daily_min_budget != null ? Number(c.daily_min_budget) : 300;
+  const budget = c.daily_min_budget != null ? Number(c.daily_min_budget) : 550;
   return `${symbol}${budget.toLocaleString()}`;
 }
 

@@ -63,12 +63,12 @@ export function evaluateCustomerEligibility(row, options = {}) {
     reasons.push('Missing or invalid wallet configuration');
   }
 
-  // 4. Daily Advertising Spend Minimum (>= ₹300 or >= $10)
+  // 4. Daily Advertising Spend Minimum (>= ₹550 or >= $10)
   const currency = row.currency || 'INR';
-  const minSpend = currency === 'USD' ? 10 : 300;
+  const minSpend = currency === 'USD' ? 10 : 550;
   const dailySpend = Number(row.daily_ad_spend ?? row.dailyAdSpend ?? minSpend);
   if (dailySpend < minSpend) {
-    reasons.push(`Daily advertising spend below minimum ${currency === 'USD' ? '$10' : '₹300'}`);
+    reasons.push(`Daily advertising spend below minimum ${currency === 'USD' ? '$10' : '₹550'}`);
   }
 
   // 5. Available Wallet Balance Sufficiency
@@ -273,7 +273,7 @@ export async function getEvaluatedRecipients(firstArg = {}, secondArg = null) {
       group_id: c.groupId,
       wallet_id: w?._id || null,
       available_balance: Number(w?.availableBalance ?? 0),
-      daily_ad_spend: Number(w?.dailyAdSpend ?? 300),
+      daily_ad_spend: Number(w?.dailyAdSpend ?? 550),
       ad_campaign_active: Boolean(w?.adCampaignActive),
       active_days: Array.isArray(w?.activeDays) ? w.activeDays.join(',') : (w?.activeDays || ''),
       last_deducted_at: w?.lastDeductedAt ?? null,

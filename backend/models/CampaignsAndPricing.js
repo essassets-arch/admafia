@@ -9,7 +9,7 @@ const MarketingCampaignSchema = new mongoose.Schema({
   objective: { type: String, default: 'lead_generation' },
   platform: { type: String, default: 'Verified Lead Delivery' },
   targetAudience: { type: String, default: '' },
-  dailyBudget: { type: Number, required: true, default: 300 },
+  dailyBudget: { type: Number, required: true, default: 550 },
   totalSpend: { type: Number, default: 0 },
   // status: free-form (Draft | Running | Stopped | ...) -- SQL had no CHECK constraint, 'Running' is the live state
   status: {
@@ -53,9 +53,9 @@ const CountryPricingSchema = new mongoose.Schema({
   currencySymbol: { type: String, required: true, default: '₹' },
   currencyPosition: { type: String, default: 'before' },
   decimalPrecision: { type: Number, default: 0 },
-  dailyMinBudget: { type: Number, required: true, default: 300 },
-  monthlyBudget: { type: Number, required: true, default: 9000 },
-  minWalletTopup: { type: Number, required: true, default: 300 },
+  dailyMinBudget: { type: Number, required: true, default: 550 },
+  monthlyBudget: { type: Number, required: true, default: 13999 },
+  minWalletTopup: { type: Number, required: true, default: 550 },
   taxName: { type: String, default: 'GST' },
   taxRate: { type: Number, default: 18 },
   paymentGateway: { type: String, default: 'razorpay' },

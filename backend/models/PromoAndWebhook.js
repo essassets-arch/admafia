@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 
 /**
- * 1. PROMO CAMPAIGN (e.g., LAUNCH200 — "Next 200 Users Get ₹300 Free")
+ * 1. PROMO CAMPAIGN (e.g., LAUNCH200 — "Next 200 Users Get ₹550 Free")
  * Fully manageable from Super Admin without code redeploys.
  * Claim decrements execute atomically via findOneAndUpdate({ claimedCount: { $lt: maxClaims } }, { $inc: { claimedCount: 1 } }).
  */
@@ -9,7 +9,7 @@ const PromoCampaignSchema = new mongoose.Schema(
   {
     _id: { type: String, required: true }, // e.g. 'LAUNCH200'
     slug: { type: String, required: true, unique: true, index: true },
-    name: { type: String, required: true, default: 'Launch 200 — Free ₹300 Lead Credit' },
+    name: { type: String, required: true, default: 'Launch 200 — Free ₹550 Lead Credit' },
     status: {
       type: String,
       enum: ['active', 'paused', 'exhausted'],
@@ -18,10 +18,10 @@ const PromoCampaignSchema = new mongoose.Schema(
     },
     maxClaims: { type: Number, required: true, default: 200, min: 1, max: 100000 },
     claimedCount: { type: Number, required: true, default: 0, min: 0 },
-    creditAmount: { type: Number, required: true, default: 300, min: 50, max: 50000 },
+    creditAmount: { type: Number, required: true, default: 550, min: 50, max: 50000 },
     currency: { type: String, default: 'INR' },
     validityDays: { type: Number, required: true, default: 7, min: 1, max: 90 },
-    headline: { type: String, default: '₹300' },
+    headline: { type: String, default: '₹550' },
     subheadline: { type: String, default: '1 Free Advance Lead Day' },
     badgeText: { type: String, default: 'Business Trial Pass' },
     startsAt: { type: Date, default: Date.now },

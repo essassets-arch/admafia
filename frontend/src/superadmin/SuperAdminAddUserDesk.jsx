@@ -867,7 +867,7 @@ Role: ${c.role || 'Business Customer'}`;
                 <strong>Multi-Identifier Sign In:</strong> Business users can log in using either their 10-digit mobile number, official email, or assigned username.
               </li>
               <li>
-                <strong>Instant Lead Hub Provisioning:</strong> Dedicated marketing wallet (with ₹300/day pacing baseline) and isolated CRM tables are auto-created.
+                <strong>Instant Lead Hub Provisioning:</strong> Dedicated marketing wallet (with ₹550/day pacing baseline) and isolated CRM tables are auto-created.
               </li>
               <li>
                 <strong>1-Click Launch:</strong> Super Admin can immediately test and launch the customer dashboard directly from the success modal.

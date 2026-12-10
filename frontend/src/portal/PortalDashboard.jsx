@@ -159,8 +159,8 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
           amountPaid: typeof u.amountPaid === 'number' ? u.amountPaid : (typeof u.totalLifetimePaid === 'number' ? u.totalLifetimePaid : 0),
           totalLifetimePaid: typeof u.totalLifetimePaid === 'number' ? u.totalLifetimePaid : (typeof u.amountPaid === 'number' ? u.amountPaid : 0),
           totalAdSpent: typeof u.totalAdSpent === 'number' ? u.totalAdSpent : 0,
-          dailyAdSpend: typeof u.dailyAdSpend === 'number' ? u.dailyAdSpend : (String(u.currency || 'INR').toUpperCase() === 'USD' ? 10 : 300),
-          dailyPacing: typeof u.dailyPacing === 'number' ? u.dailyPacing : (typeof u.dailyAdSpend === 'number' ? u.dailyAdSpend : (String(u.currency || 'INR').toUpperCase() === 'USD' ? 10 : 300)),
+          dailyAdSpend: typeof u.dailyAdSpend === 'number' ? u.dailyAdSpend : (String(u.currency || 'INR').toUpperCase() === 'USD' ? 10 : 550),
+          dailyPacing: typeof u.dailyPacing === 'number' ? u.dailyPacing : (typeof u.dailyAdSpend === 'number' ? u.dailyAdSpend : (String(u.currency || 'INR').toUpperCase() === 'USD' ? 10 : 550)),
           adCampaignActive: typeof u.adCampaignActive === 'boolean' ? u.adCampaignActive : Boolean(u.adCampaignActive),
           activeDays: (Array.isArray(u.activeDays) && u.activeDays.length > 0) ? u.activeDays : [['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })).getDay()]],
           bookedDates: Array.isArray(u.bookedDates) ? u.bookedDates : [],
@@ -244,7 +244,7 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
               merged.kycPercent = syncEval.kycPercent;
               merged.currency = String(res.customer.currency || prev.currency || 'INR').toUpperCase();
               merged.currencySymbol = res.customer.currencySymbol || (merged.currency === 'USD' ? '$' : '₹');
-              merged.dailyAdSpend = Number(res.customer.dailyAdSpend || prev.dailyAdSpend || (merged.currency === 'USD' ? 10 : 300));
+              merged.dailyAdSpend = Number(res.customer.dailyAdSpend || prev.dailyAdSpend || (merged.currency === 'USD' ? 10 : 550));
               merged.dailyPacing = merged.dailyAdSpend;
               try {
                 localStorage.setItem('growthline_active_user', JSON.stringify(merged));
@@ -502,7 +502,7 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
 
   // Actions
   const handleUpdateDailyLimit = (newLimit, customDays) => {
-    const minLimit = customer?.currency === 'USD' ? 10 : 300;
+    const minLimit = customer?.currency === 'USD' ? 10 : 550;
     const safeLimit = Math.max(minLimit, Number(newLimit) || minLimit);
     const dayCodes = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
     const todayDayCode = dayCodes[new Date().getDay()];
@@ -630,7 +630,7 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
     setWalletBalance(newBal);
 
     const nowTimeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) + ', Today';
-    const runtimeDays = Math.max(1, Math.floor(payNum / (customer?.dailyAdSpend || 300)));
+    const runtimeDays = Math.max(1, Math.floor(payNum / (customer?.dailyAdSpend || 550)));
 
     if (!hasBackendCredit) {
       crmApi
@@ -753,7 +753,7 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
                 balance: newBal,
                 walletBalance: newBal,
                 amountPaid: (c.amountPaid || 0) + payNum,
-                runwayDays: Math.floor(newBal / (c.dailyPacing || 300)),
+                runwayDays: Math.floor(newBal / (c.dailyPacing || 550)),
                 paymentStatus: 'paid',
                 payment_status: 'paid',
                 status: 'active',
@@ -907,7 +907,7 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
   };
 
   const handleDeductDailyAdSpend = async (overrideSpend) => {
-    const spend = overrideSpend ? Number(overrideSpend) : (customer.dailyAdSpend || 300);
+    const spend = overrideSpend ? Number(overrideSpend) : (customer.dailyAdSpend || 550);
     if (walletBalance >= spend) {
       // Current day code in India / local time
       const dayCodes = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
@@ -1356,7 +1356,7 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
             payment_status: updated.paymentStatus || 'paid',
             amountPaid: updated.totalLifetimePaid || 0,
             balance: updated.walletBalance || 0,
-            runwayDays: Math.floor((updated.walletBalance || 0) / 300),
+            runwayDays: Math.floor((updated.walletBalance || 0) / 550),
             status: 'active',
             kycPercent: 100,
             verified: true,
@@ -1435,7 +1435,7 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
   };
 
   const handleToggleCampaign = async (forceState) => {
-    const dailyLimit = Number(customer.dailyAdSpend || (customer?.currency === 'USD' ? 10 : 300));
+    const dailyLimit = Number(customer.dailyAdSpend || (customer?.currency === 'USD' ? 10 : 550));
     const nextActive = typeof forceState === 'boolean' ? forceState : !customer.adCampaignActive;
 
     // 1. If user clicks Start but it's ALREADY active
@@ -2146,7 +2146,7 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
             <MarketingWallet
               walletBalance={walletBalance}
               transactions={transactions}
-              dailyAdSpend={customer.dailyAdSpend || 300}
+              dailyAdSpend={customer.dailyAdSpend || 550}
               customer={customer}
               leadsCount={leads.length}
               onTopUpWallet={handleTopUpWallet}
@@ -2183,7 +2183,7 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
           setIsPaymentModalOpen(false);
           handleSwitchTab('profile');
         }}
-        dailyAdSpend={customer.dailyAdSpend || (customer.currency === 'USD' ? 10 : 300)}
+        dailyAdSpend={customer.dailyAdSpend || (customer.currency === 'USD' ? 10 : 550)}
       />
 
       
@@ -2218,7 +2218,7 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
         onTopUp={handleTopUpWallet}
         onPaymentFailed={handlePaymentFailed}
         transactions={transactions}
-        dailyAdSpend={customer.dailyAdSpend || (customer.currency === 'USD' ? 10 : 300)}
+        dailyAdSpend={customer.dailyAdSpend || (customer.currency === 'USD' ? 10 : 550)}
         walletBalance={walletBalance}
         customer={customer}
       />
@@ -2226,7 +2226,7 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
       <SetDailyLimitModal
         isOpen={isSetDailyLimitOpen}
         onClose={() => setIsSetDailyLimitOpen(false)}
-        currentLimit={customer.dailyAdSpend || (customer.currency === 'USD' ? 10 : 300)}
+        currentLimit={customer.dailyAdSpend || (customer.currency === 'USD' ? 10 : 550)}
         onUpdateLimit={handleUpdateDailyLimit}
         walletBalance={walletBalance}
         customer={customer}

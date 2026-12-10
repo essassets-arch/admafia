@@ -456,7 +456,7 @@ superadminOpsRouter.get('/growth-analytics', async (_req, res) => {
                 {
                   $ifNull: [
                     '$w.dailyAdSpend',
-                    { $cond: [{ $eq: ['$currency', 'USD'] }, 10, 300] },
+                    { $cond: [{ $eq: ['$currency', 'USD'] }, 10, 550] },
                   ],
                 },
               ],

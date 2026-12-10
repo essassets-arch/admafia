@@ -145,7 +145,7 @@ function computeCustomerEffectiveDates(wallet, todayIso) {
   }
 
   const currency = String(wallet?.currency || 'INR').toUpperCase();
-  const dailyBudget = Math.max(1, Number(wallet?.dailyAdSpend || (currency === 'INR' ? 300 : 10)));
+  const dailyBudget = Math.max(1, Number(wallet?.dailyAdSpend || (currency === 'INR' ? 550 : 10)));
   const cashBalance = Math.max(0, Number(wallet?.availableBalance || 0));
   const promoBalance = getActivePromoBalance(wallet);
   const balance = cashBalance + promoBalance;
@@ -875,7 +875,7 @@ operationsCycleRouter.put(
         return res.status(404).json({ ok: false, error: 'Customer wallet not found.' });
       }
 
-      const dailyBudget = Number(wallet.dailyAdSpend || 300);
+      const dailyBudget = Number(wallet.dailyAdSpend || 550);
       const ratioPct = Number(wallet.defaultSpendRatioPct ?? 50);
       const computedSpend = useDefaultPreset
         ? Math.round((dailyBudget * ratioPct) / 100)
@@ -1661,7 +1661,7 @@ operationsCycleRouter.post(
           throw new Error(`Date ${cleanDateIso} is not currently pre-booked.`);
         }
 
-        const refundAmt = Number(wallet.dailyAdSpend || (wallet.currency === 'USD' ? 10 : 300));
+        const refundAmt = Number(wallet.dailyAdSpend || (wallet.currency === 'USD' ? 10 : 550));
         const nextSpent = Math.max(0, Number(wallet.totalAdSpent || 0) - refundAmt);
         const now = new Date();
 
@@ -1777,7 +1777,7 @@ operationsCycleRouter.post(
       const outcome = await withMongoTransaction(async (session) => {
         const wallet = await Wallet.findOne({ customerId: cleanCustId }).session(session).lean();
         if (!wallet) throw new Error('Customer wallet not found.');
-        const creditAmt = Number(wallet.dailyAdSpend || 300);
+        const creditAmt = Number(wallet.dailyAdSpend || 550);
         const nextSpent = Math.max(0, Number(wallet.totalAdSpent || 0) - creditAmt);
         const now = new Date();
 

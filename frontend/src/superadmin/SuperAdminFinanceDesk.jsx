@@ -481,7 +481,7 @@ export default function SuperAdminFinanceDesk() {
 
                         <td>
                           <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--adm-text-primary, #0f172a)' }}>
-                            ₹{Number(acc.daily_ad_spend || 300).toFixed(2)}/day
+                            ₹{Number(acc.daily_ad_spend || 550).toFixed(2)}/day
                           </div>
                           <span
                             className={`sa-pill ${

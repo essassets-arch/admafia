@@ -36,7 +36,7 @@ export default function HomepageLaunchOfferStrip({ isAuthenticated, onOpenOfferM
     return null;
   }
 
-  const creditAmt = Number(offer.creditAmount || 300);
+  const creditAmt = Number(offer.creditAmount || 550);
   const maxClaims = Number(offer.maxClaims || 200);
   const remainingSlots = Number(offer.remainingSlots ?? maxClaims);
   const claimedCount = Math.max(0, maxClaims - remainingSlots);

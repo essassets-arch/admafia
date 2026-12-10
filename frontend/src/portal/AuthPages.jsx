@@ -519,8 +519,8 @@ export function CustomerRegisterPage({ onRegistered, onSwitchToLogin, onBackToWe
         payment_status: 'pending',
         amountPaid: 0,
         totalLifetimePaid: 0,
-        dailyPacing: selectedCountry.daily_min_budget || (isIndia ? 300 : 10),
-        dailyAdSpend: selectedCountry.daily_min_budget || (isIndia ? 300 : 10),
+        dailyPacing: selectedCountry.daily_min_budget || (isIndia ? 550 : 10),
+        dailyAdSpend: selectedCountry.daily_min_budget || (isIndia ? 550 : 10),
         balance: 0,
         walletBalance: 0,
         runwayDays: 0,
@@ -2269,8 +2269,8 @@ export function CustomerAuthShell({
   const isLogin = mode === 'login';
   const isIndia = selectedCountry?.country_code === 'IN';
   const phoneCode = isIndia ? '+91' : '';
-  const dailyRateText = selectedCountry ? formatDailyRate(selectedCountry) : '₹300/day';
-  const dailyBudgetText = selectedCountry ? formatDailyBudget(selectedCountry) : '₹300';
+  const dailyRateText = selectedCountry ? formatDailyRate(selectedCountry) : '₹550/day';
+  const dailyBudgetText = selectedCountry ? formatDailyBudget(selectedCountry) : '₹550';
 
   return (
     <div className="auth-fullpage-shell am-fade-up">

@@ -186,18 +186,18 @@ async function main() {
     const initOffer = await rawReq('GET', '/api/public/launch-offer');
     check(
       'PROMO-00',
-      'GET /api/public/launch-offer returns active LAUNCH200 (200/200 left, ₹300 credit)',
-      initOffer.status === 200 && initOffer.json?.offer?.maxClaims === 200 && initOffer.json?.offer?.remainingSlots === 200 && initOffer.json?.offer?.creditAmount === 300,
+      'GET /api/public/launch-offer returns active LAUNCH200 (200/200 left, ₹550 credit)',
+      initOffer.status === 200 && initOffer.json?.offer?.maxClaims === 200 && initOffer.json?.offer?.remainingSlots === 200 && initOffer.json?.offer?.creditAmount === 550,
       JSON.stringify(initOffer.json)
     );
 
     const claim1 = await quickClaimUser('9811100001', '103.21.244.61', 'fp_device_alpha_001', 'whatsapp_click');
     check(
       'PROMO-01',
-      'Passwordless WhatsApp quick-claim creates account (hasPassword=false), credits ₹300 promoBalance, decrements 200 -> 199',
+      'Passwordless WhatsApp quick-claim creates account (hasPassword=false), credits ₹550 promoBalance, decrements 200 -> 199',
       claim1.status === 201 &&
         claim1.json.customer.hasPassword === false &&
-        claim1.json.customer.promoBalance === 300 &&
+        claim1.json.customer.promoBalance === 550 &&
         claim1.json.customer.balance === 0 &&
         claim1.json.promo.claimed === true &&
         claim1.json.promo.slotNumber === 1 &&
@@ -230,15 +230,15 @@ async function main() {
     );
 
     // -------------------------------------------------------------------------
-    // PROMO-04: Zero Refund Loophole on Free ₹300 Promo Credit
+    // PROMO-04: Zero Refund Loophole on Free ₹550 Promo Credit
     // -------------------------------------------------------------------------
     const refundPromoAttempt = await rawReq('POST', '/api/superadmin/refunds', {
       headers: { Authorization: `Bearer ${saToken}` },
-      body: { customerId: custA.id, amount: 300, reason: 'Try cashing out promo' },
+      body: { customerId: custA.id, amount: 550, reason: 'Try cashing out promo' },
     });
     check(
       'PROMO-04',
-      'Super Admin Refund Desk BLOCKS refunding free ₹300 promo credit into cash (400)',
+      'Super Admin Refund Desk BLOCKS refunding free ₹550 promo credit into cash (400)',
       refundPromoAttempt.status === 400,
       JSON.stringify(refundPromoAttempt.json)
     );
@@ -253,7 +253,7 @@ async function main() {
     });
     check(
       'PROMO-03A',
-      'Incomplete business profile blocked from spending free ₹300 promo credit (400)',
+      'Incomplete business profile blocked from spending free ₹550 promo credit (400)',
       bookIncomplete.status === 400 && /profile/i.test(bookIncomplete.json?.error || ''),
       JSON.stringify(bookIncomplete.json)
     );
@@ -278,7 +278,7 @@ async function main() {
       JSON.stringify(spotBypass.json)
     );
 
-    // Complete profile & book Tomorrow legitimately using the ₹300 free promoBalance!
+    // Complete profile & book Tomorrow legitimately using the ₹550 free promoBalance!
     const bookWithPromo = await rawReq('PATCH', `/api/customers/${custA.id}`, {
       headers: { Authorization: `Bearer ${tokenA}` },
       body: {
@@ -293,7 +293,7 @@ async function main() {
     });
     check(
       'PROMO-03B',
-      'Complete profile books Tomorrow using ₹300 promoBalance (promoBalance 300 -> 0, cash remains 0, Tomorrow booked)',
+      'Complete profile books Tomorrow using ₹550 promoBalance (promoBalance 550 -> 0, cash remains 0, Tomorrow booked)',
       bookWithPromo.status === 200 &&
         bookWithPromo.json.customer.promoBalance === 0 &&
         bookWithPromo.json.customer.balance === 0 &&
@@ -403,7 +403,7 @@ async function main() {
     // SEC-04, SEC-05, SEC-06: Durable Webhook Inbox + Payment-Link Auth + Meta HMAC
     // -------------------------------------------------------------------------
     const anonPlink = await rawReq('POST', '/api/payments/razorpay/payment-link', {
-      body: { phone: '9811100001', amount: 300 },
+      body: { phone: '9811100001', amount: 550 },
     });
     check(
       'SEC-05',
@@ -438,7 +438,7 @@ async function main() {
 
     const rzpBody = JSON.stringify({
       event: 'payment.failed',
-      payload: { payment: { entity: { id: 'pay_wb_001', amount: 30000, error_description: 'Test bank decline', notes: { customer_id: custA.id } } } },
+      payload: { payment: { entity: { id: 'pay_wb_001', amount: 55000, error_description: 'Test bank decline', notes: { customer_id: custA.id } } } },
     });
     const rzpSig = createHmac('sha256', RZP_SECRET).update(rzpBody).digest('hex');
     const okRzp = await rawReq('POST', '/api/payments/razorpay/webhook', {
@@ -492,7 +492,7 @@ async function main() {
     const dupDeviceClaim = await quickClaimUser('9811100003', '103.21.244.63', 'fp_device_alpha_001', 'whatsapp_click');
     check(
       'PROMO-05',
-      'Same device fingerprint claiming second phone is BLOCKED from free ₹300 (DEVICE_ALREADY_CLAIMED)',
+      'Same device fingerprint claiming second phone is BLOCKED from free ₹550 (DEVICE_ALREADY_CLAIMED)',
       dupDeviceClaim.status === 201 && dupDeviceClaim.json.promo.claimed === false && dupDeviceClaim.json.promo.reason === 'DEVICE_ALREADY_CLAIMED',
       JSON.stringify(dupDeviceClaim.json.promo)
     );
@@ -528,6 +528,81 @@ async function main() {
       'Super Admin can edit cap back to 200 and Pause offer instantly',
       pauseRes.status === 200 && pauseRes.json.campaign.maxClaims === 200 && pauseRes.json.campaign.active === false,
       JSON.stringify(pauseRes.json.campaign)
+    );
+
+    // -------------------------------------------------------------------------
+    // PACK-01, PACK-02, PACK-03: Updated Pricing (₹550/day, ₹4,999 10d, ₹13,999 30d)
+    // -------------------------------------------------------------------------
+    const belowMinTopup = await rawReq('POST', '/api/sales/wallet/topup', {
+      headers: { Authorization: `Bearer ${saToken}` },
+      body: { customerId: custA.id, amount: 300, referenceUtr: 'UTR_BELOW_MIN_300', paymentMethod: 'UPI' },
+    });
+    check(
+      'PACK-00 (MIN ₹550)',
+      'Wallet top-up below ₹550 (₹300) is strictly rejected with 400',
+      belowMinTopup.status === 400,
+      JSON.stringify(belowMinTopup.json)
+    );
+
+    const pack10d = await rawReq('POST', '/api/sales/wallet/topup', {
+      headers: { Authorization: `Bearer ${saToken}` },
+      body: { customerId: custA.id, amount: 4999, referenceUtr: 'UTR_PACK_10D_4999', paymentMethod: 'UPI' },
+    });
+    const walAfter10d = await conn.collection('wallets').findOne({ customerId: custA.id });
+    check(
+      'PACK-01 (10-DAY ₹4,999)',
+      '₹4,999 top-up atomically credits ₹4,999 cash + ₹501 non-withdrawable pack bonus = ₹5,500 (exact 10 days @ ₹550/day)',
+      pack10d.status === 200 &&
+        Number(walAfter10d?.availableBalance) === 4999 &&
+        Number(walAfter10d?.promoBalance) === 501 &&
+        Math.floor((Number(walAfter10d?.availableBalance) + Number(walAfter10d?.promoBalance)) / 550) === 10,
+      JSON.stringify({ status: pack10d.status, wal: walAfter10d })
+    );
+
+    // Refund guard MUST block cashing out the ₹501 pack bonus!
+    const refundPackBonusAttempt = await rawReq('POST', '/api/superadmin/refunds', {
+      headers: { Authorization: `Bearer ${saToken}` },
+      body: { customerId: custA.id, amount: 5500, reason: 'Try cashing out pack bonus' },
+    });
+    check(
+      'PACK-02 (NO BONUS CASHOUT)',
+      'Super Admin Refund Desk BLOCKS refunding ₹501 pack bonus into cash (only ₹4,999 cash eligible)',
+      refundPackBonusAttempt.status === 400,
+      JSON.stringify(refundPackBonusAttempt.json)
+    );
+
+    // Monthly pack ₹13,999 via signed Razorpay webhook on fresh custB (zero cash, reset promo first)
+    await conn.collection('wallets').updateOne({ customerId: custB.id }, { $set: { availableBalance: 0, promoBalance: 0 } });
+    const monthlyWhBody = JSON.stringify({
+      event: 'payment.captured',
+      payload: {
+        payment: {
+          entity: {
+            id: 'pay_pack_30d_13999',
+            amount: 1399900,
+            currency: 'INR',
+            status: 'captured',
+            method: 'upi',
+            notes: { customer_id: custB.id },
+          },
+        },
+      },
+    });
+    const monthlyWhSig = createHmac('sha256', RZP_SECRET).update(monthlyWhBody).digest('hex');
+    const monthlyWhRes = await rawReq('POST', '/api/payments/razorpay/webhook', {
+      body: monthlyWhBody,
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': monthlyWhSig, 'x-razorpay-event-id': 'evt_pack_30d' },
+    });
+    await new Promise((r) => setTimeout(r, 700));
+    const walAfter30d = await conn.collection('wallets').findOne({ customerId: custB.id });
+    check(
+      'PACK-03 (1-MONTH ₹13,999)',
+      '₹13,999 Razorpay webhook credits ₹13,999 cash + ₹2,501 pack bonus = ₹16,500 (exact 30 days @ ₹550/day)',
+      monthlyWhRes.status === 200 &&
+        Number(walAfter30d?.availableBalance) === 13999 &&
+        Number(walAfter30d?.promoBalance) === 2501 &&
+        Math.floor((Number(walAfter30d?.availableBalance) + Number(walAfter30d?.promoBalance)) / 550) === 30,
+      JSON.stringify({ status: monthlyWhRes.status, wal: walAfter30d })
     );
 
     console.log('======================================================================');
