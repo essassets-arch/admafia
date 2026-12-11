@@ -90,7 +90,8 @@ export default function MarketingWallet({
     { label: `${symbol}${minTopUp * 50}`, amount: minTopUp * 50, tag: 'Best Value' },
   ];
 
-  // Reconcile return from Razorpay Hosted Payment Link callback
+  // Reconcile return from Razorpay Hosted Payment Link / Mobile Redirect callback
+  // Security: NEVER trust URL query-string amount/status to spoof receipts or mutate DB state on GET mount!
   React.useEffect(() => {
     try {
       const urlParams = new URLSearchParams(window.location.search);
@@ -99,98 +100,63 @@ export default function MarketingWallet({
       const paymentStatus = urlParams.get('payment_status') || hashParams.get('payment_status');
       const paymentId = urlParams.get('payment_id') || hashParams.get('payment_id');
       const orderIdParam = urlParams.get('order_id') || hashParams.get('order_id');
-      const amountStr = urlParams.get('amount') || hashParams.get('amount');
 
       if (paymentStatus === 'success') {
         clearPendingRazorpayOrder(orderIdParam || null);
         setIsVerifyingPayment(true);
-        const creditedAmt = Number(amountStr) || activeAmount || minTopUp;
-        setPaymentResultModal({
-          status: 'success',
-          title: 'Payment Successful!',
-          amount: creditedAmt,
-          paymentId: paymentId || 'Verified',
-          date: new Date().toLocaleString('en-US'),
-        });
-        setActionAlert({
-          type: 'success',
-          message: `Payment Verified! ${formatMoney(creditedAmt)} added directly to wallet via Razorpay (Ref: ${paymentId || 'Verified'}).`,
-        });
-
-        const idOrPhone = customer?.id || customer?.phone || customer?.username;
-        if (idOrPhone || crmApi.getCustomerToken()) {
-          (crmApi.getCustomerToken() ? crmApi.getMyWorkspace() : crmApi.getCustomerWorkspace(idOrPhone))
-            .then((workspace) => {
-              if (workspace?.customer && onTopUpWallet) {
-                onTopUpWallet(creditedAmt, paymentId || `rzp_${Date.now()}`, workspace);
-              }
-            })
-            .finally(() => {
-              setIsVerifyingPayment(false);
-            });
-        } else {
-          setIsVerifyingPayment(false);
-        }
 
         const cleanHash = '#app/wallet';
         const cleanPath = window.location.pathname;
         window.history.replaceState({}, document.title, cleanPath + cleanHash);
         try { localStorage.removeItem('admafia_pending_payment'); } catch (e) {}
-        setTimeout(() => setActionAlert(null), 8000);
+
+        // Verify payment authoritatively with backend before displaying success receipt
+        const verifyPromise = (orderIdParam || paymentId)
+          ? crmApi.reconcileRazorpayPayment({ orderId: orderIdParam || '', paymentId: paymentId || '' })
+          : Promise.resolve(null);
+
+        verifyPromise
+          .then(async (rec) => {
+            if (rec && rec.ok && rec.status === 'paid') {
+              const verifiedAmt = Number(rec.amount || 0);
+              const verifiedRef = rec.paymentId || paymentId || 'Verified';
+              setPaymentResultModal({
+                status: 'success',
+                title: 'Payment Successful!',
+                amount: verifiedAmt,
+                paymentId: verifiedRef,
+                date: new Date().toLocaleString('en-US'),
+              });
+              setActionAlert({
+                type: 'success',
+                message: `Payment Verified! ${formatMoney(verifiedAmt)} added directly to wallet via Razorpay (Ref: ${verifiedRef}).`,
+              });
+              const workspace = await crmApi.getMyWorkspace().catch(() => null);
+              if (workspace?.customer && onTopUpWallet) {
+                onTopUpWallet(verifiedAmt, verifiedRef, workspace);
+              }
+              setTimeout(() => setActionAlert(null), 8000);
+            } else {
+              // Refresh authoritative workspace even if paymentId wasn't passed
+              const workspace = await crmApi.getMyWorkspace().catch(() => null);
+              if (workspace?.customer && onTopUpWallet) {
+                onTopUpWallet(0, '', workspace);
+              }
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            setIsVerifyingPayment(false);
+          });
       } else if (paymentStatus === 'failed') {
         clearPendingRazorpayOrder(orderIdParam || null);
-        const reason = urlParams.get('reason') || hashParams.get('reason') || 'Transaction was cancelled or declined';
-        let pending = null;
-        try {
-          const raw = localStorage.getItem('admafia_pending_payment');
-          if (raw) pending = JSON.parse(raw);
-        } catch (e) {}
-        const failedAmount = Number(amountStr || pending?.amount || 0);
-        const refUtr = paymentId || pending?.paymentLinkId || `FAIL-${Date.now().toString().slice(-6)}`;
-
-        setPaymentResultModal({
-          status: 'failed',
-          title: 'Transaction Failed',
-          reason: reason,
-          amount: failedAmount,
-          paymentId: refUtr,
-          date: new Date().toLocaleString('en-US'),
-        });
+        // Never mutate backend DB state from untrusted URL query parameters; backend callback/webhook records authoritative failures
+        const safeReason = 'Transaction was cancelled or declined. No wallet funds were deducted.';
 
         setActionAlert({
           type: 'error',
-          message: `Payment Cancelled / Declined: ${reason}. No wallet funds were deducted.`,
+          message: safeReason,
         });
-
-        const failedTxObj = {
-          id: `tx_fail_${Date.now()}`,
-          ref: refUtr,
-          amount: failedAmount > 0 ? failedAmount : minTopUp,
-          desc: `Online recharge failed: ${reason}`,
-          status: 'Failed ✕',
-          type: 'Credit',
-          method: 'Razorpay Gateway',
-          failureReason: reason,
-          date: 'Today, Just now',
-        };
-
-        if (onPaymentFailed) {
-          onPaymentFailed(failedTxObj);
-        }
-
-        const idOrPhone = customer?.id || customer?.phone || customer?.username;
-        if (idOrPhone) {
-          crmApi.recordFailedTransaction({
-            customerId: customer?.id,
-            phone: customer?.phone,
-            username: customer?.username,
-            amount: failedAmount > 0 ? failedAmount : 550,
-            referenceUtr: refUtr,
-            description: `Online recharge failed: ${reason}`,
-            failureReason: reason,
-            paymentMethod: 'Razorpay Gateway',
-          }).catch(() => {});
-        }
 
         const cleanHash = '#app/wallet';
         const cleanPath = window.location.pathname;

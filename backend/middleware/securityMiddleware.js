@@ -1,20 +1,14 @@
+import path from 'path';
 import { incrWithTtl } from '../services/redisStore.js';
 import { SecurityEventLog } from '../models/index.js';
+import { extractClientIp } from '../services/countryDetection.js';
 
 /**
- * Extracts real visitor IP safely when behind Cloudflare / Nginx (`TRUST_PROXY_HEADERS=true`).
+ * Extracts real visitor IP safely via verified proxy / Cloudflare CIDR chain.
+ * Never blindly trusts spoofable client headers from untrusted peers or leftmost XFF entries.
  */
 export function getClientIp(req) {
-  const trustProxy = String(process.env.TRUST_PROXY_HEADERS || 'true').toLowerCase() !== 'false';
-  if (trustProxy) {
-    const cfIp = req.headers?.['cf-connecting-ip'];
-    if (cfIp && typeof cfIp === 'string') return cfIp.split(',')[0].trim();
-    const realIp = req.headers?.['x-real-ip'];
-    if (realIp && typeof realIp === 'string') return realIp.split(',')[0].trim();
-    const xff = req.headers?.['x-forwarded-for'];
-    if (xff && typeof xff === 'string') return xff.split(',')[0].trim();
-  }
-  return String(req.ip || req.socket?.remoteAddress || '127.0.0.1').replace(/^::ffff:/, '');
+  return extractClientIp(req);
 }
 
 /**
@@ -27,6 +21,8 @@ export function securityHeadersMiddleware(req, res, next) {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
 
   const isHttps =
     req.secure ||
@@ -36,7 +32,7 @@ export function securityHeadersMiddleware(req, res, next) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
   }
 
-  // Content-Security-Policy compatible with Vite SPA, SSR country bootstrap, Razorpay Mobile/3DS/UPI Checkout, Firebase FCM & Analytics Pixel
+  // Content-Security-Policy compatible with Vite SPA, SSR country bootstrap, Razorpay Checkout, Firebase FCM & Analytics Pixel
   res.setHeader(
     'Content-Security-Policy',
     [
@@ -48,6 +44,7 @@ export function securityHeadersMiddleware(req, res, next) {
       "connect-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://lumberjack.razorpay.com https://*.razorpay.com https://fcm.googleapis.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com https://firebase.googleapis.com https://*.googleapis.com https://www.gstatic.com https://www.facebook.com https://connect.facebook.net",
       "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com https://www.facebook.com",
       "form-action 'self' https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com",
+      "frame-ancestors 'none'",
       "object-src 'none'",
       "base-uri 'self'",
     ].join('; ')
@@ -68,13 +65,23 @@ export function sanitizeCsvCell(rawValue) {
   return trimmed;
 }
 
+const CORS_WEBHOOK_EXEMPT_PATHS = new Set([
+  '/api/payments/razorpay/callback',
+  '/api/payments/razorpay/webhook',
+  '/api/webhooks/whatsapp',
+  '/api/webhooks/chatbot',
+  '/api/webhooks/chatbot/lead',
+]);
+
 /**
  * Strict Origin Allowlist CORS Middleware (blocks arbitrary third-party origin credential theft).
  */
 export function strictCorsMiddleware(req, res, next) {
-  const rawAllowed =
-    process.env.CORS_ALLOWED_ORIGINS ||
-    'http://localhost:5000,http://127.0.0.1:5000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5051,http://127.0.0.1:5051,http://localhost:5001,http://127.0.0.1:5001,http://localhost:5050,http://127.0.0.1:5050,https://admafia.marketing,https://www.admafia.marketing';
+  const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+  const defaultOrigins = isProd
+    ? 'https://admafia.marketing,https://www.admafia.marketing'
+    : 'http://localhost:5000,http://127.0.0.1:5000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5051,http://127.0.0.1:5051,http://localhost:5001,http://127.0.0.1:5001,http://localhost:5050,http://127.0.0.1:5050,https://admafia.marketing,https://www.admafia.marketing';
+  const rawAllowed = process.env.CORS_ALLOWED_ORIGINS || defaultOrigins;
   const allowedSet = new Set(
     rawAllowed
       .split(',')
@@ -85,15 +92,12 @@ export function strictCorsMiddleware(req, res, next) {
   const origin = req.headers.origin ? String(req.headers.origin).trim().replace(/\/$/, '') : '';
   res.setHeader('Vary', 'Origin');
 
-  const reqPath = String(req.path || req.originalUrl || '');
-  // Allow top-level Razorpay form-POST browser callbacks (Origin: https://api.razorpay.com / null) & HMAC webhooks
-  // without granting cross-origin credential headers.
-  if (
-    reqPath.startsWith('/api/payments/razorpay/callback') ||
-    reqPath.startsWith('/api/payments/razorpay/webhook') ||
-    reqPath.startsWith('/api/webhooks/whatsapp') ||
-    reqPath.startsWith('/api/webhooks/chatbot')
-  ) {
+  // Normalize path strictly before checking webhook exemptions (prevents path traversal bypass)
+  const rawPath = String(req.path || req.originalUrl || '').split('?')[0];
+  const normalizedPath = path.posix.normalize(rawPath).replace(/\/+$/, '') || '/';
+
+  // Allow top-level Razorpay form-POST browser callbacks & HMAC webhooks without granting cross-origin credentials
+  if (CORS_WEBHOOK_EXEMPT_PATHS.has(normalizedPath)) {
     return next();
   }
 
@@ -121,7 +125,7 @@ export function strictCorsMiddleware(req, res, next) {
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, X-Requested-With, x-admin-id, x-admin-role, x-admin-name, x-razorpay-signature'
+    'Content-Type, Authorization, X-Requested-With, X-Webhook-Key, x-razorpay-signature'
   );
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
 
@@ -132,26 +136,34 @@ export function strictCorsMiddleware(req, res, next) {
   return next();
 }
 
+const ALLOWED_DOTTED_QUERY_KEYS = new Set([
+  'hub.mode',
+  'hub.verify_token',
+  'hub.challenge',
+]);
+
 /**
- * Recursive NoSQL Operator & Prototype Pollution Sanitizer (`$gt`, `$ne`, `$where`, `__proto__`).
+ * Recursive NoSQL Operator, Dotted-Path & Prototype Pollution Sanitizer (`$gt`, `$ne`, `$where`, `__proto__`, `a.b`).
  */
-function sanitizeObjectInPlace(target, stats) {
+function sanitizeObjectInPlace(target, stats, { blockDottedKeys = true, allowedDottedKeys = null } = {}) {
   if (!target || typeof target !== 'object') return target;
   if (Array.isArray(target)) {
     for (let i = 0; i < target.length; i += 1) {
       if (target[i] && typeof target[i] === 'object') {
-        sanitizeObjectInPlace(target[i], stats);
+        sanitizeObjectInPlace(target[i], stats, { blockDottedKeys, allowedDottedKeys });
       }
     }
     return target;
   }
 
   for (const key of Object.keys(target)) {
+    const isForbiddenDot = blockDottedKeys && key.includes('.') && !(allowedDottedKeys && allowedDottedKeys.has(key));
     if (
       key.startsWith('$') ||
       key === '__proto__' ||
       key === 'constructor' ||
-      key === 'prototype'
+      key === 'prototype' ||
+      isForbiddenDot
     ) {
       stats.removedKeys.push(key);
       delete target[key];
@@ -159,7 +171,7 @@ function sanitizeObjectInPlace(target, stats) {
     }
     const val = target[key];
     if (val && typeof val === 'object') {
-      sanitizeObjectInPlace(val, stats);
+      sanitizeObjectInPlace(val, stats, { blockDottedKeys, allowedDottedKeys: null });
     }
   }
   return target;
@@ -167,9 +179,15 @@ function sanitizeObjectInPlace(target, stats) {
 
 export function mongoSanitizeMiddleware(req, _res, next) {
   const stats = { removedKeys: [] };
-  if (req.body && typeof req.body === 'object') sanitizeObjectInPlace(req.body, stats);
-  if (req.query && typeof req.query === 'object') sanitizeObjectInPlace(req.query, stats);
-  if (req.params && typeof req.params === 'object') sanitizeObjectInPlace(req.params, stats);
+  if (req.body && typeof req.body === 'object') {
+    sanitizeObjectInPlace(req.body, stats, { blockDottedKeys: true });
+  }
+  if (req.query && typeof req.query === 'object') {
+    sanitizeObjectInPlace(req.query, stats, { blockDottedKeys: true, allowedDottedKeys: ALLOWED_DOTTED_QUERY_KEYS });
+  }
+  if (req.params && typeof req.params === 'object') {
+    sanitizeObjectInPlace(req.params, stats, { blockDottedKeys: false });
+  }
 
   if (stats.removedKeys.length > 0) {
     SecurityEventLog.create({
@@ -251,50 +269,113 @@ export function createRateLimiter({ name, maxRequests, windowSeconds, keyFn }) {
 }
 
 /**
- * Validates binary magic bytes of uploaded Base64 media to block disguised HTML/SVG XSS or scripts.
+ * Validates binary magic bytes of uploaded Base64 media to block disguised HTML/SVG XSS,
+ * polyglots, or MIME-spoofed uploads.
  */
-export function validateMediaUploadMagicBytes(rawBase64) {
+export function validateMediaUploadMagicBytes(rawBase64, declaredMime = '', { allowPdf = true } = {}) {
   if (!rawBase64 || typeof rawBase64 !== 'string') {
     return { valid: false, error: 'Empty media upload payload.' };
   }
-  const cleaned = rawBase64.replace(/^data:[^;]+;base64,/, '').trim();
-  const buf = Buffer.from(cleaned.slice(0, 64), 'base64');
+  const cleaned = rawBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+  if (!cleaned || cleaned.length < 8) {
+    return { valid: false, error: 'Uploaded file is too small or corrupted.' };
+  }
+
+  // Inspect leading 128 base64 chars (~96 binary bytes)
+  const buf = Buffer.from(cleaned.slice(0, 128), 'base64');
   if (buf.length < 4) {
     return { valid: false, error: 'Uploaded file is too small or corrupted.' };
   }
 
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
-    return { valid: true, detectedExt: 'png', detectedMime: 'image/png' };
-  }
-  // JPEG: FF D8 FF
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return { valid: true, detectedExt: 'jpg', detectedMime: 'image/jpeg' };
-  }
-  // GIF: 47 49 46 38 ("GIF8")
-  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
-    return { valid: true, detectedExt: 'gif', detectedMime: 'image/gif' };
-  }
-  // WebP: "RIFF" .... "WEBP"
+  // Reject any disguised HTML/SVG/XML/script header in leading bytes
+  const headAscii = buf.toString('utf8').toLowerCase().trimStart();
   if (
+    headAscii.startsWith('<svg') ||
+    headAscii.startsWith('<?xml') ||
+    headAscii.startsWith('<!doctype') ||
+    headAscii.startsWith('<html') ||
+    headAscii.startsWith('<script')
+  ) {
+    return { valid: false, error: 'Executable HTML/SVG/XML uploads are strictly blocked.' };
+  }
+
+  let detected = null;
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    detected = { valid: true, detectedExt: 'png', detectedMime: 'image/png' };
+  } else if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    // JPEG: FF D8 FF
+    detected = { valid: true, detectedExt: 'jpg', detectedMime: 'image/jpeg' };
+  } else if (
+    buf.length >= 6 &&
+    (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')
+  ) {
+    // GIF: GIF87a / GIF89a
+    detected = { valid: true, detectedExt: 'gif', detectedMime: 'image/gif' };
+  } else if (
     buf.length >= 12 &&
     buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
     buf.subarray(8, 12).toString('ascii') === 'WEBP'
   ) {
-    return { valid: true, detectedExt: 'webp', detectedMime: 'image/webp' };
-  }
-  // PDF: 25 50 44 46 ("%PDF")
-  if (buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46) {
-    return { valid: true, detectedExt: 'pdf', detectedMime: 'application/pdf' };
-  }
-  // MP4: .... "ftyp" at offset 4
-  if (buf.length >= 8 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
-    return { valid: true, detectedExt: 'mp4', detectedMime: 'video/mp4' };
+    // WebP: "RIFF" .... "WEBP"
+    detected = { valid: true, detectedExt: 'webp', detectedMime: 'image/webp' };
+  } else if (buf.length >= 8 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    // MP4/MOV: .... "ftyp" at offset 4
+    detected = { valid: true, detectedExt: 'mp4', detectedMime: 'video/mp4' };
+  } else if (
+    buf.length >= 4 &&
+    buf[0] === 0x1a &&
+    buf[1] === 0x45 &&
+    buf[2] === 0xdf &&
+    buf[3] === 0xa3
+  ) {
+    // WebM/EBML
+    detected = { valid: true, detectedExt: 'webm', detectedMime: 'video/webm' };
+  } else if (
+    allowPdf &&
+    buf[0] === 0x25 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x44 &&
+    buf[3] === 0x46 &&
+    buf[4] === 0x2d
+  ) {
+    // PDF: "%PDF-"
+    detected = { valid: true, detectedExt: 'pdf', detectedMime: 'application/pdf' };
   }
 
-  return {
-    valid: false,
-    error: 'Unsupported or unsafe file binary signature. Only PNG, JPEG, WebP, GIF, MP4, or PDF files are allowed.',
-  };
+  if (!detected) {
+    return {
+      valid: false,
+      error: allowPdf
+        ? 'Unsupported or unsafe file binary signature. Only PNG, JPEG, WebP, GIF, MP4, WebM, or PDF files are allowed.'
+        : 'Unsupported or unsafe media binary signature. Only PNG, JPEG, WebP, GIF, MP4, or WebM files are allowed.',
+    };
+  }
+
+  // Enforce strict declared MIME compatibility if caller declared a contentType
+  const normDeclared = String(declaredMime || '').trim().toLowerCase().split(';')[0];
+  if (normDeclared && normDeclared !== 'application/octet-stream') {
+    const normalizedDeclared = normDeclared === 'image/jpg' ? 'image/jpeg' : normDeclared;
+    const isQuicktimeMp4 = normalizedDeclared === 'video/quicktime' && detected.detectedMime === 'video/mp4';
+    if (normalizedDeclared !== detected.detectedMime && !isQuicktimeMp4) {
+      return {
+        valid: false,
+        error: `Uploaded file binary type (${detected.detectedMime}) does not match declared Content-Type (${normDeclared}).`,
+      };
+    }
+  }
+
+  return detected;
 }
 

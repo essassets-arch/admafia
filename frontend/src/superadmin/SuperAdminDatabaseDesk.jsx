@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import superadminApi from '../services/superadminApi';
 import { getActiveAuthToken } from '../services/crmApi';
+import { sanitizeInternalRoute } from '../utils/urlSecurity';
 import { SmartTable, TabulatorDataGrid } from '../components/SmartTabulator';
 import { useAdminTheme } from '../utils/adminTheme';
 
@@ -232,7 +233,10 @@ export default function SuperAdminDatabaseDesk() {
   const snapshots = status?.snapshots || [];
   const collections = mongo.collections || [];
   const explorerDocs = docsPayload.documents || [];
-  const webConsoleHref = status?.webConsoleUrl || compass?.webConsoleUrl || '/db-console/';
+  const webConsoleHref = sanitizeInternalRoute(
+    status?.webConsoleUrl || compass?.webConsoleUrl,
+    '/db-console/'
+  );
 
   // Dynamically derive Tabulator columns & flattened rows from explorerDocs
   const { explorerColumns, explorerGridData } = useMemo(() => {

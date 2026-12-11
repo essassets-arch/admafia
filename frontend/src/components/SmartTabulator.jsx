@@ -1222,8 +1222,9 @@ export function SmartTable({
   const handlePrintTable = () => {
     if (typeof window === 'undefined') return;
     const { headerNames, matrix } = getExportPayload();
-    const win = window.open('', '_blank', 'width=1060,height=740');
+    const win = window.open('', '_blank', 'noopener,noreferrer,width=1060,height=740');
     if (!win) return;
+    try { win.opener = null; } catch {}
     const esc = (s) =>
       String(s ?? '')
         .replace(/&/g, '&amp;')

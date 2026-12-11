@@ -8,12 +8,13 @@ const PENDING_WA_MAX_AGE_MS = 30 * 60 * 1000; // 30 minutes
 export function isVisitorAuthenticated() {
   if (typeof window === 'undefined') return false;
   try {
-    const custToken = localStorage.getItem('admafia_customer_token');
+    const custToken = sessionStorage.getItem('admafia_customer_token') || localStorage.getItem('admafia_customer_token');
     const rawCust = localStorage.getItem('growthline_active_user');
-    if (custToken && rawCust) {
+    if (rawCust) {
       const parsed = JSON.parse(rawCust);
       if (
         parsed &&
+        (custToken || parsed.id || parsed.phone || parsed.username) &&
         (parsed.id || parsed.phone || parsed.username || parsed.companyName || parsed.name)
       ) {
         return true;

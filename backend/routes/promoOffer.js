@@ -126,11 +126,16 @@ promoOfferRouter.post('/auth/whatsapp-quick-claim', quickClaimLimiter, async (re
     }
 
     // Brand-new business account (Passwordless — password optional/skipped!)
-    // Trust OTP-verified WhatsApp phone country first (cryptographically proven via +91 SIM),
-    // falling back to IP GeoIP only if countryCode is absent.
+    // Security: NEVER trust raw client-supplied req.body.countryCode to select billing currency/pricing!
+    // Only allow India INR pricing if the user cryptographically verified an actual +91 Indian WhatsApp SIM
+    // OR authoritative server-side GeoIP confirmed India; otherwise bind strictly to server-side GeoIP.
     const ipAddress = getClientIp(req);
-    const billingCountryCode = norm.countryCode || effectiveCountry || visitorPricing.detectedCode || 'IN';
-    const pricing = getPricingForCountryCode(billingCountryCode) || getPricingForCountryCode('IN');
+    const verifiedE164 = String(consumed.record?.e164Phone || norm.e164Digits || '').replace(/\D/g, '');
+    const isVerifiedIndianSim = /^91[6-9]\d{9}$/.test(verifiedE164);
+    const billingCountryCode = isVerifiedIndianSim
+      ? 'IN'
+      : String(visitorPricing.detectedCode || 'US').trim().toUpperCase();
+    const pricing = getPricingForCountryCode(billingCountryCode) || getPricingForCountryCode('US') || getPricingForCountryCode('IN');
     const dailyBudget = Number(pricing.daily_min_budget || 550);
     const registeredCurrency = pricing.currency_code || 'INR';
     const registeredCountryName = pricing.country_name || 'India';

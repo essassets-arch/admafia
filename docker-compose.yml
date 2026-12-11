@@ -2,17 +2,42 @@ name: admafia
 
 services:
   # 1. MongoDB 7.0 Replica Set (`rs0`) — Sole Authoritative CRM Database & Transactional Outbox
+  # Zero-data-loss auth cutover: run `./backend/scripts/enable-db-auth.sh` to create least-privilege
+  # DB users in the existing `mongo_data` volume, generate the rs0 keyfile, and set MONGO_ENABLE_AUTH=true.
   mongo:
     image: mongo:7.0-jammy
     container_name: admafia-mongo
     restart: always
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    env_file:
+      - path: ./.env
+        required: false
+    environment:
+      MONGO_ENABLE_AUTH: ${MONGO_ENABLE_AUTH:-false}
+    command:
+      - bash
+      - -c
+      - >
+        if [ "$${MONGO_ENABLE_AUTH:-false}" = "true" ] && [ -f /etc/mongo-keyfile/keyfile ]; then
+          chown 999:999 /etc/mongo-keyfile/keyfile 2>/dev/null || true;
+          chmod 400 /etc/mongo-keyfile/keyfile 2>/dev/null || true;
+          exec docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all --auth --keyFile /etc/mongo-keyfile/keyfile;
+        else
+          exec docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all;
+        fi
     volumes:
       - mongo_data:/data/db
+      - mongo_keyfile:/etc/mongo-keyfile
     ports:
       - "127.0.0.1:27017:27017"
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --quiet --eval \"try { rs.status().ok } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}).ok }\""]
+      test:
+        - CMD-SHELL
+        - >
+          if [ "$${MONGO_ENABLE_AUTH:-false}" = "true" ] && [ -n "$${MONGO_ROOT_USER:-}" ] && [ -n "$${MONGO_ROOT_PASSWORD:-}" ]; then
+            mongosh --quiet -u "$${MONGO_ROOT_USER}" -p "$${MONGO_ROOT_PASSWORD}" --authenticationDatabase admin --eval "db.runCommand({ ping: 1 }).ok";
+          else
+            mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}).ok }";
+          fi
       interval: 5s
       timeout: 5s
       retries: 10
@@ -24,18 +49,38 @@ services:
     image: redis:7-alpine
     container_name: admafia-redis
     restart: always
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    env_file:
+      - path: ./.env
+        required: false
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -c
+      - >
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          exec redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass "$$REDIS_PASSWORD";
+        else
+          exec redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru;
+        fi
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test:
+        - CMD-SHELL
+        - >
+          if [ -n "$$REDIS_PASSWORD" ]; then
+            REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping;
+          else
+            redis-cli ping;
+          fi
       interval: 5s
       timeout: 3s
       retries: 10
     networks:
       - admafia-net
 
-  # 3. Node.js Express REST API Backend (100% MongoDB / Mongoose + Redis + FCM + WhatsApp OTP)
+  # 3. Node.js Express REST API Backend (Hardened non-root immutable image — NO host source RW bind mount)
   backend:
     build:
       context: .
@@ -56,20 +101,24 @@ services:
       PORT: 5000
       NODE_ENV: production
       TRUST_PROXY_HEADERS: "true"
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-https://admafia.marketing}
+      ALLOWED_PUBLIC_HOSTS: ${ALLOWED_PUBLIC_HOSTS:-admafia.marketing,www.admafia.marketing}
       MONGO_URI: ${DOCKER_MONGO_URI:-mongodb://mongo:27017/admafia_crm?directConnection=true}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
       BACKUP_DIR: /backups
     ports:
       - "127.0.0.1:5000:5000"
     volumes:
-      - ./backend:/app
-      - /app/node_modules
       - ./backend/uploads:/app/uploads
       - ./backups:/backups
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
       - admafia-net
 
-  # 4. React 19 + Vite Frontend SPA (Nginx)
+  # 4. React 19 + Vite Frontend SPA (Hardened Nginx)
   frontend:
     build:
       context: ./frontend
@@ -80,10 +129,12 @@ services:
       - backend
     ports:
       - "127.0.0.1:5050:80"
+    security_opt:
+      - no-new-privileges:true
     networks:
       - admafia-net
 
-  # 5. Mongo Express — Live MongoDB Web Console (SEC-01/02: Opt-in debug profile only, zero hardcoded fallback password)
+  # 5. Mongo Express — Live MongoDB Web Console (Opt-in debug profile only; refuses empty/weak credentials)
   mongo-express:
     image: mongo-express:1.0.2-20-alpine3.19
     container_name: admafia-mongo-express
@@ -98,17 +149,30 @@ services:
     environment:
       PORT: "8081"
       ME_CONFIG_MONGODB_URL: ${ME_MONGODB_URL:-mongodb://mongo:27017/?directConnection=true}
-      ME_CONFIG_MONGODB_ENABLE_ADMIN: "true"
+      ME_CONFIG_MONGODB_ENABLE_ADMIN: "false"
       ME_CONFIG_SITE_BASEURL: /db-console/
+      ME_CONFIG_BASICAUTH: "true"
       ME_CONFIG_BASICAUTH_USERNAME: ${ME_ADMIN_USER:-}
       ME_CONFIG_BASICAUTH_PASSWORD: ${ME_ADMIN_PASS:-}
+    entrypoint:
+      - sh
+      - -c
+      - >
+        if [ -z "$$ME_CONFIG_BASICAUTH_USERNAME" ] || [ -z "$$ME_CONFIG_BASICAUTH_PASSWORD" ] || [ "$${#ME_CONFIG_BASICAUTH_PASSWORD}" -lt 12 ]; then
+          echo "ERROR: Set ME_ADMIN_USER and a >=12-char ME_ADMIN_PASS in .env before starting mongo-express." >&2;
+          exit 1;
+        fi;
+        exec tini -- /docker-entrypoint.sh mongo-express
     ports:
       - "127.0.0.1:8081:8081"
+    security_opt:
+      - no-new-privileges:true
     networks:
       - admafia-net
 
 volumes:
   mongo_data:
+  mongo_keyfile:
   redis_data:
 
 networks:

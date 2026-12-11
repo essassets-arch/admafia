@@ -378,29 +378,51 @@ export async function verifyOtpCode({ rawPhone, countryCode = 'IN', purpose = 'r
     throw e;
   }
 
-  const challenge = await OtpVerification.findOne({
-    phone: norm.cleanPhone,
-    purpose,
-    verified: false,
-    expiresAt: { $gt: new Date() },
-  }).sort({ createdAt: -1 });
+  const now = new Date();
+  // Atomic attempt increment BEFORE hash verification eliminates TOCTOU race condition on 5-attempt lockout
+  const challenge = await OtpVerification.findOneAndUpdate(
+    {
+      phone: norm.cleanPhone,
+      purpose,
+      verified: false,
+      expiresAt: { $gt: now },
+      attempts: { $lt: MAX_OTP_ATTEMPTS },
+    },
+    {
+      $inc: { attempts: 1 },
+    },
+    {
+      sort: { createdAt: -1 },
+      new: true,
+    }
+  );
 
   if (!challenge) {
+    const lockedChallenge = await OtpVerification.findOne({
+      phone: norm.cleanPhone,
+      purpose,
+      verified: false,
+      expiresAt: { $gt: now },
+      attempts: { $gte: MAX_OTP_ATTEMPTS },
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    if (lockedChallenge) {
+      await SecurityEventLog.create({
+        category: 'OTP_LOCKOUT',
+        ipAddress,
+        path: '/api/auth/otp/verify',
+        method: 'POST',
+        detail: `Locked OTP challenge after ${lockedChallenge.attempts} failed tries for ${norm.masked}`,
+      }).catch(() => {});
+      const e = new Error('Too many incorrect OTP attempts. Please request a fresh verification code.');
+      e.statusCode = 429;
+      throw e;
+    }
+
     const e = new Error('Verification code has expired or was not requested. Please request a new WhatsApp OTP.');
     e.statusCode = 400;
-    throw e;
-  }
-
-  if (challenge.attempts >= MAX_OTP_ATTEMPTS) {
-    await SecurityEventLog.create({
-      category: 'OTP_LOCKOUT',
-      ipAddress,
-      path: '/api/auth/otp/verify',
-      method: 'POST',
-      detail: `Locked OTP challenge after ${challenge.attempts} failed tries for ${norm.masked}`,
-    }).catch(() => {});
-    const e = new Error('Too many incorrect OTP attempts. Please request a fresh verification code.');
-    e.statusCode = 429;
     throw e;
   }
 
@@ -410,8 +432,6 @@ export async function verifyOtpCode({ rawPhone, countryCode = 'IN', purpose = 'r
   const isMatch = expectedBuf.length === candidateBuf.length && timingSafeEqual(expectedBuf, candidateBuf);
 
   if (!isMatch) {
-    challenge.attempts += 1;
-    await challenge.save();
     const remaining = Math.max(0, MAX_OTP_ATTEMPTS - challenge.attempts);
     if (remaining === 0) {
       await SecurityEventLog.create({
@@ -432,12 +452,29 @@ export async function verifyOtpCode({ rawPhone, countryCode = 'IN', purpose = 'r
   }
 
   const rawToken = `wa_vtok_${randomBytes(24).toString('hex')}`;
-  challenge.verified = true;
-  challenge.verifiedAt = new Date();
-  challenge.verificationTokenHash = hashVerificationToken(rawToken);
-  challenge.tokenConsumed = false;
-  challenge.tokenExpiresAt = new Date(Date.now() + VERIFICATION_TOKEN_TTL_MS);
-  await challenge.save();
+  const claimed = await OtpVerification.findOneAndUpdate(
+    {
+      _id: challenge._id,
+      verified: false,
+      expiresAt: { $gt: now },
+    },
+    {
+      $set: {
+        verified: true,
+        verifiedAt: new Date(),
+        verificationTokenHash: hashVerificationToken(rawToken),
+        tokenConsumed: false,
+        tokenExpiresAt: new Date(Date.now() + VERIFICATION_TOKEN_TTL_MS),
+      },
+    },
+    { new: true }
+  );
+
+  if (!claimed) {
+    const e = new Error('Verification code was already used or expired. Please request a fresh OTP.');
+    e.statusCode = 409;
+    throw e;
+  }
 
   return {
     ok: true,

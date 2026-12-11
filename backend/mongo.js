@@ -56,10 +56,14 @@ function sleep(ms) {
 
 function resolveAuthoritativeMongoUri() {
   const inDocker = fs.existsSync('/.dockerenv');
+  const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
   let raw = (process.env.MONGO_URI || '').trim();
 
-  // Guard against legacy .env.example placeholder credentials or host-localhost inside Docker
-  if (!raw || raw.includes('your_secure_mongo_password') || raw.includes('admafia_mongo:')) {
+  // Only ignore the literal .env.example placeholder string; NEVER strip real configured credentials!
+  if (!raw || raw.includes('your_secure_mongo_password')) {
+    if (isProd) {
+      console.warn('[MongoDB Security Warning] MONGO_URI has no credentials configured. Run ./backend/scripts/enable-db-auth.sh to enable MongoDB --auth cleanly with zero data loss.');
+    }
     raw = inDocker
       ? 'mongodb://mongo:27017/admafia_crm?directConnection=true'
       : 'mongodb://127.0.0.1:27017/admafia_crm?directConnection=true';
@@ -105,7 +109,7 @@ export async function initMongo() {
           console.log(`[MongoDB] Connecting to ${mongoUri.replace(/:[^:]*@/, ':***@')}...`);
         }
 
-        mongoose.set('strictQuery', false);
+        mongoose.set('strictQuery', true);
         await mongoose.connect(mongoUri, {
           serverSelectionTimeoutMS: 5000,
           connectTimeoutMS: 5000,

@@ -12,6 +12,8 @@
  *  5. Reconciles server-to-server on `ondismiss`, tab focus, `visibilitychange`, and page reload.
  */
 
+import { isTrustedRazorpayUrl } from './urlSecurity';
+
 export const PENDING_RZP_ORDER_KEY = 'admafia_pending_rzp_order';
 const ORDER_MAX_AGE_MS = 12 * 60 * 60 * 1000; // 12 hours
 const inFlightReconciliations = new Map();
@@ -257,6 +259,9 @@ export async function launchRazorpayStandardCheckout({
       amount: numericAmount,
     });
     if (linkRes?.paymentUrl) {
+      if (!isTrustedRazorpayUrl(linkRes.paymentUrl)) {
+        throw new Error('Blocked untrusted payment redirect URL.');
+      }
       window.location.assign(linkRes.paymentUrl);
       return { redirectedToPaymentLink: true, orderRes };
     }

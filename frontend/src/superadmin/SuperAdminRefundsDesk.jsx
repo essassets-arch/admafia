@@ -378,7 +378,7 @@ export default function SuperAdminRefundsDesk() {
             <button
               type="button"
               className="sa-btn-primary"
-              onClick={() => window.open(superadminApi.getRefundReconciliationExportUrl(), '_blank')}
+              onClick={() => window.open(superadminApi.getRefundReconciliationExportUrl(), '_blank', 'noopener,noreferrer')}
               title="Export CSV Reconciliation Report"
             >
               <Download size={14} />

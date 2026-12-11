@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { randomBytes } from 'crypto';
 
 const CustomerSchema = new mongoose.Schema({
   _id: { type: String, required: true }, // Preserves original customer ID (e.g. cust_179464...)
@@ -6,7 +7,7 @@ const CustomerSchema = new mongoose.Schema({
   phone: { type: String, required: true, unique: true, index: true },
   email: { type: String, default: '', index: true },
   personalEmail: { type: String, default: '' },
-  passwordHash: { type: String, required: true, default: 'Client@2026' },
+  passwordHash: { type: String, required: true, default: () => `!LOCKED_${randomBytes(24).toString('hex')}` },
 
   // Business Information
   companyName: { type: String, required: true },

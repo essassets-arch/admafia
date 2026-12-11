@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import crmApi from '../services/crmApi';
 import adminAuthApi from '../services/adminAuthApi';
+import { sanitizeInternalRoute } from '../utils/urlSecurity';
 import countryService, { formatDailyRate, formatDailyBudget } from '../services/countryService';
 import WhatsAppOtpModal from '../components/WhatsAppOtpModal';
 import { evaluateCustomerProfileCompletion } from '../utils/profileCompletion';
@@ -1637,7 +1638,10 @@ export function CustomerLoginPage({ onLoggedIn, onSwitchToRegister, onBackToWebs
         });
         if (staffRes && staffRes.ok) {
           launchPendingWhatsAppIfAny();
-          const dest = staffRes.targetUrl || adminAuthApi.getDefaultWorkspace(staffRes.user)?.path || '/superadmin';
+          const dest = sanitizeInternalRoute(
+            staffRes.targetUrl || adminAuthApi.getDefaultWorkspace(staffRes.user)?.path,
+            '/superadmin'
+          );
           try {
             window.history.pushState({}, '', dest);
             window.dispatchEvent(new PopStateEvent('popstate'));

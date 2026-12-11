@@ -2,6 +2,7 @@ import express from 'express';
 import { MarketingPost, MarketingAuditEvent } from '../models/index.js';
 import { withMongoTransaction, genId } from '../repositories/tx.js';
 import { recordOutboxEvent } from '../services/outboxWorker.js';
+import { sanitizeMediaUrl, sanitizePublicErrorMessage } from '../utils/urlSecurity.js';
 import {
   PENDING_UPLOAD_STATUSES,
   REJECTED_STATUSES,
@@ -403,9 +404,12 @@ graphicsRouter.post('/upload', async (req, res) => {
     const postId = directPostId || requestId;
 
     if (!postId) return res.status(400).json({ ok: false, error: 'Post request ID is required.' });
-    if (!mediaUrl || !mediaUrl.trim()) {
-      return res.status(400).json({ ok: false, error: 'Artwork media URL is required.' });
+    const mediaCheck = sanitizeMediaUrl(mediaUrl, { allowEmpty: false });
+    if (!mediaCheck.valid) {
+      return res.status(400).json({ ok: false, error: mediaCheck.error });
     }
+    const cleanUrl = mediaCheck.url;
+    const verifiedDesignerName = String(req.auth?.fullName || req.auth?.username || designerName || 'Graphics Designer').trim();
 
     const post = await MarketingPost.findOne({ _id: String(postId), isDeleted: { $ne: true } }).lean();
     if (!post) {
@@ -422,7 +426,6 @@ graphicsRouter.post('/upload', async (req, res) => {
 
     const currentRev = Number(post.currentRevisionNumber || 1);
     const revId = genId('rev');
-    const cleanUrl = mediaUrl.trim();
 
     await withMongoTransaction(async (session) => {
       const now = new Date();
@@ -437,9 +440,9 @@ graphicsRouter.post('/upload', async (req, res) => {
             mediaType,
             creativeFormat,
             designerNotes,
-            designerName,
+            designerName: verifiedDesignerName,
             status: 'Pending Verification',
-            submittedBy: designerName,
+            submittedBy: verifiedDesignerName,
             submittedAt: now,
             artworkUploadedAt: now,
             updatedAt: now,
@@ -454,9 +457,9 @@ graphicsRouter.post('/upload', async (req, res) => {
               mediaType,
               creativeFormat,
               designerNotes,
-              designerName,
+              designerName: verifiedDesignerName,
               status: 'Pending Verification',
-              uploadedBy: designerName,
+              uploadedBy: verifiedDesignerName,
               uploadedAt: now,
             },
           },
@@ -479,17 +482,17 @@ graphicsRouter.post('/upload', async (req, res) => {
           revision_number: currentRev,
           media_url: cleanUrl,
           media_type: mediaType,
-          designer_name: designerName,
+          designer_name: verifiedDesignerName,
           status: 'Pending Verification',
           created_at: now
         }
       });
     });
 
-    await logAuditEvent(post.customerId, 'graphics_upload', postId, 'Uploaded Creative Artwork', designerName, {
+    await logAuditEvent(post.customerId, 'graphics_upload', postId, 'Uploaded Creative Artwork', verifiedDesignerName, {
       postId,
       revisionNumber: currentRev,
-      mediaUrl,
+      mediaUrl: cleanUrl,
       creativeFormat,
       designerNotes,
     });
@@ -526,9 +529,12 @@ graphicsRouter.post('/requests/:id/reupload', async (req, res) => {
       designerName = 'Graphics Designer',
     } = req.body || {};
 
-    if (!mediaUrl || !mediaUrl.trim()) {
-      return res.status(400).json({ ok: false, error: 'Corrected artwork image is required.' });
+    const reuploadMediaCheck = sanitizeMediaUrl(mediaUrl, { allowEmpty: false });
+    if (!reuploadMediaCheck.valid) {
+      return res.status(400).json({ ok: false, error: reuploadMediaCheck.error });
     }
+    const cleanReuploadUrl = reuploadMediaCheck.url;
+    const verifiedReuploadDesigner = String(req.auth?.fullName || req.auth?.username || designerName || 'Graphics Designer').trim();
 
     let resultPayload;
 
@@ -548,7 +554,7 @@ graphicsRouter.post('/requests/:id/reupload', async (req, res) => {
       const nextRev = currentRev + 1;
       const revId = genId('rev');
       const now = new Date();
-      const cleanUrl = mediaUrl.trim();
+      const cleanUrl = cleanReuploadUrl;
       const fullNotes = revisionSummary
         ? `${designerNotes ? designerNotes + ' | ' : ''}Correction: ${revisionSummary}`
         : designerNotes;
@@ -568,10 +574,10 @@ graphicsRouter.post('/requests/:id/reupload', async (req, res) => {
             mediaType,
             creativeFormat,
             designerNotes: fullNotes,
-            designerName,
+            designerName: verifiedReuploadDesigner,
             currentRevisionNumber: nextRev,
             status: 'Pending Verification',
-            submittedBy: designerName,
+            submittedBy: verifiedReuploadDesigner,
             submittedAt: now,
             artworkUploadedAt: now,
             updatedAt: now,
@@ -586,9 +592,9 @@ graphicsRouter.post('/requests/:id/reupload', async (req, res) => {
               mediaType,
               creativeFormat,
               designerNotes: fullNotes,
-              designerName,
+              designerName: verifiedReuploadDesigner,
               status: 'Pending Verification',
-              uploadedBy: designerName,
+              uploadedBy: verifiedReuploadDesigner,
               uploadedAt: now,
             },
           },

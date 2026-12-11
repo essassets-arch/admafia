@@ -268,14 +268,15 @@ superadminCountryPricingRouter.post('/', async (req, res) => {
       }
       const created = JSON.parse(JSON.stringify(countryPricingToRow(createdDoc)));
 
-      // Audit Log
+      // Audit Log (always attribute to verified JWT actor, never spoofable body.admin_name)
+      const verifiedActor = String(req.auth?.fullName || req.auth?.username || 'Super Admin');
       await CountryPricingAuditLog.create([{
         _id: `audit_${Date.now()}_${cleanCode}`,
         countryCode: cleanCode,
         countryName: country_name.trim(),
         oldPricing: null,
         newPricing: created,
-        changedBy: admin_name,
+        changedBy: verifiedActor,
         changeReason: reason,
         effectiveDate: now,
         createdAt: now,
@@ -378,14 +379,15 @@ superadminCountryPricingRouter.put('/:idOrCode', async (req, res) => {
       }
       const updated = JSON.parse(JSON.stringify(countryPricingToRow(updatedDoc)));
 
-      // Audit Log
+      // Audit Log (always attribute to verified JWT actor)
+      const verifiedActor = String(req.auth?.fullName || req.auth?.username || 'Super Admin');
       await CountryPricingAuditLog.create([{
         _id: `audit_${Date.now()}_${updated.country_code}`,
         countryCode: updated.country_code,
         countryName: updated.country_name,
         oldPricing: JSON.parse(JSON.stringify(oldRecord)),
         newPricing: updated,
-        changedBy: admin_name,
+        changedBy: verifiedActor,
         changeReason: reason,
         effectiveDate: new Date(),
         createdAt: new Date(),

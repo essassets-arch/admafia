@@ -1,3 +1,4 @@
+import path from 'path';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { Customer, SystemUser, SecurityEventLog } from '../models/index.js';
 
@@ -153,18 +154,104 @@ export function setAuthCookie(res, token, ttlSeconds = DEFAULT_CUSTOMER_TTL_SEC,
 }
 
 export function clearAuthCookie(res, scope = 'all') {
+  const isProd = process.env.NODE_ENV === 'production';
+  const suffix = `Path=/; HttpOnly; SameSite=Lax; Max-Age=0${isProd ? '; Secure' : ''}`;
   const cookiesToClear = [];
   if (scope === 'customer' || scope === 'all') {
-    cookiesToClear.push(`${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+    cookiesToClear.push(`${COOKIE_NAME}=; ${suffix}`);
   }
   if (scope === 'staff' || scope === 'all') {
-    cookiesToClear.push(`${STAFF_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+    cookiesToClear.push(`${STAFF_COOKIE_NAME}=; ${suffix}`);
   }
-  if (cookiesToClear.length === 1) {
-    res.setHeader('Set-Cookie', cookiesToClear[0]);
-  } else if (cookiesToClear.length > 1) {
-    res.setHeader('Set-Cookie', cookiesToClear);
+  if (cookiesToClear.length === 0) return;
+
+  const existing = res.getHeader('Set-Cookie');
+  const existingList = Array.isArray(existing) ? existing : existing ? [String(existing)] : [];
+  res.setHeader('Set-Cookie', [...existingList, ...cookiesToClear]);
+}
+
+/**
+ * Canonical closed-enum department normalizer (FAIL-CLOSED: unknown roles return null, NEVER superadmin).
+ */
+export function normalizeDepartmentKey(department = '', role = '') {
+  const d = String(department || '').trim().toLowerCase();
+  const r = String(role || '').trim().toLowerCase();
+
+  // Exact Super Admin match only
+  if (
+    d === 'super admin' ||
+    d === 'superadmin' ||
+    r === 'super admin' ||
+    r === 'superadmin'
+  ) {
+    return 'superadmin';
   }
+  if (
+    d === 'marketing' ||
+    d === 'marketing & growth' ||
+    d === 'marketing department' ||
+    r === 'marketing' ||
+    r === 'marketing manager' ||
+    r === 'campaign manager'
+  ) {
+    return 'marketing';
+  }
+  if (
+    d === 'graphics' ||
+    d === 'graphics department' ||
+    d === 'creative & graphics' ||
+    r === 'graphics' ||
+    r === 'senior graphics designer' ||
+    r === 'graphics designer' ||
+    r === 'creative designer'
+  ) {
+    return 'graphics';
+  }
+  if (
+    d === 'sales' ||
+    d === 'sales & onboarding' ||
+    d === 'sales department' ||
+    d === 'operations' ||
+    r === 'sales' ||
+    r === 'sales executive' ||
+    r === 'sales admin' ||
+    r === 'sales manager' ||
+    r === 'operations manager' ||
+    r === 'telecaller'
+  ) {
+    return 'sales';
+  }
+  if (
+    d === 'support' ||
+    d === 'customer support' ||
+    r === 'support' ||
+    r === 'support agent' ||
+    r === 'support executive'
+  ) {
+    return 'support';
+  }
+  if (
+    d === 'finance' ||
+    d === 'finance & audit' ||
+    r === 'finance' ||
+    r === 'finance auditor' ||
+    r === 'accountant'
+  ) {
+    return 'finance';
+  }
+  if (
+    d === 'customer portal' ||
+    d === 'client' ||
+    r === 'client' ||
+    r === 'client user' ||
+    r === 'client admin' ||
+    r === 'customer' ||
+    r === 'business' ||
+    r === 'business user'
+  ) {
+    return 'client';
+  }
+  return null;
 }
 
 export function issueCustomerSession(res, customer) {
@@ -214,14 +301,23 @@ export function extractTokenFromRequest(req) {
     if (bearer) return bearer;
   }
 
-  const reqPath = String(req.originalUrl || req.path || '').split('?')[0];
-  const isSseRoute = reqPath === '/api/notifications/stream' || reqPath.endsWith('/notifications/stream');
-  if (isSseRoute && req.query?.token && typeof req.query.token === 'string') {
-    const queryTok = req.query.token.trim();
-    if (queryTok) return queryTok;
+  const rawPath = String(req.originalUrl || req.path || '').split('?')[0];
+  const reqPath = path.posix.normalize(rawPath).replace(/\/+$/, '') || '/';
+  const cookies = parseCookies(req.headers?.cookie);
+  const queryScope = String(req.query?.scope || '').trim().toLowerCase();
+
+  // SSE stream authenticates via HttpOnly cookies (no JWT in URL query strings!)
+  if (reqPath === '/api/notifications/stream') {
+    if (queryScope === 'staff') {
+      if (cookies[STAFF_COOKIE_NAME]) return cookies[STAFF_COOKIE_NAME];
+      if (cookies[COOKIE_NAME]) return cookies[COOKIE_NAME];
+      return null;
+    }
+    if (cookies[COOKIE_NAME]) return cookies[COOKIE_NAME];
+    if (cookies[STAFF_COOKIE_NAME]) return cookies[STAFF_COOKIE_NAME];
+    return null;
   }
 
-  const cookies = parseCookies(req.headers?.cookie);
   const isStaffPath =
     reqPath.startsWith('/api/superadmin') ||
     reqPath.startsWith('/api/sales') ||
@@ -264,10 +360,17 @@ async function validateLiveActorState(auth) {
           : { exists: false, status: 'deleted', tokenVersion: -1 };
       } else if (auth.actorType === 'staff') {
         const doc = await SystemUser.findById(String(auth.sub))
-          .select('_id status tokenVersion')
+          .select('_id status tokenVersion department role fullName')
           .lean();
         live = doc
-          ? { exists: true, status: doc.status || 'active', tokenVersion: Number(doc.tokenVersion || 1) }
+          ? {
+              exists: true,
+              status: doc.status || 'active',
+              tokenVersion: Number(doc.tokenVersion || 1),
+              department: doc.department || '',
+              role: doc.role || '',
+              fullName: doc.fullName || '',
+            }
           : { exists: false, status: 'deleted', tokenVersion: -1 };
       } else {
         return null;
@@ -279,8 +382,8 @@ async function validateLiveActorState(auth) {
         }
       }
     } catch {
-      // Allow token if DB check fails transiently during startup
-      return auth;
+      // FAIL-CLOSED: never accept potentially revoked/suspended tokens if DB verification fails
+      return null;
     }
   }
 
@@ -288,10 +391,27 @@ async function validateLiveActorState(auth) {
     return null;
   }
   const tokenVer = Number(auth.tv ?? 1);
-  if (tokenVer < live.tokenVersion) {
+  if (!Number.isFinite(tokenVer) || tokenVer < live.tokenVersion) {
     return null;
   }
-  return auth;
+  if (auth.actorType === 'staff') {
+    const liveDeptKey = normalizeDepartmentKey(live.department || auth.department, live.role || auth.role);
+    if (!liveDeptKey || liveDeptKey === 'client') {
+      return null;
+    }
+    return {
+      ...auth,
+      actorId: String(auth.sub),
+      department: live.department || auth.department,
+      role: live.role || auth.role,
+      fullName: live.fullName || auth.fullName || auth.username || 'Staff',
+      departmentKey: liveDeptKey,
+    };
+  }
+  return {
+    ...auth,
+    actorId: String(auth.customerId || auth.sub),
+  };
 }
 
 export async function attachOptionalAuth(req, _res, next) {
@@ -323,19 +443,15 @@ export async function requireAuth(req, res, next) {
  */
 export function isSuperAdminAuth(auth) {
   if (!auth || auth.actorType !== 'staff') return false;
-  const dept = String(auth.department || '').trim().toLowerCase();
-  const role = String(auth.role || '').trim().toLowerCase();
-  return (
-    dept === 'super admin' ||
-    dept === 'superadmin' ||
-    role === 'super admin' ||
-    role === 'superadmin' ||
-    role.startsWith('super admin')
-  );
+  return normalizeDepartmentKey(auth.department, auth.role) === 'superadmin';
 }
 
 export function requireStaff(allowedDepartments = []) {
-  const normalizedAllowed = allowedDepartments.map((d) => d.toLowerCase());
+  const allowedKeys = new Set(
+    allowedDepartments
+      .map((d) => normalizeDepartmentKey(d, d))
+      .filter(Boolean)
+  );
   return async (req, res, next) => {
     if (!req.auth) {
       const raw = extractTokenFromRequest(req);
@@ -365,23 +481,27 @@ export function requireStaff(allowedDepartments = []) {
       });
     }
 
-    if (isSuperAdminAuth(req.auth) || normalizedAllowed.length === 0) {
+    const actorDeptKey = req.auth.departmentKey || normalizeDepartmentKey(req.auth.department, req.auth.role);
+    if (!actorDeptKey || actorDeptKey === 'client') {
+      return res.status(403).json({
+        ok: false,
+        code: 'FORBIDDEN_DEPARTMENT',
+        error: 'Access denied for your account role.',
+      });
+    }
+
+    if (actorDeptKey === 'superadmin' || allowedKeys.size === 0) {
       return next();
     }
 
-    const actorDept = String(req.auth.department || '').toLowerCase();
-    const actorRole = String(req.auth.role || '').toLowerCase();
-    const matches = normalizedAllowed.some(
-      (target) => actorDept.includes(target) || actorRole.includes(target)
-    );
-    if (!matches) {
+    if (!allowedKeys.has(actorDeptKey)) {
       SecurityEventLog.create({
         category: 'RBAC_DENIED',
         ipAddress: req.ip || '',
         path: req.originalUrl || req.path,
         method: req.method,
         actorId: req.auth.sub,
-        detail: `Staff (${actorDept}/${actorRole}) denied route requiring [${normalizedAllowed.join(', ')}]`,
+        detail: `Staff (${actorDeptKey}) denied route requiring [${Array.from(allowedKeys).join(', ')}]`,
       }).catch(() => {});
       return res.status(403).json({
         ok: false,
@@ -429,7 +549,13 @@ export const requireSuperAdmin = async (req, res, next) => {
  * Enforces strict tenant isolation: allows verified staff OR the exact owning customer.
  * Blocks horizontal IDOR (Customer A reading/modifying Customer B's workspace, leads, or wallet).
  */
-export function requireCustomerSelfOrStaff(extractTargetFn) {
+export function requireCustomerSelfOrStaff(
+  extractTargetFn,
+  allowedStaffDepartments = ['sales', 'marketing', 'support', 'super admin']
+) {
+  const allowedStaffKeys = new Set(
+    allowedStaffDepartments.map((d) => normalizeDepartmentKey(d, d)).filter(Boolean)
+  );
   return async (req, res, next) => {
     if (!req.auth) {
       const raw = extractTokenFromRequest(req);
@@ -444,7 +570,23 @@ export function requireCustomerSelfOrStaff(extractTargetFn) {
       });
     }
     if (req.auth.actorType === 'staff') {
-      return next();
+      const staffKey = req.auth.departmentKey || normalizeDepartmentKey(req.auth.department, req.auth.role);
+      if (staffKey === 'superadmin' || (staffKey && allowedStaffKeys.has(staffKey))) {
+        return next();
+      }
+      SecurityEventLog.create({
+        category: 'RBAC_DENIED',
+        ipAddress: req.ip || '',
+        path: req.originalUrl || req.path,
+        method: req.method,
+        actorId: req.auth.sub,
+        detail: `Staff (${staffKey || 'unknown'}) denied customer-scoped route (${req.originalUrl})`,
+      }).catch(() => {});
+      return res.status(403).json({
+        ok: false,
+        code: 'FORBIDDEN_DEPARTMENT',
+        error: 'Your department role is not authorized to access customer workspace data.',
+      });
     }
 
     const rawTarget = String(extractTargetFn(req) || '').trim();

@@ -9,6 +9,21 @@ import { cachedApiGet, invalidateApiCache } from './apiCache';
 export const CUSTOMER_TOKEN_KEY = 'admafia_customer_token';
 const ADMIN_TOKEN_KEY = 'admafia_admin_token';
 
+// Scrub any legacy persistent JWTs from localStorage on module load (HttpOnly cookies + sessionStorage only)
+if (typeof window !== 'undefined') {
+  try {
+    if (localStorage.getItem(CUSTOMER_TOKEN_KEY)) {
+      if (!sessionStorage.getItem(CUSTOMER_TOKEN_KEY)) {
+        sessionStorage.setItem(CUSTOMER_TOKEN_KEY, localStorage.getItem(CUSTOMER_TOKEN_KEY));
+      }
+      localStorage.removeItem(CUSTOMER_TOKEN_KEY);
+    }
+    if (localStorage.getItem(ADMIN_TOKEN_KEY)) {
+      localStorage.removeItem(ADMIN_TOKEN_KEY);
+    }
+  } catch {}
+}
+
 const isViteDevServer =
   typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
@@ -16,6 +31,22 @@ const isViteDevServer =
 
 const API_BASE =
   import.meta.env?.VITE_API_BASE_URL || (isViteDevServer ? 'http://localhost:5000/api' : '/api');
+
+export function hasActiveAuthSession() {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (adminAuthApi.getCurrentUser()) return true;
+    if (sessionStorage.getItem(CUSTOMER_TOKEN_KEY)) return true;
+    const rawCust = localStorage.getItem('growthline_active_user');
+    if (rawCust) {
+      const parsed = JSON.parse(rawCust);
+      if (parsed && (parsed.id || parsed.phone || parsed.username || parsed.companyName || parsed.name)) {
+        return true;
+      }
+    }
+  } catch {}
+  return false;
+}
 
 export function getActiveAuthToken() {
   if (typeof window === 'undefined') return '';
@@ -34,8 +65,8 @@ export function getActiveAuthToken() {
       h.startsWith('#marketing') ||
       h.startsWith('#graphics');
 
-    const adminTok = adminAuthApi.getToken() || localStorage.getItem(ADMIN_TOKEN_KEY) || '';
-    const custTok = localStorage.getItem(CUSTOMER_TOKEN_KEY) || '';
+    const adminTok = adminAuthApi.getToken() || '';
+    const custTok = sessionStorage.getItem(CUSTOMER_TOKEN_KEY) || '';
     if (isStaffSurface) {
       return adminTok || custTok;
     }
@@ -90,16 +121,32 @@ async function apiRequest(endpoint, options = {}) {
 export const crmApi = {
   getCustomerToken() {
     try {
-      return typeof window !== 'undefined' ? localStorage.getItem(CUSTOMER_TOKEN_KEY) || '' : '';
+      if (typeof window === 'undefined') return '';
+      return sessionStorage.getItem(CUSTOMER_TOKEN_KEY) || '';
     } catch (e) {
       return '';
     }
   },
 
+  hasActiveCustomerSession() {
+    if (typeof window === 'undefined') return false;
+    try {
+      if (sessionStorage.getItem(CUSTOMER_TOKEN_KEY)) return true;
+      const rawCust = localStorage.getItem('growthline_active_user');
+      if (rawCust) {
+        const parsed = JSON.parse(rawCust);
+        return Boolean(parsed && (parsed.id || parsed.phone || parsed.username || parsed.companyName || parsed.name));
+      }
+    } catch {}
+    return false;
+  },
+
   saveCustomerToken(token) {
     try {
       if (typeof window !== 'undefined' && token) {
-        localStorage.setItem(CUSTOMER_TOKEN_KEY, token);
+        // Keep token strictly in tab-scoped sessionStorage (HttpOnly cookie handles cross-tab persistence)
+        sessionStorage.setItem(CUSTOMER_TOKEN_KEY, token);
+        localStorage.removeItem(CUSTOMER_TOKEN_KEY);
       }
     } catch (e) {}
   },
@@ -115,6 +162,7 @@ export const crmApi = {
     } finally {
       invalidateApiCache();
       try {
+        sessionStorage.removeItem(CUSTOMER_TOKEN_KEY);
         localStorage.removeItem(CUSTOMER_TOKEN_KEY);
         localStorage.removeItem('growthline_active_user');
       } catch (e) {}

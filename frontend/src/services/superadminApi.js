@@ -183,13 +183,8 @@ export const superadminApi = {
       method: 'POST',
       body: JSON.stringify({ encrypt }),
     }),
-  getSnapshotDownloadUrl: (filename) => {
-    let token = '';
-    try {
-      token = typeof window !== 'undefined' ? localStorage.getItem('admafia_admin_token') || '' : '';
-    } catch (e) {}
-    return `${BASE_URL}/superadmin/database/snapshots/${encodeURIComponent(filename)}/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;
-  },
+  getSnapshotDownloadUrl: (filename) =>
+    `${BASE_URL}/superadmin/database/snapshots/${encodeURIComponent(filename)}/download`,
 
   // 10. High-Growth Analytics, Conversion Funnel & Churn Radar
   getGrowthAnalytics: () => request('/superadmin/growth-analytics'),
@@ -224,13 +219,7 @@ export const superadminApi = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  getPlaybookPdfUrl: () => {
-    let token = '';
-    try {
-      token = typeof window !== 'undefined' ? localStorage.getItem('admafia_admin_token') || '' : '';
-    } catch (e) {}
-    return `${BASE_URL}/superadmin/playbook-pdf${token ? `?token=${encodeURIComponent(token)}` : ''}`;
-  },
+  getPlaybookPdfUrl: () => `${BASE_URL}/superadmin/playbook-pdf`,
   // 12. Launch Offer Manager (Next 200 Users Free ₹300 Business Trial Pass)
   getLaunchOffer: (slug = 'LAUNCH200') => request(`/superadmin/launch-offer?slug=${encodeURIComponent(slug)}`),
   updateLaunchOffer: (data) =>

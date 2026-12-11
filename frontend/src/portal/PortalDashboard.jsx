@@ -224,8 +224,8 @@ export default function PortalDashboard({ onSignOut, onBackToWebsite, initialTab
   // Real-time synchronization with MongoDB Backend (paginated & tenant-isolated via /api/me/workspace)
   useEffect(() => {
     const identifier = customer?.id || customer?.phone || customer?.username;
-    if (identifier || crmApi.getCustomerToken()) {
-      (crmApi.getCustomerToken() ? crmApi.getMyWorkspace() : crmApi.getCustomerWorkspace(identifier))
+    if (identifier || crmApi.hasActiveCustomerSession()) {
+      (crmApi.hasActiveCustomerSession() ? crmApi.getMyWorkspace() : crmApi.getCustomerWorkspace(identifier))
         .then((res) => {
           if (res?.customer) {
             setCustomer((prev) => {

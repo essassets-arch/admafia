@@ -402,17 +402,34 @@ otpAuthRouter.post('/auth/verify-existing-phone', otpVerifyRouteLimiter, async (
  * SEC-06: Cryptographically verifies Meta `X-Hub-Signature-256` HMAC-SHA256 header!
  */
 otpAuthRouter.get('/webhooks/whatsapp', (req, res) => {
-  const mode = req.query['hub.mode'];
-  const token = req.query['hub.verify_token'];
-  const challenge = req.query['hub.challenge'];
-  const configured = String(process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '').trim();
-  const expected =
-    configured || (process.env.NODE_ENV === 'production' ? '' : 'admafia_wa_webhook_verify_2026');
+  const mode = String(req.query['hub.mode'] || '').trim();
+  const token = String(req.query['hub.verify_token'] || '').trim();
+  const challenge = String(req.query['hub.challenge'] || '').trim();
+  const expected = String(process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '').trim();
 
-  if (expected && mode === 'subscribe' && token === expected) {
-    return res.status(200).send(String(challenge || ''));
+  if (!expected || mode !== 'subscribe' || !token) {
+    return res.status(403).json({ ok: false, error: 'Invalid webhook verify token' });
   }
-  return res.status(403).json({ ok: false, error: 'Invalid webhook verify token' });
+
+  let tokenMatches = false;
+  try {
+    const a = Buffer.from(token, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    tokenMatches = a.length === b.length && timingSafeEqual(a, b);
+  } catch {
+    tokenMatches = false;
+  }
+
+  if (!tokenMatches) {
+    return res.status(403).json({ ok: false, error: 'Invalid webhook verify token' });
+  }
+
+  // Strictly validate challenge & return text/plain to prevent Reflected XSS
+  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(challenge)) {
+    return res.status(400).json({ ok: false, error: 'Invalid hub.challenge format' });
+  }
+
+  return res.status(200).type('text/plain; charset=utf-8').send(challenge);
 });
 
 function verifyMetaHubSignature(rawBody, signatureHeader, appSecret) {

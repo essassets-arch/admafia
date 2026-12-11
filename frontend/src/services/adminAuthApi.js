@@ -81,7 +81,7 @@ function userHasAccessToDept(user, targetDept) {
   }
 
   if (target === 'superadmin') {
-    return role === 'operations manager' || role === 'finance auditor';
+    return false;
   }
   if (target === 'marketing') {
     return dept === 'marketing' || role.includes('marketing') || role.includes('campaign');
@@ -133,6 +133,8 @@ function readSlot(storage, userKey, tokenKey) {
   }
 }
 
+const DEPT_SLOT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 function readDeptSlot(deptKey) {
   const ls = getSafeLocalStorage();
   if (!deptKey || !ls) return null;
@@ -140,11 +142,19 @@ function readDeptSlot(deptKey) {
     const raw = ls.getItem(`${DEPT_SLOT_PREFIX}${deptKey}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed?.user || !isTokenStructurallyValid(parsed.token)) {
+    if (!parsed?.user || typeof parsed.user !== 'object') {
       ls.removeItem(`${DEPT_SLOT_PREFIX}${deptKey}`);
       return null;
     }
-    return { user: parsed.user, token: parsed.token };
+    // Scrub any legacy persisted JWT out of localStorage immediately (HttpOnly cookie handles cross-tab auth)
+    if (parsed.token) {
+      ls.setItem(`${DEPT_SLOT_PREFIX}${deptKey}`, JSON.stringify({ user: parsed.user, savedAt: parsed.savedAt || Date.now() }));
+    }
+    if (parsed.savedAt && Date.now() - Number(parsed.savedAt) > DEPT_SLOT_TTL_MS) {
+      ls.removeItem(`${DEPT_SLOT_PREFIX}${deptKey}`);
+      return null;
+    }
+    return { user: parsed.user, token: '' };
   } catch {
     return null;
   }
@@ -162,14 +172,12 @@ function resolveSessionForDept(targetDept = '') {
     return tabSession;
   }
 
-  // 2. Department-specific localStorage slot (survives new tabs & reloads even if another dept logged in elsewhere)
+  // 2. Department-specific metadata slot (HttpOnly cookie authenticates requests across new tabs)
   if (effectiveDept) {
     const deptSession = readDeptSlot(effectiveDept);
     if (deptSession && userHasAccessToDept(deptSession.user, effectiveDept)) {
-      // Pin into this tab's sessionStorage so subsequent clicks stay 100% isolated
       try {
         ss?.setItem(TAB_USER_KEY, JSON.stringify(deptSession.user));
-        ss?.setItem(TAB_TOKEN_KEY, deptSession.token);
       } catch {}
       return deptSession;
     }
@@ -179,22 +187,29 @@ function resolveSessionForDept(targetDept = '') {
     if (superSession && userHasAccessToDept(superSession.user, effectiveDept)) {
       try {
         ss?.setItem(TAB_USER_KEY, JSON.stringify(superSession.user));
-        ss?.setItem(TAB_TOKEN_KEY, superSession.token);
       } catch {}
       return superSession;
     }
   }
 
-  // 4. Legacy global slot fallback
-  const globalSession = readSlot(ls, STORAGE_KEY, TOKEN_KEY);
-  if (globalSession && (!effectiveDept || userHasAccessToDept(globalSession.user, effectiveDept))) {
-    return globalSession;
+  // 4. Legacy global user metadata slot (purge any legacy persisted raw JWT from localStorage)
+  if (ls) {
+    try {
+      const legacyTok = ls.getItem(TOKEN_KEY);
+      if (legacyTok) ls.removeItem(TOKEN_KEY);
+      const rawUser = ls.getItem(STORAGE_KEY);
+      if (rawUser) {
+        const user = JSON.parse(rawUser);
+        if (user && typeof user === 'object' && (!effectiveDept || userHasAccessToDept(user, effectiveDept))) {
+          return { user, token: '' };
+        }
+      }
+    } catch {}
   }
 
   // If no specific dept requested, return tab or any valid department slot
   if (!effectiveDept) {
     if (tabSession) return tabSession;
-    if (globalSession) return globalSession;
     for (const key of ['superadmin', 'sales', 'marketing', 'graphics']) {
       const s = readDeptSlot(key);
       if (s) return s;
@@ -262,16 +277,19 @@ export const adminAuthApi = {
   saveSession(user, token) {
     try {
       if (typeof window === 'undefined') return;
-      if (token) {
+      if (user) {
         sessionStorage.setItem(TAB_USER_KEY, JSON.stringify(user));
-        sessionStorage.setItem(TAB_TOKEN_KEY, token);
+        if (token) {
+          sessionStorage.setItem(TAB_TOKEN_KEY, token);
+        }
 
+        // Persist ONLY non-secret user display metadata in localStorage (NEVER store 7-day JWTs in localStorage!)
         const deptKey = normalizeDeptKey(user?.department || user?.role);
         if (deptKey) {
-          localStorage.setItem(`${DEPT_SLOT_PREFIX}${deptKey}`, JSON.stringify({ user, token }));
+          localStorage.setItem(`${DEPT_SLOT_PREFIX}${deptKey}`, JSON.stringify({ user, savedAt: Date.now() }));
         }
         localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
-        localStorage.setItem(TOKEN_KEY, token);
+        localStorage.removeItem(TOKEN_KEY);
       }
       window.dispatchEvent(new Event('admafia_admin_session_changed'));
     } catch (e) {
@@ -304,9 +322,9 @@ export const adminAuthApi = {
 
     if (
       dept === 'super admin' ||
-      role.includes('super admin') ||
-      role === 'operations manager' ||
-      role === 'finance auditor'
+      dept === 'superadmin' ||
+      role === 'super admin' ||
+      role === 'superadmin'
     ) {
       return { path: '/superadmin', view: 'superadmin-portal', label: 'Super Admin HQ' };
     }
@@ -319,7 +337,7 @@ export const adminAuthApi = {
     if (dept === 'graphics' || role.includes('graphic') || role.includes('designer')) {
       return { path: '/graphics', view: 'graphics-portal', label: 'Graphics Studio' };
     }
-    return { path: '/superadmin', view: 'superadmin-portal', label: 'Admin Workspace' };
+    return { path: '/sales', view: 'sales-portal', label: 'Staff Workspace' };
   },
 
   /**

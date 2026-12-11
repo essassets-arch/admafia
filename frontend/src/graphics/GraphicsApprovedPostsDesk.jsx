@@ -10,6 +10,7 @@ import {
 import Swal from 'sweetalert2';
 import graphicsApi from '../services/graphicsApi';
 import { SmartTable } from '../components/SmartTabulator';
+import { sanitizeMediaHref } from '../utils/urlSecurity';
 
 export default function GraphicsApprovedPostsDesk({ onNavigateToDesk }) {
   const [approvedPosts, setApprovedPosts] = useState([]);
@@ -264,16 +265,18 @@ export default function GraphicsApprovedPostsDesk({ onNavigateToDesk }) {
                     Verified by {previewPost.reviewerName} ({previewPost.reviewerRole})
                   </div>
                 </div>
-                <a
-                  href={previewPost.mediaUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="graphics-btn-secondary"
-                  style={{ fontSize: '0.78rem' }}
-                >
-                  <ExternalLink size={12} />
-                  <span>Open Full-Res Asset</span>
-                </a>
+                {sanitizeMediaHref(previewPost.mediaUrl) ? (
+                  <a
+                    href={sanitizeMediaHref(previewPost.mediaUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="graphics-btn-secondary"
+                    style={{ fontSize: '0.78rem' }}
+                  >
+                    <ExternalLink size={12} />
+                    <span>Open Full-Res Asset</span>
+                  </a>
+                ) : null}
               </div>
             </div>
           </div>

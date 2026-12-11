@@ -110,55 +110,102 @@ export function isCloudflareIp(ip) {
   return CLOUDFLARE_IPV6_PREFIXES.some((p) => lower.startsWith(p));
 }
 
-function normalizeIp(value) { return String(value || '').trim().replace(/^::ffff:/, ''); }
+export function normalizeIp(value) { return String(value || '').trim().replace(/^::ffff:/, ''); }
+
+export function isValidIp(value) {
+  const ip = normalizeIp(value);
+  return ip.length > 0 && ip.length < 46 && !/[\s,]/.test(ip) && /^[0-9a-f:.]+$/i.test(ip);
+}
 
 function isValidPublicIp(value) {
   const ip = normalizeIp(value);
-  return ip.length < 46 && !/[\s,]/.test(ip) && !isPrivateOrLocalIp(ip) && /^[0-9a-f:.]+$/i.test(ip);
+  return isValidIp(ip) && !isPrivateOrLocalIp(ip);
 }
 
-function isTrustedProxy(ip) {
+/**
+ * Returns true ONLY when the direct TCP socket peer is an actual trusted reverse proxy
+ * (loopback/Docker private subnet, explicit TRUSTED_PROXY_IPS, or verified Cloudflare CIDR).
+ * NEVER trusts arbitrary public internet peers even if TRUST_PROXY_HEADERS=true.
+ */
+export function isTrustedProxy(ip) {
+  const trustHeaders = String(process.env.TRUST_PROXY_HEADERS || 'true').toLowerCase() !== 'false';
+  if (!trustHeaders) return false;
   const clean = normalizeIp(ip);
+  if (!isValidIp(clean)) return false;
   if (isPrivateOrLocalIp(clean)) return true;
   const configured = String(process.env.TRUSTED_PROXY_IPS || '').split(',').map((v) => v.trim()).filter(Boolean);
   if (configured.includes(clean)) return true;
   if (isCloudflareIp(clean)) return true;
-  return process.env.TRUST_PROXY_HEADERS === 'true';
+  return false;
+}
+
+/**
+ * Resolves the closest verified public hop right before our trusted internal proxy chain.
+ * Walks X-Forwarded-For from right-to-left (appended by trusted proxies) so client-prepended
+ * leftmost spoofed IPs are ignored.
+ */
+function resolveUpstreamPublicHop(req, peer) {
+  const xffParts = String(req?.headers?.['x-forwarded-for'] || '')
+    .split(',')
+    .map((v) => normalizeIp(v))
+    .filter(isValidIp);
+
+  // Walk right-to-left skipping internal private proxies to find the true edge hop
+  for (let i = xffParts.length - 1; i >= 0; i -= 1) {
+    const hop = xffParts[i];
+    if (!isPrivateOrLocalIp(hop)) {
+      return { hop, hopIndex: i, xffParts };
+    }
+  }
+
+  const xRealIp = normalizeIp(req?.headers?.['x-real-ip']);
+  if (isValidPublicIp(xRealIp)) {
+    return { hop: xRealIp, hopIndex: -1, xffParts };
+  }
+
+  return { hop: peer, hopIndex: -1, xffParts };
 }
 
 /**
  * Extract public client IP address from request headers & socket.
- * Strict security: Only trusts CF-Connecting-IP if upstream public hop is verified Cloudflare.
+ * Strict security:
+ *  - Ignores all proxy headers unless TCP socket peer is a trusted proxy or Cloudflare CIDR.
+ *  - Only trusts CF-Connecting-IP / True-Client-IP when the verified upstream hop is a Cloudflare CIDR.
+ *  - Reads rightmost untrusted X-Forwarded-For entry (never client-controlled leftmost entry).
  */
 export function extractClientIp(req) {
   if (!req) return '127.0.0.1';
   const socketIp = req.socket?.remoteAddress || req.connection?.remoteAddress;
   const peer = normalizeIp(socketIp);
 
-  if (isTrustedProxy(peer)) {
-    const xRealIp = normalizeIp(req.headers['x-real-ip']);
-    const forwarded = String(req.headers['x-forwarded-for'] || '')
-      .split(',')
-      .map((v) => normalizeIp(v))
-      .filter(isValidPublicIp);
-
-    const lastPublicHop = isValidPublicIp(xRealIp)
-      ? xRealIp
-      : (forwarded.length > 0 ? forwarded[forwarded.length - 1] : peer);
-
-    if (isCloudflareIp(lastPublicHop)) {
-      const cfIp = normalizeIp(req.headers['cf-connecting-ip'] || req.headers['true-client-ip']);
-      if (isValidPublicIp(cfIp)) return cfIp;
-      if (forwarded.length >= 2) return forwarded[forwarded.length - 2];
-    }
-
-    if (isValidPublicIp(xRealIp)) return xRealIp;
-    if (forwarded.length > 0) return forwarded[forwarded.length - 1];
-  }
-
+  // Direct connection from Cloudflare edge
   if (isCloudflareIp(peer)) {
     const cfIp = normalizeIp(req.headers['cf-connecting-ip'] || req.headers['true-client-ip']);
     if (isValidPublicIp(cfIp)) return cfIp;
+    return peer;
+  }
+
+  // Connection via trusted local/Docker/VPS reverse proxy (Nginx)
+  if (isTrustedProxy(peer)) {
+    const { hop, hopIndex, xffParts } = resolveUpstreamPublicHop(req, peer);
+
+    // If the edge hop hitting our reverse proxy is a verified Cloudflare IP, honor CF-Connecting-IP
+    if (isCloudflareIp(hop)) {
+      const cfIp = normalizeIp(req.headers['cf-connecting-ip'] || req.headers['true-client-ip']);
+      if (isValidPublicIp(cfIp)) return cfIp;
+      // Fallback: immediate client hop before Cloudflare in XFF chain
+      if (hopIndex > 0 && isValidPublicIp(xffParts[hopIndex - 1])) {
+        return xffParts[hopIndex - 1];
+      }
+      return hop;
+    }
+
+    if (isValidPublicIp(hop)) return hop;
+
+    // Local/dev proxy fallback (e.g. Vite proxy or local Nginx)
+    const xRealIp = normalizeIp(req.headers['x-real-ip']);
+    if (isValidIp(xRealIp)) return xRealIp;
+    if (xffParts.length > 0) return xffParts[xffParts.length - 1];
   }
 
   return peer || '127.0.0.1';
@@ -167,17 +214,14 @@ export function extractClientIp(req) {
 function getTrustedCloudflareCountry(req) {
   const socketIp = req?.socket?.remoteAddress || req?.connection?.remoteAddress;
   const peer = normalizeIp(socketIp);
-  const xRealIp = normalizeIp(req?.headers?.['x-real-ip']);
-  const forwarded = String(req?.headers?.['x-forwarded-for'] || '')
-    .split(',')
-    .map((v) => normalizeIp(v))
-    .filter(isValidPublicIp);
-  const lastPublicHop = isValidPublicIp(xRealIp)
-    ? xRealIp
-    : (forwarded.length > 0 ? forwarded[forwarded.length - 1] : peer);
-  const upstreamPeer = isTrustedProxy(peer) ? lastPublicHop : peer;
+  let upstreamPeer = peer;
 
-  // STRICT: Only trust CF-IPCountry if the upstream public hop is verified from Cloudflare
+  if (isTrustedProxy(peer) && !isCloudflareIp(peer)) {
+    const { hop } = resolveUpstreamPublicHop(req, peer);
+    upstreamPeer = hop;
+  }
+
+  // STRICT: Only trust CF-IPCountry if the verified upstream edge hop is from Cloudflare
   if (!isCloudflareIp(upstreamPeer)) return null;
 
   const value = String(req?.headers?.['cf-ipcountry'] || '').toUpperCase();

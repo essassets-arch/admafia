@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Bell, CheckCheck, ExternalLink, BellRing, X } from 'lucide-react';
-import crmApi, { getActiveAuthToken } from '../services/crmApi';
+import crmApi, { getActiveAuthToken, hasActiveAuthSession } from '../services/crmApi';
 import { subscribeToRealtimeNotifications, enableBrowserPushNotifications } from '../services/firebaseClient';
 import { useAdminTheme } from '../utils/adminTheme';
+import { sanitizeInternalRoute } from '../utils/urlSecurity';
 
 /**
  * Universal Real-Time Notification Bell
@@ -23,7 +24,7 @@ export default function NotificationBell({ variant = 'light', adminThemeAware = 
   const isItemRead = (item) => Boolean(item?.isRead || item?.read);
 
   const loadNotifications = async () => {
-    if (!getActiveAuthToken()) return;
+    if (!hasActiveAuthSession() && !getActiveAuthToken()) return;
     try {
       const res = await crmApi.getNotifications(25);
       if (Array.isArray(res?.notifications)) {
@@ -91,10 +92,11 @@ export default function NotificationBell({ variant = 'light', adminThemeAware = 
     }
     setOpen(false);
     if (item.deepLink) {
+      const safeLink = sanitizeInternalRoute(item.deepLink, '/portal');
       if (onNavigateLink) {
-        onNavigateLink(item.deepLink);
+        onNavigateLink(safeLink);
       } else {
-        window.location.href = item.deepLink;
+        window.location.href = safeLink;
       }
     }
   };

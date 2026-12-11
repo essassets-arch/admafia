@@ -13,6 +13,8 @@
  */
 
 import express from 'express';
+import { randomBytes } from 'crypto';
+import { sanitizeMediaUrl, sanitizePublicErrorMessage } from '../utils/urlSecurity.js';
 import {
   Customer,
   SystemUser,
@@ -51,7 +53,7 @@ import {
 } from '../repositories/salesLedgerRepo.js';
 import { hashPassword } from '../utils/passwordCrypto.js';
 import { sanitizeCsvCell, getClientIp } from '../middleware/securityMiddleware.js';
-import { invalidateAuthTokenCache } from '../middleware/authMiddleware.js';
+import { invalidateAuthTokenCache, normalizeDepartmentKey } from '../middleware/authMiddleware.js';
 
 export const superadminRouter = express.Router();
 
@@ -1475,8 +1477,7 @@ superadminRouter.get('/refunds/reconciliation/export', async (req, res) => {
 
     const escapeCsv = (str) => {
       if (str === null || str === undefined) return '""';
-      const s = String(str).replace(/"/g, '""');
-      return `"${s}"`;
+      return `"${sanitizeCsvCell(str)}"`;
     };
     const money = (n) => (n === null || n === undefined ? null : num(n).toFixed(2));
 
@@ -1593,6 +1594,14 @@ superadminRouter.post('/topups', async (req, res) => {
 
     const topupId = genId('topup');
     const now = new Date();
+    const verifiedAdminId = String(req.auth?.sub || 'superadmin');
+    const verifiedAdminName = String(req.auth?.fullName || req.auth?.username || 'Super Admin');
+
+    const proofCheck = sanitizeMediaUrl(paymentEvidenceUrl, { allowEmpty: true });
+    if (!proofCheck.valid) {
+      return res.status(400).json({ ok: false, error: proofCheck.error });
+    }
+    const safeProofUrl = proofCheck.url;
 
     try {
       await TopupRequest.create({
@@ -1602,8 +1611,8 @@ superadminRouter.post('/topups', async (req, res) => {
         amount: topupAmount,
         paymentMethod,
         referenceUtr: cleanUtr,
-        evidenceUrl: paymentEvidenceUrl.trim(),
-        proofUrl: paymentEvidenceUrl.trim(),
+        evidenceUrl: safeProofUrl,
+        proofUrl: safeProofUrl,
         notes: notes.trim(),
         status: 'Pending',
         createdAt: now,
@@ -1615,8 +1624,8 @@ superadminRouter.post('/topups', async (req, res) => {
     }
 
     await logSuperAdminAudit({
-      actorId: adminId,
-      actorName: adminName,
+      actorId: verifiedAdminId,
+      actorName: verifiedAdminName,
       actionType: 'TOPUP_SUBMITTED',
       targetType: 'topup',
       targetId: topupId,
@@ -2428,7 +2437,13 @@ superadminRouter.post('/businesses', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'A valid 10-digit mobile number is required.' });
     }
 
-    const finalPassword = password && password.trim() ? password.trim() : `AdMafia@${cleanPhone.slice(-4)}`;
+    const verifiedAdminId = String(req.auth?.sub || 'superadmin');
+    const verifiedAdminName = String(req.auth?.fullName || req.auth?.username || 'Super Admin');
+    const generatedTempPwd = `Adm!${randomBytes(6).toString('base64url')}9A`;
+    const finalPassword = password && password.trim() ? password.trim() : generatedTempPwd;
+    if (finalPassword.length < 8) {
+      return res.status(400).json({ ok: false, error: 'Password must be at least 8 characters long.' });
+    }
     const finalUsername = username && username.trim() ? username.trim().toLowerCase().replace(/\s+/g, '') : `biz_${cleanPhone}`;
 
     const duplicateMessage = `A business with mobile ${cleanPhone} or username "${finalUsername}" is already registered.`;
@@ -2536,8 +2551,8 @@ superadminRouter.post('/businesses', async (req, res) => {
     }
 
     await logSuperAdminAudit({
-      actorId: adminId,
-      actorName: adminName,
+      actorId: verifiedAdminId,
+      actorName: verifiedAdminName,
       actionType: 'BUSINESS_CREATED',
       targetType: 'business',
       targetId: custId,
@@ -2588,17 +2603,35 @@ superadminRouter.post('/users', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Username is required.' });
     }
 
+    const verifiedAdminId = String(req.auth?.sub || 'superadmin');
+    const verifiedAdminName = String(req.auth?.fullName || req.auth?.username || 'Super Admin');
     const cleanEmail = email.trim().toLowerCase();
     const cleanUsername = username.trim().toLowerCase();
     const cleanPhone = phone ? String(phone).replace(/\D/g, '').slice(-10) : '';
-    const finalPassword = password && password.trim() ? password.trim() : 'User@2026!';
-    const userDept = req.body.department || (
-      role.includes('Marketing') ? 'Marketing' :
-      (role.includes('Graphic') || role.includes('Creative')) ? 'Graphics' :
-      (role.includes('Sales') || role.includes('Telecaller')) ? 'Sales' :
-      (role.includes('Client') || role.includes('Staff')) ? 'Customer Portal' :
-      'Super Admin'
-    );
+    const generatedTempPwd = `Usr!${randomBytes(6).toString('base64url')}9A`;
+    const finalPassword = password && password.trim() ? password.trim() : generatedTempPwd;
+    if (finalPassword.length < 8) {
+      return res.status(400).json({ ok: false, error: 'Password must be at least 8 characters long.' });
+    }
+
+    // Fail-closed canonical department mapping: NEVER default unknown roles (like 'Support Agent') to Super Admin!
+    const canonicalDeptKey = normalizeDepartmentKey(req.body?.department || '', role);
+    const DEPT_DISPLAY = {
+      superadmin: 'Super Admin',
+      marketing: 'Marketing',
+      graphics: 'Graphics',
+      sales: 'Sales',
+      support: 'Support',
+      finance: 'Finance',
+      client: 'Customer Portal',
+    };
+    if (!canonicalDeptKey || !DEPT_DISPLAY[canonicalDeptKey]) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Invalid or unsupported user role/department. Allowed departments: Super Admin, Marketing, Graphics, Sales, Support, Finance, Customer Portal.',
+      });
+    }
+    const userDept = DEPT_DISPLAY[canonicalDeptKey];
 
     const duplicateMessage = 'A user with this email or username already exists.';
 
@@ -2627,7 +2660,7 @@ superadminRouter.post('/users', async (req, res) => {
         department: userDept,
         permissions: Array.isArray(permissions) ? permissions : ['all'],
         status,
-        createdBy: adminName,
+        createdBy: verifiedAdminName,
         createdAt: now,
         updatedAt: now,
       });
@@ -2637,12 +2670,12 @@ superadminRouter.post('/users', async (req, res) => {
     }
 
     await logSuperAdminAudit({
-      actorId: adminId,
-      actorName: adminName,
+      actorId: verifiedAdminId,
+      actorName: verifiedAdminName,
       actionType: 'USER_CREATED',
       targetType: 'user',
       targetId: userId,
-      details: { fullName: fullName.trim(), email: cleanEmail, username: cleanUsername, role, customerId },
+      details: { fullName: fullName.trim(), email: cleanEmail, username: cleanUsername, role, department: userDept, customerId },
     });
 
     res.status(201).json({
@@ -2667,9 +2700,10 @@ superadminRouter.post('/users', async (req, res) => {
 superadminRouter.post('/accounts/:id/reset-password', async (req, res) => {
   try {
     const { id } = req.params;
-    const { newPassword, adminName = 'Super Admin' } = req.body || {};
-    if (!newPassword || !newPassword.trim()) {
-      return res.status(400).json({ ok: false, error: 'New password is required.' });
+    const { newPassword } = req.body || {};
+    const cleanPwd = String(newPassword || '').trim();
+    if (!cleanPwd || cleanPwd.length < 8) {
+      return res.status(400).json({ ok: false, error: 'New password must be at least 8 characters long.' });
     }
 
     const check = await Customer.findById(id).select('companyName username phone email').lean();
@@ -2677,16 +2711,20 @@ superadminRouter.post('/accounts/:id/reset-password', async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Customer business not found.' });
     }
 
-    const hashedResetCustPwd = await hashPassword(newPassword.trim());
-    await Customer.updateOne({ _id: id }, { $set: { passwordHash: hashedResetCustPwd, updatedAt: new Date() } });
+    const hashedResetCustPwd = await hashPassword(cleanPwd);
+    await Customer.updateOne(
+      { _id: id },
+      { $set: { passwordHash: hashedResetCustPwd, hasPassword: true, updatedAt: new Date() }, $inc: { tokenVersion: 1 } }
+    );
+    invalidateAuthTokenCache('customer', id);
 
     await logSuperAdminAudit({
-      actorId: 'superadmin',
-      actorName: adminName,
+      actorId: String(req.auth?.sub || 'superadmin'),
+      actorName: String(req.auth?.fullName || req.auth?.username || 'Super Admin'),
       actionType: 'ACCOUNT_PASSWORD_RESET',
       targetType: 'business',
       targetId: id,
-      details: { companyName: check.companyName },
+      details: { companyName: check.companyName, sessionsRevoked: true },
     });
 
     res.json({
@@ -2694,11 +2732,11 @@ superadminRouter.post('/accounts/:id/reset-password', async (req, res) => {
       customerId: id,
       username: check.username,
       companyName: check.companyName,
-      message: 'Password reset successfully for customer business.',
+      message: 'Password reset successfully and active customer sessions revoked.',
     });
   } catch (err) {
     console.error('[POST /api/superadmin/accounts/:id/reset-password]', err);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: sanitizePublicErrorMessage(err) });
   }
 });
 
@@ -2706,9 +2744,10 @@ superadminRouter.post('/accounts/:id/reset-password', async (req, res) => {
 superadminRouter.post('/users/:id/reset-password', async (req, res) => {
   try {
     const { id } = req.params;
-    const { newPassword, adminName = 'Super Admin' } = req.body || {};
-    if (!newPassword || !newPassword.trim()) {
-      return res.status(400).json({ ok: false, error: 'New password is required.' });
+    const { newPassword } = req.body || {};
+    const cleanPwd = String(newPassword || '').trim();
+    if (!cleanPwd || cleanPwd.length < 8) {
+      return res.status(400).json({ ok: false, error: 'New password must be at least 8 characters long.' });
     }
 
     const check = await SystemUser.findById(id).select('fullName username email').lean();
@@ -2716,27 +2755,31 @@ superadminRouter.post('/users/:id/reset-password', async (req, res) => {
       return res.status(404).json({ ok: false, error: 'User not found.' });
     }
 
-    const hashedResetUserPwd = await hashPassword(newPassword.trim());
-    await SystemUser.updateOne({ _id: id }, { $set: { passwordHash: hashedResetUserPwd, updatedAt: new Date() } });
+    const hashedResetUserPwd = await hashPassword(cleanPwd);
+    await SystemUser.updateOne(
+      { _id: id },
+      { $set: { passwordHash: hashedResetUserPwd, updatedAt: new Date() }, $inc: { tokenVersion: 1 } }
+    );
+    invalidateAuthTokenCache('staff', id);
 
     await logSuperAdminAudit({
-      actorId: 'superadmin',
-      actorName: adminName,
+      actorId: String(req.auth?.sub || 'superadmin'),
+      actorName: String(req.auth?.fullName || req.auth?.username || 'Super Admin'),
       actionType: 'USER_PASSWORD_RESET',
       targetType: 'user',
       targetId: id,
-      details: { username: check.username, fullName: check.fullName },
+      details: { username: check.username, fullName: check.fullName, sessionsRevoked: true },
     });
 
     res.json({
       ok: true,
       userId: id,
       username: check.username,
-      message: 'Password reset successfully for user.',
+      message: 'Password reset successfully and active sessions revoked.',
     });
   } catch (err) {
     console.error('[POST /api/superadmin/users/:id/reset-password]', err);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: sanitizePublicErrorMessage(err) });
   }
 });
 

@@ -22,6 +22,14 @@ const WalletSchema = new mongoose.Schema({
   schedulePreset: { type: String, default: 'custom' },
   lastDeductedAt: { type: Date, default: null },
   bookedDates: [{ type: String }],
+  // Immutable per-date booking ledger (additive, zero data loss for existing bookedDates)
+  bookedSlots: [{
+    dateIso: { type: String, required: true },
+    totalPaid: { type: Number, required: true, min: 0 },
+    cashPaid: { type: Number, required: true, min: 0 },
+    promoPaid: { type: Number, required: true, min: 0 },
+    bookedAt: { type: Date, default: Date.now },
+  }],
   marketingCode: { type: String, default: null },
   // Strictly internal staff-only preset ratio (default 50% of dailyAdSpend — NEVER exposed to client!)
   defaultSpendRatioPct: { type: Number, default: 50, min: 0, max: 200 },

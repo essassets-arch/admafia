@@ -314,6 +314,13 @@ superadminOpsRouter.post('/database/snapshot', async (req, res) => {
   try {
     const encryptRequested = req.body?.encrypt !== false;
     const passphrase = (process.env.BACKUP_PASSPHRASE || '').trim();
+    if (encryptRequested && !passphrase) {
+      return res.status(400).json({
+        ok: false,
+        code: 'BACKUP_PASSPHRASE_MISSING',
+        error: 'Encrypted snapshot requested, but BACKUP_PASSPHRASE is not configured on the server. Refusing to write an unencrypted database dump.',
+      });
+    }
     const shouldEncrypt = Boolean(encryptRequested && passphrase);
 
     const backupDir = resolveBackupDir();
@@ -358,20 +365,22 @@ superadminOpsRouter.post('/database/snapshot', async (req, res) => {
     let finalFilename = baseFilename;
 
     if (shouldEncrypt) {
+      // Authenticated AEAD encryption (AES-256-GCM) with scrypt key derivation
       const salt = randomBytes(16);
-      const iv = randomBytes(16);
+      const iv = randomBytes(12);
       const key = scryptSync(passphrase, salt, 32);
-      const cipher = createCipheriv('aes-256-cbc', key, iv);
+      const cipher = createCipheriv('aes-256-gcm', key, iv);
       const encryptedBody = Buffer.concat([cipher.update(rawGzippedBuffer), cipher.final()]);
-      // Header: "ADMAFIA_ENC_V1" (14 bytes) + salt (16B) + iv (16B) + ciphertext
-      finalBuffer = Buffer.concat([Buffer.from('ADMAFIA_ENC_V1', 'ascii'), salt, iv, encryptedBody]);
+      const authTag = cipher.getAuthTag();
+      // Header: "ADMAFIA_GCM_V2" (14 bytes) + salt (16B) + iv (12B) + authTag (16B) + ciphertext
+      finalBuffer = Buffer.concat([Buffer.from('ADMAFIA_GCM_V2', 'ascii'), salt, iv, authTag, encryptedBody]);
       finalFilename = `${baseFilename}.enc`;
     }
 
     const finalPath = path.join(backupDir, finalFilename);
-    await fs.promises.writeFile(finalPath, finalBuffer);
+    await fs.promises.writeFile(finalPath, finalBuffer, { mode: 0o600 });
     const sha256 = createHash('sha256').update(finalBuffer).digest('hex');
-    await fs.promises.writeFile(`${finalPath}.sha256`, `${sha256}  ${finalFilename}\n`, 'utf8');
+    await fs.promises.writeFile(`${finalPath}.sha256`, `${sha256}  ${finalFilename}\n`, { encoding: 'utf8', mode: 0o600 });
 
     await logSuperAdminAudit({
       actorId: req.auth?.sub || 'superadmin',
@@ -403,15 +412,21 @@ superadminOpsRouter.post('/database/snapshot', async (req, res) => {
 /**
  * GET /api/superadmin/database/snapshots/:filename/download
  */
+const ALLOWED_SNAPSHOT_FILENAME_RE = /^admafia_snapshot_[A-Za-z0-9._-]+\.(archive|json)\.gz(\.enc)?$/;
+
 superadminOpsRouter.get('/database/snapshots/:filename/download', (req, res) => {
-  const safeName = path.basename(String(req.params.filename || ''));
-  const backupDir = resolveBackupDir();
-  const fullPath = path.join(backupDir, safeName);
-  if (!safeName || !fs.existsSync(fullPath)) {
+  const safeName = path.basename(String(req.params.filename || '').trim());
+  if (!safeName || !ALLOWED_SNAPSHOT_FILENAME_RE.test(safeName)) {
+    return res.status(400).json({ ok: false, error: 'Invalid snapshot filename.' });
+  }
+  const backupDir = path.resolve(resolveBackupDir());
+  const fullPath = path.resolve(backupDir, safeName);
+  if (!fullPath.startsWith(backupDir + path.sep) || !fs.existsSync(fullPath)) {
     return res.status(404).json({ ok: false, error: 'Snapshot file not found.' });
   }
   res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
   res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   return fs.createReadStream(fullPath).pipe(res);
 });
 

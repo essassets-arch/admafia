@@ -371,9 +371,16 @@ export async function archiveFailedTransactions({ filter = null, txSnapshot = nu
   }
 }
 
-/** Delete wallet transactions matching a Mongo filter; returns the deleted count (legacy `rowCount`). */
+/** Delete ONLY failed/declined/dismissed wallet transactions; never allows purging settled/verified ledger records. */
 export async function deleteWalletTransactions(filter) {
-  const r = await WalletTransaction.deleteMany(filter);
+  const safeFilter = {
+    $and: [
+      SALES_FAILED_TX_FILTER,
+      { status: { $not: /verified|settled|paid|completed/i } },
+      filter || {},
+    ],
+  };
+  const r = await WalletTransaction.deleteMany(safeFilter);
   return r.deletedCount || 0;
 }
 

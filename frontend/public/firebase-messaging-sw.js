@@ -1,10 +1,24 @@
 /* eslint-disable no-restricted-globals */
 /**
- * Ad Mafia Marketing — Firebase Cloud Messaging (FCM) & Web Push Service Worker (v2)
+ * Ad Mafia Marketing — Firebase Cloud Messaging (FCM) & Web Push Service Worker (v3)
  * Handles 100% of Google FCM HTTP v1 Web Push frames directly so OS notifications
- * ALWAYS display in Windows / macOS / Android Notification Center (even when a tab
- * of admafia.marketing is open in the foreground) AND broadcasts to active tabs.
+ * ALWAYS display in Windows / macOS / Android Notification Center AND broadcasts to active tabs.
+ * Security: Strictly validates every deepLink to same-origin single-slash relative paths.
  */
+
+function sanitizeSwDeepLink(rawUrl, fallback = '/portal') {
+  const str = String(rawUrl || '').trim();
+  if (!str || str.length > 512 || /[\u0000-\u001F\u007F\\]/.test(str)) {
+    return fallback;
+  }
+  if (!/^\/(?!\/)/.test(str)) {
+    return fallback;
+  }
+  if (/^\s*(javascript|data|vbscript):/i.test(str)) {
+    return fallback;
+  }
+  return str;
+}
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -33,7 +47,7 @@ self.addEventListener('push', (event) => {
 
   const title = notif.title || data.title || payload.title || 'Ad Mafia Notification';
   const body = notif.body || data.body || payload.body || 'You have a new real-time update.';
-  const deepLink = data.deepLink || payload.deepLink || notif.click_action || '/portal';
+  const deepLink = sanitizeSwDeepLink(data.deepLink || payload.deepLink || notif.click_action, '/portal');
   const notificationId = data.notificationId || notif.tag || payload.tag || `admafia-${Date.now()}`;
 
   const notifRecord = {
@@ -50,8 +64,8 @@ self.addEventListener('push', (event) => {
     Promise.all([
       self.registration.showNotification(title, {
         body,
-        icon: notif.icon || '/AdMafia-Logo.png',
-        badge: notif.badge || '/AdMafia-Logo.png',
+        icon: '/AdMafia-Logo.png',
+        badge: '/AdMafia-Logo.png',
         tag: String(notificationId),
         renotify: true,
         data: { deepLink, notificationId: String(notificationId) },
@@ -77,7 +91,7 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = event.notification?.data?.deepLink || '/portal';
+  const targetUrl = sanitizeSwDeepLink(event.notification?.data?.deepLink, '/portal');
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {

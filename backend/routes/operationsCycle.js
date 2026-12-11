@@ -20,8 +20,10 @@ import {
   requireStaff,
   requireSuperAdmin,
   requireCustomerSelfOrStaff,
+  normalizeDepartmentKey,
 } from '../middleware/authMiddleware.js';
 import { createRateLimiter } from '../middleware/securityMiddleware.js';
+import { resolveSafePublicBaseUrl, sanitizePublicErrorMessage } from '../utils/urlSecurity.js';
 import { getActivePromoBalance } from '../services/promoService.js';
 import { withMongoTransaction, genId } from '../repositories/tx.js';
 import { releaseSpecificHeldLeads } from '../repositories/leadsAndOpsRepo.js';
@@ -1636,13 +1638,19 @@ operationsCycleRouter.post(
         });
       }
 
-      const cleanPhone = String(phone || customerId || '').replace(/\D/g, '').slice(-10);
-      const cust = await Customer.findOne({
-        $or: [
-          ...(customerId ? [{ _id: String(customerId).trim() }] : []),
-          ...(cleanPhone ? [{ phone: cleanPhone }] : []),
-        ],
-      }).lean();
+      // Multi-tenant isolation: customers can ONLY unbook slots on their own authenticated account
+      let cust = null;
+      if (req.auth?.actorType === 'customer') {
+        cust = await Customer.findById(req.auth.actorId).lean();
+      } else {
+        const cleanPhone = String(phone || customerId || '').replace(/\D/g, '').slice(-10);
+        cust = await Customer.findOne({
+          $or: [
+            ...(customerId ? [{ _id: String(customerId).trim() }] : []),
+            ...(cleanPhone ? [{ phone: cleanPhone }] : []),
+          ],
+        }).lean();
+      }
 
       if (!cust) {
         return res.status(404).json({ ok: false, error: 'Customer account not found.' });
@@ -1661,17 +1669,98 @@ operationsCycleRouter.post(
           throw new Error(`Date ${cleanDateIso} is not currently pre-booked.`);
         }
 
-        const refundAmt = Number(wallet.dailyAdSpend || (wallet.currency === 'USD' ? 10 : 550));
-        const nextSpent = Math.max(0, Number(wallet.totalAdSpent || 0) - refundAmt);
         const now = new Date();
+        const isUsd = String(wallet.currency || 'INR').toUpperCase() === 'USD';
+        const minDailyBudget = isUsd ? 10 : 550;
+        const roundMoney = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+
+        // Resolve exact historical cash vs promo split paid for this specific date (prevents dailyAdSpend inflation & promo-to-cash laundering)
+        const recordedSlot = Array.isArray(wallet.bookedSlots)
+          ? wallet.bookedSlots.find((s) => s && String(s.dateIso || '').trim() === cleanDateIso)
+          : null;
+
+        let cashRefund = 0;
+        let promoRefund = 0;
+        let totalOriginalPaid = 0;
+
+        if (recordedSlot && Number.isFinite(Number(recordedSlot.totalPaid))) {
+          cashRefund = Math.max(0, roundMoney(recordedSlot.cashPaid));
+          promoRefund = Math.max(0, roundMoney(recordedSlot.promoPaid));
+          totalOriginalPaid = roundMoney(cashRefund + promoRefund);
+        } else {
+          // Zero-data-loss legacy lookup for slots booked before `bookedSlots` existed
+          const escapedCustId = String(cust._id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const origTx = await WalletTransaction.findOne({
+            customerId: cust._id,
+            txType: 'Debit',
+            $or: [
+              { referenceUtr: new RegExp(`^BOOK-${escapedCustId}-${cleanDateIso}(?:-|$)`) },
+              { description: new RegExp(`\\(${cleanDateIso}\\)`) },
+            ],
+          })
+            .sort({ createdAt: -1 })
+            .session(session)
+            .lean();
+
+          if (origTx && Number(origTx.amount) > 0) {
+            const origAmt = roundMoney(origTx.amount);
+            const methodStr = String(origTx.paymentMethod || '').toLowerCase();
+            if (methodStr.includes('promotional credit booking')) {
+              promoRefund = origAmt;
+              cashRefund = 0;
+            } else if (methodStr.includes('promo + wallet')) {
+              const usedPromo = Math.max(0, roundMoney(wallet.promoTotalUsed || 0));
+              promoRefund = Math.min(origAmt, usedPromo);
+              cashRefund = roundMoney(Math.max(0, origAmt - promoRefund));
+            } else {
+              cashRefund = origAmt;
+              promoRefund = 0;
+            }
+            totalOriginalPaid = origAmt;
+          } else {
+            // Safe bounded fallback for legacy rows with no booking transaction: cap at min daily budget
+            const boundedLegacyAmt = Math.min(
+              Math.max(minDailyBudget, roundMoney(wallet.dailyAdSpend || minDailyBudget)),
+              minDailyBudget
+            );
+            cashRefund = boundedLegacyAmt;
+            promoRefund = 0;
+            totalOriginalPaid = boundedLegacyAmt;
+          }
+        }
+
+        // Non-refundable promo credit can ONLY return to `promoBalance` if promo has not expired (never converted to cash!)
+        const promoStillActive =
+          promoRefund > 0 && (!wallet.promoExpiresAt || new Date(wallet.promoExpiresAt).getTime() > now.getTime());
+        const effectivePromoCredit = promoStillActive ? promoRefund : 0;
+        const effectiveTotalReturned = roundMoney(cashRefund + effectivePromoCredit);
+        const nextSpent = Math.max(0, roundMoney(Number(wallet.totalAdSpent || 0) - totalOriginalPaid));
+        const nextPromoUsed = Math.max(0, roundMoney(Number(wallet.promoTotalUsed || 0) - effectivePromoCredit));
+
+        const incPayload = {};
+        if (cashRefund > 0) incPayload.availableBalance = cashRefund;
+        if (effectivePromoCredit > 0) incPayload.promoBalance = effectivePromoCredit;
+
+        const updateOps = {
+          $set: {
+            totalAdSpent: nextSpent,
+            promoTotalUsed: nextPromoUsed,
+            lastScheduleUpdatedAt: now,
+            updatedAt: now,
+          },
+          $pull: {
+            bookedDates: cleanDateIso,
+            scheduledDates: cleanDateIso,
+            bookedSlots: { dateIso: cleanDateIso },
+          },
+        };
+        if (Object.keys(incPayload).length > 0) {
+          updateOps.$inc = incPayload;
+        }
 
         const updatedWallet = await Wallet.findOneAndUpdate(
           { _id: wallet._id, bookedDates: cleanDateIso },
-          {
-            $inc: { availableBalance: refundAmt },
-            $set: { totalAdSpent: nextSpent, lastScheduleUpdatedAt: now, updatedAt: now },
-            $pull: { bookedDates: cleanDateIso, scheduledDates: cleanDateIso },
-          },
+          updateOps,
           { new: true, session }
         ).lean();
 
@@ -1679,8 +1768,16 @@ operationsCycleRouter.post(
           throw new Error(`Date ${cleanDateIso} was already unbooked.`);
         }
 
-        const newBal = Math.round((Number(updatedWallet.availableBalance || 0) + Number.EPSILON) * 100) / 100;
-        const currencySymbol = String(wallet.currency || 'INR').toUpperCase() === 'USD' ? '$' : '₹';
+        const newBal = roundMoney(updatedWallet.availableBalance || 0);
+        const newPromoBal = roundMoney(updatedWallet.promoBalance || 0);
+        const currencySymbol = isUsd ? '$' : '₹';
+
+        const splitNote =
+          cashRefund > 0 && effectivePromoCredit > 0
+            ? `${currencySymbol}${cashRefund} Wallet + ${currencySymbol}${effectivePromoCredit} Promo`
+            : effectivePromoCredit > 0
+              ? `${currencySymbol}${effectivePromoCredit} Promo Credit`
+              : `${currencySymbol}${cashRefund}`;
 
         const [txDoc] = await WalletTransaction.create(
           [
@@ -1689,11 +1786,11 @@ operationsCycleRouter.post(
               customerId: cust._id,
               walletId: wallet._id,
               txType: 'Credit',
-              amount: refundAmt,
+              amount: effectiveTotalReturned,
               balanceAfter: newBal,
               referenceUtr: `UNBOOK-${cust._id}-${cleanDateIso}-${randomBytes(2).toString('hex')}`,
-              description: `Cancelled Future Scheduled Slot (${cleanDateIso}) — Returned to Growth Wallet (+${currencySymbol}${refundAmt})`,
-              paymentMethod: 'Schedule Slot Reversal',
+              description: `Cancelled Future Scheduled Slot (${cleanDateIso}) — Returned (${splitNote})`,
+              paymentMethod: effectivePromoCredit > 0 && cashRefund === 0 ? 'Promotional Credit Reversal' : 'Schedule Slot Reversal',
               status: 'Verified ✓',
               currency: wallet.currency || 'INR',
               createdAt: now,
@@ -1711,14 +1808,21 @@ operationsCycleRouter.post(
             companyName: cust.companyName || '',
             marketingCode: cust.marketingCode || wallet.marketingCode || '',
             dateIso: cleanDateIso,
-            refundedAmount: refundAmt,
+            refundedAmount: effectiveTotalReturned,
+            cashRefunded: cashRefund,
+            promoRefunded: effectivePromoCredit,
             balanceAfter: newBal,
+            promoBalanceAfter: newPromoBal,
           },
         });
 
         return {
-          refundedAmount: refundAmt,
+          refundedAmount: effectiveTotalReturned,
+          cashRefunded: cashRefund,
+          promoRefunded: effectivePromoCredit,
           newBalance: newBal,
+          newPromoBalance: newPromoBal,
+          currencySymbol,
           bookedDates: updatedWallet.bookedDates || [],
           scheduledDates: updatedWallet.scheduledDates || [],
           txDoc,
@@ -1729,14 +1833,18 @@ operationsCycleRouter.post(
         ok: true,
         dateIso: cleanDateIso,
         refundedAmount: outcome.refundedAmount,
+        cashRefunded: outcome.cashRefunded,
+        promoRefunded: outcome.promoRefunded,
         walletBalance: outcome.newBalance,
+        promoBalance: outcome.newPromoBalance,
         bookedDates: outcome.bookedDates,
         scheduledDates: outcome.scheduledDates,
-        message: `Future delivery slot (${cleanDateIso}) cancelled and ₹${outcome.refundedAmount} returned to wallet.`,
+        message: `Future delivery slot (${cleanDateIso}) cancelled and ${outcome.currencySymbol}${outcome.refundedAmount} returned to your account.`,
       });
     } catch (err) {
       console.error('[POST /api/wallets/unbook-date]', err);
-      return res.status(400).json({ ok: false, error: err.message });
+      const status = err.statusCode || 400;
+      return res.status(status).json({ ok: false, error: status < 500 ? err.message : 'Unable to unbook scheduled date.' });
     }
   }
 );
@@ -1862,11 +1970,7 @@ operationsCycleRouter.get(
   async (req, res) => {
     try {
       const { secret, source } = await getOrCreateChatbotWebhookSecret();
-      const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-      const host = req.headers['x-forwarded-host'] || req.get('host') || 'admafia.marketing';
-      const baseOrigin = /localhost|127\.0\.0\.1/.test(String(host))
-        ? `${proto}://${host}`
-        : 'https://admafia.marketing';
+      const baseOrigin = resolveSafePublicBaseUrl(req);
 
       const customers = await Customer.find(
         { status: { $ne: 'deleted' } },
@@ -1934,20 +2038,20 @@ operationsCycleRouter.post('/webhooks/chatbot/lead', chatbotWebhookLimiter, atta
       (String(req.headers.authorization || '').startsWith('Bearer ')
         ? String(req.headers.authorization).slice(7).trim()
         : '');
-    const candidateKey = String(headerKey || body.apiKey || req.query?.apiKey || '').trim();
+    // Security: NEVER accept webhook secret in URL query parameters (?apiKey= leaks into logs & history)
+    const candidateKey = String(headerKey || body.apiKey || '').trim();
 
-    const isStaffSession =
-      req.auth?.actorType === 'staff' &&
-      ['marketing', 'super admin', 'sales'].some((d) =>
-        String(req.auth?.department || req.auth?.role || '').toLowerCase().includes(d)
-      );
+    const staffDeptKey = req.auth?.actorType === 'staff'
+      ? (req.auth.departmentKey || normalizeDepartmentKey(req.auth.department, req.auth.role))
+      : null;
+    const isStaffSession = Boolean(staffDeptKey && ['marketing', 'superadmin', 'sales'].includes(staffDeptKey));
 
     const isSecretValid = candidateKey ? await verifyChatbotWebhookSecret(candidateKey) : false;
     if (!isSecretValid && !isStaffSession) {
       return res.status(401).json({
         ok: false,
         code: 'INVALID_WEBHOOK_KEY',
-        error: 'Unauthorized: Provide valid X-Webhook-Key header or apiKey.',
+        error: 'Unauthorized: Provide valid X-Webhook-Key header.',
       });
     }
 

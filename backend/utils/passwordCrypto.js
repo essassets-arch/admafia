@@ -30,7 +30,7 @@ export async function verifyPassword(inputPassword, storedPasswordHash) {
   const input = String(inputPassword ?? '');
   const stored = String(storedPasswordHash ?? '');
 
-  if (!input || !stored) {
+  if (!input || !stored || stored.startsWith('!LOCKED') || stored.endsWith('!LOCKED')) {
     return { match: false, needsUpgrade: false };
   }
 

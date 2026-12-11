@@ -13,7 +13,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -52,18 +52,23 @@ async function main() {
   console.log('=== AdMafia Firebase Cloud Messaging (FCM) Setup Utility ===\n');
 
   if (args['create-project']) {
-    const projectId = args['create-project'];
+    const projectId = String(args['create-project'] || '').trim();
+    if (!/^[a-z][a-z0-9-]{4,29}$/.test(projectId)) {
+      console.error('Invalid Firebase projectId format (must be 6-30 lowercase alphanumeric/hyphen characters).');
+      process.exit(1);
+    }
+    const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
     console.log(`[1/3] Creating Firebase project "${projectId}" via firebase-tools...`);
     try {
-      execSync(`npx --yes firebase-tools projects:create ${projectId} --display-name "AdMafia CRM"`, {
+      execFileSync(npxBin, ['--yes', 'firebase-tools', 'projects:create', projectId, '--display-name', 'AdMafia CRM'], {
         stdio: 'inherit',
       });
       console.log(`[2/3] Creating Firebase Web App "AdMafia Web Portal"...`);
-      execSync(`npx --yes firebase-tools apps:create WEB "AdMafia Web Portal" --project ${projectId}`, {
+      execFileSync(npxBin, ['--yes', 'firebase-tools', 'apps:create', 'WEB', 'AdMafia Web Portal', '--project', projectId], {
         stdio: 'inherit',
       });
       console.log(`[3/3] Fetching Web SDK configuration...`);
-      const sdkRaw = execSync(`npx --yes firebase-tools apps:sdkconfig WEB --project ${projectId}`, {
+      const sdkRaw = execFileSync(npxBin, ['--yes', 'firebase-tools', 'apps:sdkconfig', 'WEB', '--project', projectId], {
         encoding: 'utf8',
       });
       const jsonMatch = sdkRaw.match(/\{[\s\S]*\}/);

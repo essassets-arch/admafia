@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import adminAuthApi from '../services/adminAuthApi';
+import { sanitizeInternalRoute } from '../utils/urlSecurity';
 import './admin-login.css';
 
 export default function AdminLoginPage({
@@ -33,10 +34,11 @@ export default function AdminLoginPage({
   const goToWorkspace = (user, dest) => {
     if (redirectedRef.current) return;
     redirectedRef.current = true;
+    const safeDest = sanitizeInternalRoute(dest, '/superadmin');
     if (onLoginSuccessRef.current) {
-      onLoginSuccessRef.current(user, dest);
+      onLoginSuccessRef.current(user, safeDest);
     } else if (typeof window !== 'undefined') {
-      window.location.replace(dest);
+      window.location.replace(safeDest);
     }
   };
 

@@ -143,25 +143,25 @@ export default function SuperAdminTopupsDesk() {
     try {
       const custId = target.customer_id || target.customerId || target.id || target.phone;
       if (!custId) {
-        window.open('/portal', '_blank');
+        window.open('/portal', '_blank', 'noopener,noreferrer');
         return;
       }
       const res = await crmApi.getCustomerWorkspace(custId).catch(() => null);
       if (res?.customer) {
         localStorage.setItem('growthline_active_user', JSON.stringify(res.customer));
-        window.open('/app/lead#app/dashboard', '_blank');
+        window.open('/app/lead#app/dashboard', '_blank', 'noopener,noreferrer');
         Swal.fire({
           icon: 'success',
           title: 'Customer Dashboard Launched 🚀',
-          html: `Logged into workspace for <strong>${res.customer.companyName || res.customer.name}</strong>.`,
+          text: `Logged into workspace for ${res.customer.companyName || res.customer.name || 'customer'}.`,
           timer: 1600,
           showConfirmButton: false,
         });
       } else {
-        window.open('/portal', '_blank');
+        window.open('/portal', '_blank', 'noopener,noreferrer');
       }
     } catch (err) {
-      window.open('/portal', '_blank');
+      window.open('/portal', '_blank', 'noopener,noreferrer');
     }
   };
 

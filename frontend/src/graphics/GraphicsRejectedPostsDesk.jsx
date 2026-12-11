@@ -18,6 +18,7 @@ import Swal from 'sweetalert2';
 import graphicsApi from '../services/graphicsApi';
 import adminAuthApi from '../services/adminAuthApi';
 import { SmartTable } from '../components/SmartTabulator';
+import { sanitizeMediaHref } from '../utils/urlSecurity';
 
 const CREATIVE_FORMATS = [
   '1080x1080 Square',
@@ -293,11 +294,11 @@ export default function GraphicsRejectedPostsDesk({ onNavigateToDesk, onSummaryR
                     {/* 1. Artwork */}
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        {p.mediaUrl ? (
+                        {sanitizeMediaHref(p.mediaUrl) ? (
                           <a
-                            href={p.mediaUrl}
+                            href={sanitizeMediaHref(p.mediaUrl)}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             title="Click to inspect full-size artwork"
                             style={{
                               width: 48,
@@ -311,7 +312,7 @@ export default function GraphicsRejectedPostsDesk({ onNavigateToDesk, onSummaryR
                             }}
                           >
                             <img
-                              src={p.mediaUrl}
+                              src={sanitizeMediaHref(p.mediaUrl)}
                               alt={p.title}
                               style={{ width: 48, height: 48, objectFit: 'cover', display: 'block' }}
                             />
@@ -834,11 +835,11 @@ export default function GraphicsRejectedPostsDesk({ onNavigateToDesk, onSummaryR
                                     </span>
                                   </td>
                                   <td style={{ textAlign: 'right' }}>
-                                    {ver.media_url ? (
+                                    {sanitizeMediaHref(ver.media_url) ? (
                                       <a
-                                        href={ver.media_url}
+                                        href={sanitizeMediaHref(ver.media_url)}
                                         target="_blank"
-                                        rel="noreferrer"
+                                        rel="noopener noreferrer"
                                         className="graphics-btn-secondary"
                                         style={{ padding: '4px 8px', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                         title="Open full-resolution asset"

@@ -16,10 +16,10 @@ import { evaluateCustomerProfileCompletion } from '../utils/profileCompletion.js
  */
 
 const DEFAULT_SYSTEM_USERS = [
-  { _id: 'user_superadmin_01', fullName: 'Ad Mafia Executive Super Admin', email: 'admin@admafia.marketing', username: 'superadmin', phone: '9999999999', password: 'SuperAdmin@2026!', role: 'Super Admin', department: 'Super Admin', permissions: ['all'] },
-  { _id: 'user_marketing_01', fullName: 'Senior Marketing Campaign Director', email: 'marketing@admafia.marketing', username: 'marketing', phone: '9888888888', password: 'Marketing@2026!', role: 'Marketing Manager', department: 'Marketing', permissions: ['marketing:all', 'campaigns:manage', 'ideas:create', 'posts:verify'] },
-  { _id: 'user_graphics_01', fullName: 'Lead Creative & Graphics Designer', email: 'graphics@admafia.marketing', username: 'graphics', phone: '9777777777', password: 'Graphics@2026!', role: 'Senior Graphics Designer', department: 'Graphics', permissions: ['graphics:all', 'artworks:upload', 'requests:manage'] },
-  { _id: 'user_sales_01', fullName: 'Principal Sales & Accounts Executive', email: 'sales@admafia.marketing', username: 'sales', phone: '9666666666', password: 'Sales@2026!', role: 'Sales Executive', department: 'Sales', permissions: ['sales:all', 'leads:call', 'deals:manage', 'groups:edit'] },
+  { _id: 'user_superadmin_01', fullName: 'Ad Mafia Executive Super Admin', email: 'admin@admafia.marketing', username: 'superadmin', phone: '9999999999', envPasswordKey: 'BOOTSTRAP_SUPERADMIN_PASSWORD', devPassword: 'SuperAdmin@2026!', role: 'Super Admin', department: 'Super Admin', permissions: ['all'] },
+  { _id: 'user_marketing_01', fullName: 'Senior Marketing Campaign Director', email: 'marketing@admafia.marketing', username: 'marketing', phone: '9888888888', envPasswordKey: 'BOOTSTRAP_MARKETING_PASSWORD', devPassword: 'Marketing@2026!', role: 'Marketing Manager', department: 'Marketing', permissions: ['marketing:all', 'campaigns:manage', 'ideas:create', 'posts:verify'] },
+  { _id: 'user_graphics_01', fullName: 'Lead Creative & Graphics Designer', email: 'graphics@admafia.marketing', username: 'graphics', phone: '9777777777', envPasswordKey: 'BOOTSTRAP_GRAPHICS_PASSWORD', devPassword: 'Graphics@2026!', role: 'Senior Graphics Designer', department: 'Graphics', permissions: ['graphics:all', 'artworks:upload', 'requests:manage'] },
+  { _id: 'user_sales_01', fullName: 'Principal Sales & Accounts Executive', email: 'sales@admafia.marketing', username: 'sales', phone: '9666666666', envPasswordKey: 'BOOTSTRAP_SALES_PASSWORD', devPassword: 'Sales@2026!', role: 'Sales Executive', department: 'Sales', permissions: ['sales:all', 'leads:call', 'deals:manage', 'groups:edit'] },
 ];
 
 const BASELINE_COUNTRY_PRICING = [
@@ -27,16 +27,33 @@ const BASELINE_COUNTRY_PRICING = [
   { _id: 'ZZ', countryCode: 'ZZ', countryName: 'All Other Countries', currencyCode: 'USD', currencySymbol: '$', currencyPosition: 'before', decimalPrecision: 2, dailyMinBudget: 10, monthlyBudget: 300, minWalletTopup: 10, taxName: 'Tax', taxRate: 0, paymentGateway: 'disabled', phoneCode: '', flagEmoji: '', isActive: true, isDefault: false },
 ];
 
-/** Seeds default department admin accounts and the two authoritative country-pricing rules (idempotent). */
+/**
+ * Seeds baseline country-pricing rules and (safe) department accounts without ever
+ * overwriting existing custom passwords, reactivating suspended accounts, or seeding
+ * hardcoded credentials in production.
+ */
 export async function seedBaselineData() {
   const now = new Date();
+  const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
   const result = { systemUsers: 0, countryPricing: 0, warnings: [] };
 
   for (const u of DEFAULT_SYSTEM_USERS) {
     try {
-      const existing = await SystemUser.findOne({ username: u.username }).select('_id fullName passwordHash').lean();
-      const hashedDefault = await hashPassword(u.password);
+      const existing = await SystemUser.findOne({ username: u.username })
+        .select('_id fullName passwordHash status')
+        .lean();
+
+      const envPassword = String(process.env[u.envPasswordKey] || '').trim();
+      const candidateSeedPassword = isProd ? envPassword : (envPassword || u.devPassword);
+
       if (!existing) {
+        if (!candidateSeedPassword || (isProd && candidateSeedPassword.length < 12)) {
+          result.warnings.push(
+            `system user ${u.username}: skipped auto-seed in production (set ${u.envPasswordKey} with >=12 chars to initialize)`
+          );
+          continue;
+        }
+        const hashedDefault = await hashPassword(candidateSeedPassword);
         await SystemUser.create({
           _id: u._id,
           customerId: null,
@@ -54,19 +71,22 @@ export async function seedBaselineData() {
           updatedAt: now,
         });
       } else {
-        const updateSet = { role: u.role, department: u.department, status: 'active', updatedAt: now };
+        // NEVER force-reactivate a suspended/inactive account on boot; preserve admin status decisions
+        const updateSet = { updatedAt: now };
         if (existing.fullName === 'AdMafia Executive Super Admin') {
           updateSet.fullName = u.fullName;
         }
-        // Upgrade any legacy plaintext password automatically without overwriting custom scrypt passwords
-        if (!isPasswordHashed(existing.passwordHash)) {
-          updateSet.passwordHash = await hashPassword(existing.passwordHash || u.password);
+        // Transparently hash legacy plaintext password without ever overwriting custom scrypt hashes
+        if (existing.passwordHash && !isPasswordHashed(existing.passwordHash) && !String(existing.passwordHash).startsWith('!LOCKED')) {
+          updateSet.passwordHash = await hashPassword(existing.passwordHash);
         }
-        await SystemUser.updateOne(
-          { _id: existing._id },
-          { $set: updateSet },
-          { timestamps: false }
-        );
+        if (Object.keys(updateSet).length > 1) {
+          await SystemUser.updateOne(
+            { _id: existing._id },
+            { $set: updateSet },
+            { timestamps: false }
+          );
+        }
       }
       result.systemUsers += 1;
     } catch (err) {

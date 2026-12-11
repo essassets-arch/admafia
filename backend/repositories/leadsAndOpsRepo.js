@@ -33,10 +33,10 @@ const scalar = (v) => (typeof v === 'string' ? v : typeof v === 'number' && Numb
 // ---------------------------------------------------------------------------
 // Leads (/api/leads)
 // ---------------------------------------------------------------------------
-export async function listLeadRows({ customerId, phone, username, excludeHeld = false, deliveryStatus = '' } = {}) {
+export async function listLeadRows({ customerId, phone, username, excludeHeld = false, deliveryStatus = '', strictCustomerScope = false } = {}) {
   const cid = scalar(customerId).trim();
-  const cleanPhone = scalar(phone).replace(/\D/g, '').slice(-10);
-  const uname = scalar(username).trim();
+  const cleanPhone = strictCustomerScope ? '' : scalar(phone).replace(/\D/g, '').slice(-10);
+  const uname = strictCustomerScope ? '' : scalar(username).trim();
   const statusStage = scalar(deliveryStatus).trim().toLowerCase();
 
   const deliveryFilter = excludeHeld
@@ -46,6 +46,16 @@ export async function listLeadRows({ customerId, phone, username, excludeHeld = 
       : statusStage === 'delivered'
         ? { deliveryStatus: { $ne: 'held' } }
         : {};
+
+  // Strict single-tenant query for customer portal sessions: NEVER expand via `$or` with phone/username
+  if (strictCustomerScope) {
+    if (!cid) return [];
+    const [leads, custDoc] = await Promise.all([
+      Lead.find({ $and: [{ customerId: cid }, deliveryFilter] }).sort({ assignedAt: -1 }).lean(),
+      Customer.findById(cid).lean(),
+    ]);
+    return leadsToRows(leads, custDoc ? [custDoc] : []);
+  }
 
   if (cid || cleanPhone || uname) {
     const custOr = [];
@@ -603,16 +613,26 @@ export async function releaseSpecificHeldLeads({ customerId = '', leadIds = [] }
   };
 }
 
-export async function updateLeadAndSyncAssignment(leadId, body = {}, { isStaff = false } = {}) {
+export async function updateLeadAndSyncAssignment(
+  leadId,
+  body = {},
+  { isStaff = false, scopedCustomerId = '', disablePhoneFallback = false } = {}
+) {
   const id = scalar(leadId).trim();
   let existing = id ? await Lead.findById(id).lean() : null;
-  if (!existing) {
+  if (!existing && !disablePhoneFallback) {
     const cleanDigits = id.replace(/\D/g, '').slice(-10);
     if (cleanDigits.length === 10) {
       existing = await Lead.findOne({ phone: cleanDigits }).sort({ assignedAt: -1 }).lean();
     }
   }
   if (!existing) return null;
+  if (scopedCustomerId && String(existing.customerId || '') !== String(scopedCustomerId)) {
+    return null;
+  }
+  if (scopedCustomerId && existing.deliveryStatus === 'held') {
+    return null;
+  }
 
   const { status, read, is_read, notes } = body;
   const nextStatus = status !== undefined ? scalar(status) : existing.status;

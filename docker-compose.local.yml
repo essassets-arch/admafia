@@ -41,18 +41,29 @@ services:
         aliases:
           - redis
 
-  # 3. Mongo Express Local Web GUI (Optional Browser DB Inspector on http://127.0.0.1:8081)
+  # 3. Mongo Express Local Web GUI (Opt-in debug profile: docker compose -f docker-compose.local.yml --profile debug up -d)
   mongo-express-local:
     image: mongo-express:1.0.2-20-alpine3.19
     container_name: admafia-mongo-express-local
+    profiles: ["debug"]
     restart: unless-stopped
     depends_on:
       mongo-local:
         condition: service_healthy
     environment:
       ME_CONFIG_MONGODB_URL: mongodb://mongo-local:27017/?directConnection=true
-      ME_CONFIG_BASICAUTH_USERNAME: ${ME_ADMIN_USER:-admafia_admin}
-      ME_CONFIG_BASICAUTH_PASSWORD: ${ME_ADMIN_PASS:-AdMafiaLocalDB@2026!}
+      ME_CONFIG_BASICAUTH: "true"
+      ME_CONFIG_BASICAUTH_USERNAME: ${ME_ADMIN_USER:-}
+      ME_CONFIG_BASICAUTH_PASSWORD: ${ME_ADMIN_PASS:-}
+    entrypoint:
+      - sh
+      - -c
+      - >
+        if [ -z "$$ME_CONFIG_BASICAUTH_USERNAME" ] || [ -z "$$ME_CONFIG_BASICAUTH_PASSWORD" ]; then
+          echo "ERROR: Set ME_ADMIN_USER and ME_ADMIN_PASS before launching local mongo-express." >&2;
+          exit 1;
+        fi;
+        exec tini -- /docker-entrypoint.sh mongo-express
     ports:
       - "127.0.0.1:8081:8081"
     networks:

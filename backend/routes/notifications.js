@@ -1,6 +1,7 @@
 import express from 'express';
 import { Notification, FcmToken } from '../models/index.js';
-import { requireAuth } from '../middleware/authMiddleware.js';
+import { requireAuth, isSuperAdminAuth } from '../middleware/authMiddleware.js';
+import { sanitizeInternalPath, sanitizePublicErrorMessage } from '../utils/urlSecurity.js';
 import { getFirebaseStatus, registerSseClient, createAndPushNotification } from '../services/firebasePushService.js';
 
 export const notificationsRouter = express.Router();
@@ -28,8 +29,8 @@ function buildRecipientFilter(auth) {
       recipientId: String(auth.customerId || auth.sub),
     };
   }
-  const dept = String(auth.department || 'Super Admin');
-  const isSuper = dept.toLowerCase().includes('super');
+  const dept = String(auth.department || '');
+  const isSuper = isSuperAdminAuth(auth);
   return {
     $or: [
       { recipientType: 'staff', recipientId: String(auth.sub) },
@@ -62,7 +63,7 @@ notificationsRouter.get('/', requireAuth, async (req, res) => {
         type: n.type,
         title: n.title,
         body: n.body,
-        deepLink: n.deepLink,
+        deepLink: sanitizeInternalPath(n.deepLink, '/'),
         metadata: n.metadata || {},
         isRead: Boolean(n.isRead),
         createdAt: n.createdAt,
@@ -80,7 +81,7 @@ notificationsRouter.get('/', requireAuth, async (req, res) => {
 notificationsRouter.post('/fcm-token', requireAuth, async (req, res) => {
   try {
     const rawToken = String(req.body?.token || '').trim();
-    if (!rawToken || rawToken.length < 16) {
+    if (!rawToken || rawToken.length < 16 || rawToken.length > 512 || !/^[A-Za-z0-9:._-]+$/.test(rawToken)) {
       return res.status(400).json({ ok: false, error: 'Valid FCM registration token is required.' });
     }
 
@@ -118,11 +119,13 @@ notificationsRouter.delete('/fcm-token', requireAuth, async (req, res) => {
   try {
     const rawToken = String(req.body?.token || '').trim();
     if (rawToken) {
-      await FcmToken.updateOne({ token: rawToken }, { $set: { isActive: false } });
+      const ownerType = req.auth.actorType === 'staff' ? 'staff' : 'customer';
+      const ownerId = String(ownerType === 'customer' ? (req.auth.customerId || req.auth.actorId || req.auth.sub) : req.auth.sub);
+      await FcmToken.updateOne({ token: rawToken, ownerType, ownerId }, { $set: { isActive: false } });
     }
     return res.json({ ok: true });
   } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message });
+    return res.status(500).json({ ok: false, error: sanitizePublicErrorMessage(err) });
   }
 });
 

@@ -125,7 +125,7 @@ export default function SuperAdminFinanceDesk() {
   };
 
   const handleExportCSV = () => {
-    window.open(superadminApi.getExportUrl(), '_blank');
+    window.open(superadminApi.getExportUrl(), '_blank', 'noopener,noreferrer');
   };
 
   return (

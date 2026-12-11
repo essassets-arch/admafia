@@ -22,7 +22,14 @@ if command -v mongodump >/dev/null 2>&1; then
   mongodump --uri="${OPLOG_MONGO_URI}" --oplog --archive="${RAW_ARCHIVE}" --gzip
 else
   CONTAINER_NAME="${MONGO_CONTAINER:-admafia-mongo}"
-  docker exec "${CONTAINER_NAME}" mongodump --uri="mongodb://127.0.0.1:27017/?directConnection=true" --oplog --archive --gzip > "${RAW_ARCHIVE}"
+  docker exec "${CONTAINER_NAME}" bash -c '
+    if [ "${MONGO_ENABLE_AUTH:-false}" = "true" ] && [ -n "${MONGO_ROOT_USER:-}" ] && [ -n "${MONGO_ROOT_PASSWORD:-}" ]; then
+      mongodump --uri="mongodb://${MONGO_ROOT_USER}:${MONGO_ROOT_PASSWORD}@127.0.0.1:27017/?authSource=admin&directConnection=true" --oplog --archive --gzip
+    else
+      mongodump --uri="mongodb://127.0.0.1:27017/?directConnection=true" --oplog --archive --gzip
+    fi
+  ' > "${RAW_ARCHIVE}"
+  chmod 600 "${RAW_ARCHIVE}" || true
 fi
 
 FINAL_FILE="${RAW_ARCHIVE}"

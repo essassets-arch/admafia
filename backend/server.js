@@ -45,12 +45,19 @@ import {
   requireStaff,
   requireSuperAdmin,
   requireCustomerSelfOrStaff,
+  isSuperAdminAuth,
+  normalizeDepartmentKey,
   issueCustomerSession,
   issueStaffSession,
   clearAuthCookie,
   assertProductionSecretsConfigured,
   invalidateAuthTokenCache,
 } from './middleware/authMiddleware.js';
+import {
+  resolveSafePublicBaseUrl,
+  sanitizeWebsiteUrl,
+  sanitizePublicErrorMessage,
+} from './utils/urlSecurity.js';
 import {
   securityHeadersMiddleware,
   strictCorsMiddleware,
@@ -198,6 +205,7 @@ process.on('unhandledRejection', (reason) => {
 });
 
 const app = express();
+app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
 const PORT = Number(process.env.PORT || 5000);
 let databaseReady = null;
 
@@ -1123,7 +1131,7 @@ app.get('/api/me/workspace', requireAuth, async (req, res) => {
 });
 
 // CRIT-03 REMEDIATED: Full CRM state sync is strictly restricted to authenticated internal staff desks
-app.get('/api/state', requireStaff(), async (req, res) => {
+app.get('/api/state', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     // MongoDB: all collections loaded & converted to the legacy row shape (see repositories/salesViewRepo.js)
     const state = await loadSalesStateRows();
@@ -1270,16 +1278,16 @@ app.get('/api/state', requireStaff(), async (req, res) => {
 // =============================================================================
 app.post('/api/auth/logout', async (req, res) => {
   try {
-    const revokeAll =
-      String(req.query?.allDevices || req.body?.allDevices || '').toLowerCase() === 'true' ||
-      req.body?.allDevices === true;
-    if (revokeAll && req.auth?.sub) {
+    // Always revoke active JWTs server-side via tokenVersion bump on explicit sign-out
+    if (req.auth?.sub) {
       if (req.auth.actorType === 'customer') {
-        await Customer.updateOne({ _id: String(req.auth.customerId || req.auth.sub) }, { $inc: { tokenVersion: 1 } }).catch(() => { });
-        invalidateAuthTokenCache('customer', req.auth.customerId || req.auth.sub);
+        const cid = String(req.auth.customerId || req.auth.sub);
+        await Customer.updateOne({ _id: cid }, { $inc: { tokenVersion: 1 } }).catch(() => { });
+        invalidateAuthTokenCache('customer', cid);
       } else if (req.auth.actorType === 'staff') {
-        await SystemUser.updateOne({ _id: String(req.auth.sub) }, { $inc: { tokenVersion: 1 } }).catch(() => { });
-        invalidateAuthTokenCache('staff', req.auth.sub);
+        const sid = String(req.auth.sub);
+        await SystemUser.updateOne({ _id: sid }, { $inc: { tokenVersion: 1 } }).catch(() => { });
+        invalidateAuthTokenCache('staff', sid);
       }
     }
   } catch {
@@ -1669,16 +1677,27 @@ app.post('/api/auth/login', loginBruteForceLimiter, async (req, res) => {
         department: uRow.department || 'Customer Portal',
         permissions: Array.isArray(uRow.permissions) ? JSON.stringify(uRow.permissions) : uRow.permissions,
         customerId: uRow.customer_id,
+        tokenVersion: uRow.token_version ?? 1,
       };
+
+      const sysDeptKey = normalizeDepartmentKey(uRow.department, uRow.role);
+      const isInternalStaffUser = Boolean(sysDeptKey && sysDeptKey !== 'client');
+      authUser.isInternalStaff = isInternalStaffUser;
 
       if (uRow.customer_id) {
         targetCustomerId = uRow.customer_id;
+      } else if (isInternalStaffUser) {
+        // Internal staff member previewing portal must sign in via /admin-login
+        return res.status(403).json({
+          ok: false,
+          error: 'Department staff accounts must sign in through the Admin Login portal.',
+        });
       } else {
-        // Platform user opening customer dashboard: bind to primary customer workspace
-        const defaultCust = await Customer.findOne({ status: 'active' }).sort({ registeredAt: 1 }).select('_id').lean();
-        if (defaultCust) {
-          targetCustomerId = defaultCust._id;
-        }
+        // NEVER fall back to binding an unlinked user to the first active customer in the database!
+        return res.status(403).json({
+          ok: false,
+          error: 'This user account is not linked to an active business workspace.',
+        });
       }
     }
 
@@ -1729,8 +1748,9 @@ app.post('/api/auth/login', loginBruteForceLimiter, async (req, res) => {
     }
 
     const customer = mapCustomerRow(viewRow);
-    // Keep internal Sales call remarks strictly staff-only (never send to customer browser)
-    if (req.auth?.actorType !== 'staff' && customer) {
+    const isStaffSession = Boolean(authUser && authUser.isInternalStaff);
+    // Keep internal Sales call remarks strictly staff-only (never send to customer or client-user browser)
+    if (!isStaffSession && customer) {
       delete customer.salesRemarks;
       delete customer.latestSalesRemark;
       delete customer.latestSalesRemarkAt;
@@ -1742,11 +1762,12 @@ app.post('/api/auth/login', loginBruteForceLimiter, async (req, res) => {
       customer.authUser = authUser;
     }
 
-    const token = authUser
+    // Security: Client-role SystemUsers MUST receive a customer-scoped JWT bound strictly to targetCustomerId (NEVER actorType: 'staff')
+    const token = isStaffSession
       ? issueStaffSession(res, { ...authUser, customerId: targetCustomerId })
       : issueCustomerSession(res, customer);
 
-    const loginLeadQuery = authUser
+    const loginLeadQuery = isStaffSession
       ? { customerId: targetCustomerId }
       : { customerId: targetCustomerId, deliveryStatus: { $ne: 'held' } };
 
@@ -1777,97 +1798,105 @@ app.post('/api/auth/login', loginBruteForceLimiter, async (req, res) => {
 // 2B. DEPARTMENT ADMIN & STAFF AUTHENTICATION (/api/auth/admin-login)
 // =============================================================================
 app.get('/api/auth/admin-departments', (req, res) => {
-  res.json({
-    ok: true,
-    departments: [
-      {
-        id: 'superadmin',
-        name: 'Super Admin Control Center',
-        icon: '👑',
-        path: '/superadmin',
-        roleBadge: 'Super Admin',
-        color: '#7c3aed',
+  const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+  const showDefaultHints = !isProd && String(process.env.EXPOSE_DEV_ADMIN_HINTS || 'true').toLowerCase() !== 'false';
+  const departments = [
+    {
+      id: 'superadmin',
+      name: 'Super Admin Control Center',
+      icon: '👑',
+      path: '/superadmin',
+      roleBadge: 'Super Admin',
+      color: '#7c3aed',
+      ...(showDefaultHints ? {
         defaultUser: {
           username: 'superadmin',
           email: 'admin@admafia.marketing',
           role: 'Super Admin',
           title: 'Founders, Platform Owners & Finance Directors',
         },
-        desks: [
-          'Dashboard',
-          'Growth & Funnel',
-          'Database & Snapshots',
-          'Check Queries',
-          'Manage Finance',
-          'Check Refunds',
-          'Account Top-Up',
-          'Account Block / Activate',
-          'Add User / Business',
-        ],
-      },
-      {
-        id: 'marketing',
-        name: 'Marketing Department',
-        icon: '✨',
-        path: '/marketing',
-        roleBadge: 'Marketing Manager',
-        color: '#ec4899',
+      } : {}),
+      desks: [
+        'Dashboard',
+        'Growth & Funnel',
+        'Database & Snapshots',
+        'Check Queries',
+        'Manage Finance',
+        'Check Refunds',
+        'Account Top-Up',
+        'Account Block / Activate',
+        'Add User / Business',
+      ],
+    },
+    {
+      id: 'marketing',
+      name: 'Marketing Department',
+      icon: '✨',
+      path: '/marketing',
+      roleBadge: 'Marketing Manager',
+      color: '#ec4899',
+      ...(showDefaultHints ? {
         defaultUser: {
           username: 'marketing',
           email: 'marketing@admafia.marketing',
           role: 'Marketing Manager',
           title: 'Marketing Managers, Planners & Media Buyers',
         },
-        desks: [
-          'Marketing Overview',
-          'Customers Desk',
-          'Build Ideas Desk',
-          'Create Post Ideas',
-          'Verify Posts Desk',
-          'Customer Marketing Control',
-        ],
-      },
-      {
-        id: 'graphics',
-        name: 'Graphics Department',
-        icon: '🎨',
-        path: '/graphics',
-        roleBadge: 'Senior Graphics Designer',
-        color: '#06b6d4',
+      } : {}),
+      desks: [
+        'Marketing Overview',
+        'Customers Desk',
+        'Build Ideas Desk',
+        'Create Post Ideas',
+        'Verify Posts Desk',
+        'Customer Marketing Control',
+      ],
+    },
+    {
+      id: 'graphics',
+      name: 'Graphics Department',
+      icon: '🎨',
+      path: '/graphics',
+      roleBadge: 'Senior Graphics Designer',
+      color: '#06b6d4',
+      ...(showDefaultHints ? {
         defaultUser: {
           username: 'graphics',
           email: 'graphics@admafia.marketing',
           role: 'Senior Graphics Designer',
           title: 'Graphic Designers & Creative Artists',
         },
-        desks: [
-          'Post Requests Queue',
-          'Upload Post / Creative',
-          'Approved Posts',
-          'Rejected Posts / Revisions',
-        ],
-      },
-      {
-        id: 'sales',
-        name: 'Sales Department',
-        icon: '💼',
-        path: '/sales',
-        roleBadge: 'Sales Executive',
-        color: '#10b981',
+      } : {}),
+      desks: [
+        'Post Requests Queue',
+        'Upload Post / Creative',
+        'Approved Posts',
+        'Rejected Posts / Revisions',
+      ],
+    },
+    {
+      id: 'sales',
+      name: 'Sales Department',
+      icon: '💼',
+      path: '/sales',
+      roleBadge: 'Sales Executive',
+      color: '#10b981',
+      ...(showDefaultHints ? {
         defaultUser: {
           username: 'sales',
           email: 'sales@admafia.marketing',
           role: 'Sales Executive',
           title: 'Sales Executives, Telecallers & Closers',
         },
-        desks: [
-          'Sales Executive Dashboard',
-          'Customer Groups Desk',
-          'Lead Qualification & Follow-up Desks',
-        ],
-      },
-    ],
-  });
+      } : {}),
+      desks: [
+        'Sales Executive Dashboard',
+        'Customer Groups Desk',
+        'Lead Qualification & Follow-up Desks',
+      ],
+    },
+  ];
+  res.json({ ok: true, departments });
 });
 
 app.post('/api/auth/admin-login', loginBruteForceLimiter, async (req, res) => {
@@ -1919,29 +1948,36 @@ app.post('/api/auth/admin-login', loginBruteForceLimiter, async (req, res) => {
 
     await SystemUser.updateOne({ _id: uRow.id }, { $set: { lastLoginAt: new Date() } }, { timestamps: false }).catch(() => { });
 
-    // Determine target department and landing route
-    let department = uRow.department;
-    let targetUrl = '/superadmin';
-    const role = uRow.role || '';
-    const rLower = role.toLowerCase();
-    const dLower = (department || '').toLowerCase();
+    // Strictly resolve canonical department via closed enum (FAIL-CLOSED: unknown roles NEVER escalate to Super Admin)
+    const canonicalDeptKey = normalizeDepartmentKey(uRow.department, uRow.role);
+    const DEPT_ROUTING = {
+      superadmin: { department: 'Super Admin', targetUrl: '/superadmin' },
+      marketing: { department: 'Marketing', targetUrl: '/marketing' },
+      graphics: { department: 'Graphics', targetUrl: '/graphics' },
+      sales: { department: 'Sales', targetUrl: '/sales' },
+      support: { department: 'Support', targetUrl: '/sales' },
+      finance: { department: 'Finance', targetUrl: '/sales' },
+    };
 
-    if (dLower === 'marketing' || rLower.includes('marketing') || rLower.includes('campaign')) {
-      department = 'Marketing';
-      targetUrl = '/marketing';
-    } else if (dLower === 'graphics' || rLower.includes('graphic') || rLower.includes('creative') || rLower.includes('designer')) {
-      department = 'Graphics';
-      targetUrl = '/graphics';
-    } else if (dLower === 'sales' || rLower.includes('sales') || rLower.includes('telecaller')) {
-      department = 'Sales';
-      targetUrl = '/sales';
-    } else if (rLower.includes('client') || rLower.includes('business') || rLower === 'staff') {
-      department = 'Customer Portal';
-      targetUrl = '/portal';
-    } else {
-      department = 'Super Admin';
-      targetUrl = '/superadmin';
+    if (!canonicalDeptKey || canonicalDeptKey === 'client' || !DEPT_ROUTING[canonicalDeptKey]) {
+      await SecurityEventLog.create({
+        category: 'RBAC_DENIED',
+        ipAddress: getClientIp(req),
+        path: '/api/auth/admin-login',
+        method: 'POST',
+        actorId: String(uRow.id),
+        detail: `Denied admin-login for non-admin/unmapped role (${uRow.department}/${uRow.role})`,
+      }).catch(() => { });
+      return res.status(403).json({
+        ok: false,
+        error:
+          canonicalDeptKey === 'client'
+            ? 'Client accounts must sign in through the customer login portal (/login).'
+            : 'Account department role is not authorized for administrator access. Contact Super Admin.',
+      });
     }
+
+    const { department, targetUrl } = DEPT_ROUTING[canonicalDeptKey];
 
     let parsedPermissions = [];
     try {
@@ -1960,6 +1996,7 @@ app.post('/api/auth/admin-login', loginBruteForceLimiter, async (req, res) => {
       department,
       permissions: parsedPermissions,
       customerId: uRow.customer_id,
+      tokenVersion: uRow.token_version ?? 1,
     };
 
     const token = issueStaffSession(res, userPayload);
@@ -2008,7 +2045,7 @@ app.get('/api/auth/admin-session', requireStaff(), async (req, res) => {
 // =============================================================================
 // 3. CUSTOMERS & ISOLATED WORKSPACE DATA (/api/customers)
 // =============================================================================
-app.get('/api/customers', requireStaff(), async (req, res) => {
+app.get('/api/customers', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const rows = await getCustomerViewRows({});
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -2804,10 +2841,17 @@ app.delete('/api/sales/failed-transactions/history/:id', requireStaff(['sales', 
   }
 });
 
-// Archive matching failed wallet transactions into history, then remove them from the active ledger
+// Archive matching failed wallet transactions into history, then remove ONLY failed/declined records from active ledger
 async function archiveAndDeleteFailedTx(filter, txSnapshot) {
-  await archiveFailedTransactions({ filter, txSnapshot });
-  return deleteWalletTransactions(filter);
+  const safeFailedOnlyFilter = {
+    $and: [
+      SALES_FAILED_TX_FILTER,
+      { status: { $not: /verified|settled|paid|completed/i } },
+      filter || {},
+    ],
+  };
+  await archiveFailedTransactions({ filter: safeFailedOnlyFilter, txSnapshot });
+  return deleteWalletTransactions(safeFailedOnlyFilter);
 }
 
 // Sales Desk: Delete / Remove a Failed Transaction (or 'all' / 'dismissed')
@@ -2880,11 +2924,16 @@ app.put('/api/customers/:id/profile', requireCustomerSelfOrStaff((req) => req.pa
       domain,
       contactPerson,
       contact,
-      phone,
     } = body;
 
-    const cleanPhone = String(phone || rawId).replace(/\D/g, '').slice(-10);
-    const custRow = await findCustomerByIdOrPhone(rawId, cleanPhone);
+    // Strict multi-tenant isolation: customers ALWAYS resolve solely from their verified JWT actorId (never body.phone)
+    let custRow = null;
+    if (req.auth?.actorType === 'customer') {
+      custRow = await Customer.findById(req.auth.actorId || req.auth.sub).lean();
+    } else {
+      const cleanParamPhone = String(rawId || '').replace(/\D/g, '').slice(-10);
+      custRow = await findCustomerByIdOrPhone(rawId, cleanParamPhone);
+    }
 
     if (!custRow) {
       return res.status(404).json({ ok: false, error: 'Customer record not found' });
@@ -2915,7 +2964,18 @@ app.put('/api/customers/:id/profile', requireCustomerSelfOrStaff((req) => req.pa
     const candidatePerson = contactPerson ?? contact ?? baseSanitized.contactPerson;
     const orgName = !isGeneric(candidateCompany) ? String(candidateCompany).trim() : fallbackU;
     const personName = !isGeneric(candidatePerson) ? String(candidatePerson).trim() : orgName;
-    const siteUrl = String(website ?? domain ?? custRow.website ?? '').trim();
+
+    const websiteExplicitlyProvided = website !== undefined || domain !== undefined;
+    let siteUrl = String(custRow.website ?? '').trim();
+    if (websiteExplicitlyProvided) {
+      const siteCheck = sanitizeWebsiteUrl(String(website ?? domain ?? '').trim());
+      if (!siteCheck.valid) {
+        return res.status(400).json({ ok: false, error: siteCheck.error });
+      }
+      siteUrl = siteCheck.url;
+    } else if (/^\s*(javascript|data|vbscript|file):/i.test(siteUrl)) {
+      siteUrl = '';
+    }
 
     await applyCustomerProfile(custId, custRow, {
       orgName,
@@ -2934,15 +2994,21 @@ app.put('/api/customers/:id/profile', requireCustomerSelfOrStaff((req) => req.pa
     res.json({ ok: true, customer: mapCustomerRow(viewRow) });
   } catch (err) {
     console.error('[PUT /api/customers/:id/profile]', err);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: sanitizePublicErrorMessage(err) });
   }
 });
 
 const handleUpdateCustomerRecord = async (req, res) => {
   try {
     const rawId = req.params.id;
-    const cleanPhone = rawId.replace(/\D/g, '').slice(-10);
-    const cust = await findCustomerByIdOrPhone(rawId, cleanPhone);
+    // Strict multi-tenant isolation: customers ALWAYS update their own authenticated account only
+    let cust = null;
+    if (req.auth?.actorType === 'customer') {
+      cust = await Customer.findById(req.auth.actorId || req.auth.sub).lean();
+    } else {
+      const cleanPhone = String(rawId || '').replace(/\D/g, '').slice(-10);
+      cust = await findCustomerByIdOrPhone(rawId, cleanPhone);
+    }
     if (!cust) {
       return res.status(404).json({ ok: false, error: 'Customer not found' });
     }
@@ -2953,13 +3019,13 @@ const handleUpdateCustomerRecord = async (req, res) => {
     };
 
     const isStaffActor = req.auth?.actorType === 'staff';
-    const isSuperAdminActor =
-      isStaffActor &&
-      (String(req.auth?.department || '').toLowerCase().includes('super') ||
-        String(req.auth?.role || '').toLowerCase().includes('super'));
+    const isSuperAdminActor = isSuperAdminAuth(req.auth);
+    const staffDeptLower = String(req.auth?.department || req.auth?.role || '').trim().toLowerCase();
+    const canManageCustomerLifecycle =
+      isSuperAdminActor || (isStaffActor && (staffDeptLower === 'sales' || staffDeptLower === 'sales & onboarding'));
 
-    // CRIT-07 REMEDIATED: Customers can NEVER tamper with wallet balance, account status, or paymentStatus via PATCH!
-    if (!isStaffActor && updates.balance !== undefined) {
+    // CRIT-07 REMEDIATED: Customers and non-SuperAdmin staff can NEVER tamper with wallet balance via PATCH!
+    if (!isSuperAdminActor && updates.balance !== undefined) {
       await SecurityEventLog.create({
         category: 'RBAC_DENIED',
         ipAddress: getClientIp(req),
@@ -2991,7 +3057,18 @@ const handleUpdateCustomerRecord = async (req, res) => {
     const nextCountry = updates.country !== undefined
       ? String(updates.country || '').trim()
       : (String(cust.country || '').trim() || 'India');
-    const nextWebsite = String(updates.website ?? updates.domain ?? cust.website ?? '').trim();
+
+    const websiteExplicitlyUpdated = updates.website !== undefined || updates.domain !== undefined;
+    let nextWebsite = String(cust.website ?? '').trim();
+    if (websiteExplicitlyUpdated) {
+      const nextWebsiteCheck = sanitizeWebsiteUrl(String(updates.website ?? updates.domain ?? '').trim());
+      if (!nextWebsiteCheck.valid) {
+        return res.status(400).json({ ok: false, error: nextWebsiteCheck.error });
+      }
+      nextWebsite = nextWebsiteCheck.url;
+    } else if (/^\s*(javascript|data|vbscript|file):/i.test(nextWebsite)) {
+      nextWebsite = '';
+    }
 
     const evalProf = evaluateCustomerProfileCompletion({
       phone: cust.phone,
@@ -3008,8 +3085,8 @@ const handleUpdateCustomerRecord = async (req, res) => {
         : cust.completedAt,
     });
 
-    const nextStatus = isStaffActor ? (updates.status || cust.status) : cust.status;
-    const nextPayment = isStaffActor
+    const nextStatus = canManageCustomerLifecycle ? (updates.status || cust.status) : cust.status;
+    const nextPayment = canManageCustomerLifecycle
       ? (updates.paymentStatus || updates.payment_status || cust.paymentStatus)
       : cust.paymentStatus;
     const nextProfile = evalProf.isComplete ? 'complete' : 'incomplete';
@@ -3020,7 +3097,14 @@ const handleUpdateCustomerRecord = async (req, res) => {
     let nextPassword = cust.passwordHash;
     let passwordChanged = false;
     if (rawSubmittedPassword) {
-      // SEC-09: Customers MUST prove currentPassword (unless setting a password for the first time on a passwordless OTP account)
+      // Only the customer themselves (with currentPassword proof) or a Super Admin may change a customer's password
+      if (isStaffActor && !isSuperAdminActor) {
+        return res.status(403).json({
+          ok: false,
+          code: 'SUPERADMIN_ONLY',
+          error: 'Only Super Admin can reset another customer password directly.',
+        });
+      }
       if (!isStaffActor) {
         if (rawSubmittedPassword.length < 8) {
           return res.status(400).json({
@@ -3039,7 +3123,7 @@ const handleUpdateCustomerRecord = async (req, res) => {
             });
           }
           const pwdCheck = await verifyPassword(suppliedCurrent, cust.passwordHash);
-          if (!pwdCheck.valid) {
+          if (!pwdCheck.match) {
             return res.status(401).json({
               ok: false,
               code: 'INVALID_CURRENT_PASSWORD',
@@ -3094,8 +3178,15 @@ const handleUpdateCustomerRecord = async (req, res) => {
         const walletCurrency = String(w.currency || 'INR').toUpperCase();
         const currencySym = walletCurrency === 'USD' ? '$' : '₹';
         const minimumDailySpend = walletCurrency === 'INR' ? 550 : walletCurrency === 'USD' ? 10 : null;
+        const maximumDailySpend = walletCurrency === 'INR' ? 500000 : 10000;
         if (minimumDailySpend === null) return res.status(409).json({ ok: false, error: 'Unsupported wallet currency.' });
-        const nextDaily = updates.dailyAdSpend !== undefined ? Math.max(minimumDailySpend, Number(updates.dailyAdSpend)) : Number(w.dailyAdSpend);
+        const rawDaily = updates.dailyAdSpend !== undefined ? Number(updates.dailyAdSpend) : Number(w.dailyAdSpend);
+        if (!Number.isFinite(rawDaily) || rawDaily > maximumDailySpend) {
+          const err = new Error(`Daily ad budget must be between ${currencySym}${minimumDailySpend} and ${currencySym}${maximumDailySpend}.`);
+          err.statusCode = 400;
+          throw err;
+        }
+        const nextDaily = updates.dailyAdSpend !== undefined ? Math.max(minimumDailySpend, Math.round(rawDaily * 100) / 100) : Number(w.dailyAdSpend);
         let nextActive = updates.adCampaignActive !== undefined ? Boolean(updates.adCampaignActive) : Boolean(w.adCampaignActive);
         // Balance override is STRICTLY restricted to Super Admin only
         const nextBal = isSuperAdminActor && updates.balance !== undefined ? Math.max(0, Number(updates.balance)) : undefined;
@@ -3231,6 +3322,21 @@ const handleUpdateCustomerRecord = async (req, res) => {
                 atomicInc.promoTotalUsed = promoUse;
               }
 
+              // Pre-compute exact per-date cash vs promo split for immutable bookedSlots ledger
+              let slotPromoRemaining = promoUse;
+              const slotLedgerEntries = newlyBookedDates.map((dIso) => {
+                const slotPromo = Math.round((Math.min(slotPromoRemaining, nextDaily) + Number.EPSILON) * 100) / 100;
+                slotPromoRemaining = Math.max(0, Math.round((slotPromoRemaining - slotPromo + Number.EPSILON) * 100) / 100);
+                const slotCash = Math.round((Math.max(0, nextDaily - slotPromo) + Number.EPSILON) * 100) / 100;
+                return {
+                  dateIso: dIso,
+                  totalPaid: nextDaily,
+                  cashPaid: slotCash,
+                  promoPaid: slotPromo,
+                  bookedAt: now,
+                };
+              });
+
               const updatedWal = await Wallet.findOneAndUpdate(
                 atomicCond,
                 {
@@ -3245,6 +3351,9 @@ const handleUpdateCustomerRecord = async (req, res) => {
                   $addToSet: {
                     bookedDates: { $each: newlyBookedDates },
                     scheduledDates: { $each: newlyBookedDates },
+                  },
+                  $push: {
+                    bookedSlots: { $each: slotLedgerEntries },
                   },
                 },
                 { new: true, session }
@@ -3963,9 +4072,7 @@ function razorpayBasicAuthHeader() {
 }
 
 function resolvePublicBaseUrl(req) {
-  const hostHeader = req.get('x-forwarded-host') || req.get('host') || 'admafia.marketing';
-  const protoHeader = req.get('x-forwarded-proto') || (hostHeader.includes('localhost') ? 'http' : 'https');
-  return `${protoHeader}://${hostHeader}`;
+  return resolveSafePublicBaseUrl(req);
 }
 
 function verifyRazorpayOrderSignature(orderId, paymentId, signature) {
@@ -4020,142 +4127,106 @@ async function captureRazorpayPaymentIfNeeded(payment) {
   return payment;
 }
 
-app.post('/api/payments/razorpay/order', paymentOrderLimiter, async (req, res) => {
-  try {
-    if (!razorpayKeyId || !razorpayKeySecret) {
-      return res.status(503).json({ ok: false, error: 'Razorpay is not configured on the server.' });
-    }
-    const requestedCustomerId = String(req.body?.customerId || '');
-    if (requestedCustomerId) {
-      const reqCurrency = await getBillingCurrency(requestedCustomerId);
-      if (reqCurrency && reqCurrency !== 'INR') {
-        return res.status(400).json({ ok: false, error: 'Razorpay only supports INR wallets. Use the international USD gateway for this account.' });
+app.post(
+  '/api/payments/razorpay/order',
+  paymentOrderLimiter,
+  requireCustomerSelfOrStaff((req) => req.body?.customerId || req.body?.phone || req.body?.username),
+  async (req, res) => {
+    try {
+      if (!razorpayKeyId || !razorpayKeySecret) {
+        return res.status(503).json({ ok: false, error: 'Razorpay is not configured on the server.' });
       }
-    }
-    const amount = Number(req.body?.amount);
-    if (!Number.isSafeInteger(amount) || amount < 550 || amount > 1000000) {
-      return res.status(400).json({ ok: false, error: 'Enter an amount from ₹550 to ₹10,00,000.' });
-    }
-    const cleanPhone = String(req.body?.phone || req.body?.customerId || '').replace(/\D/g, '').slice(-10);
-    let custDoc = await findCustomerFlexible({
-      id: req.body?.customerId || '',
-      phone: cleanPhone,
-      username: req.body?.username || '',
-    });
+      const amount = Number(req.body?.amount);
+      if (!Number.isSafeInteger(amount) || amount < 550 || amount > 1000000) {
+        return res.status(400).json({ ok: false, error: 'Enter an amount from ₹550 to ₹10,00,000.' });
+      }
 
-    // Security guard: unauthenticated mobile sessions with an expired JWT can pay into an EXISTING registered account,
-    // while creating a brand-new placeholder customer requires an authenticated session.
-    if (!custDoc && !req.auth) {
-      return res.status(401).json({
-        ok: false,
-        code: 'AUTH_REQUIRED',
-        error: 'Session expired. Please sign in again to top up your wallet.',
-      });
-    }
+      // Strict tenant isolation: customer actors ALWAYS bind exclusively to req.auth.actorId
+      let custDoc = null;
+      if (req.auth?.actorType === 'customer') {
+        custDoc = await Customer.findById(req.auth.actorId).lean();
+      } else {
+        const cleanPhone = String(req.body?.phone || req.body?.customerId || '').replace(/\D/g, '').slice(-10);
+        custDoc = await findCustomerFlexible({
+          id: req.body?.customerId || '',
+          phone: cleanPhone,
+          username: req.body?.username || '',
+        });
+      }
 
-    if (!custDoc) {
-      const fallbackPhone = cleanPhone || '9999999999';
-      const newCustId = req.body?.customerId && !String(req.body.customerId).startsWith('rzp_') ? String(req.body.customerId) : `cust_${Date.now()}`;
-      const newName = req.body?.contactPerson || req.body?.username || `Client ${fallbackPhone.slice(-4)}`;
-      await Customer.updateOne(
-        { _id: newCustId },
-        {
-          $setOnInsert: {
-            phone: fallbackPhone,
-            username: req.body?.username || fallbackPhone,
-            contactPerson: newName,
-            companyName: req.body?.companyName || newName,
-            email: req.body?.email || `${fallbackPhone}@client.admafia.marketing`,
-            passwordHash: `$2b$12$${randomBytes(32).toString('hex')}!LOCKED`,
-            status: 'active',
-            paymentStatus: 'pending',
-            registeredAt: new Date(),
+      if (!custDoc) {
+        return res.status(404).json({ ok: false, error: 'Customer account not found.' });
+      }
+
+      const cust = customerSummaryFromDoc(custDoc);
+      const cleanPhone = String(cust.phone || '').replace(/\D/g, '').slice(-10);
+      const billingCurrency = await getBillingCurrency(cust.id);
+      if (billingCurrency && billingCurrency !== 'INR') {
+        return res.status(400).json({ ok: false, error: 'Razorpay only supports INR wallets. International wallet payments are not enabled.' });
+      }
+
+      const receipt = `admafia_${Date.now()}_${randomBytes(3).toString('hex')}`;
+      const source = String(req.body?.source || 'web').slice(0, 40);
+
+      const response = await fetch('https://api.razorpay.com/v1/orders', {
+        method: 'POST',
+        headers: {
+          Authorization: razorpayBasicAuthHeader(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: amount * 100,
+          currency: 'INR',
+          receipt,
+          payment_capture: 1,
+          notes: {
+            customer_id: String(cust.id),
+            customer_phone: cleanPhone || String(cust.phone || ''),
+            customer_username: String(cust.username || ''),
+            checkout_source: source,
           },
-        },
-        { upsert: true }
-      ).catch(() => { });
-      custDoc = await findCustomerFlexible({
-        id: newCustId,
-        phone: fallbackPhone,
-        username: req.body?.username || '',
+        }),
       });
-    }
+      const order = await response.json();
+      if (!response.ok || !order.id) {
+        console.error('[Razorpay] Order creation failed:', order.error?.description || response.status);
+        return res.status(502).json({ ok: false, error: 'Could not start Razorpay checkout. Please try again.' });
+      }
 
-    const cust = custDoc
-      ? customerSummaryFromDoc(custDoc)
-      : {
-        id: req.body?.customerId || `cust_${Date.now()}`,
-        phone: cleanPhone || '9999999999',
-        username: req.body?.username || 'client',
-        contact_person: req.body?.contactPerson || 'Client',
-        company_name: 'Ad Mafia Client',
-        email: `${cleanPhone || 'client'}@admafia.marketing`,
-      };
-    const billingCurrency = await getBillingCurrency(cust.id);
-    if (billingCurrency && billingCurrency !== 'INR') {
-      return res.status(400).json({ ok: false, error: 'Razorpay only supports INR wallets. International wallet payments are not enabled.' });
-    }
-
-    const receipt = `admafia_${Date.now()}_${randomBytes(3).toString('hex')}`;
-    const source = String(req.body?.source || 'web').slice(0, 40);
-
-    const response = await fetch('https://api.razorpay.com/v1/orders', {
-      method: 'POST',
-      headers: {
-        Authorization: razorpayBasicAuthHeader(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        amount: amount * 100,
-        currency: 'INR',
+      // Persist authoritative order mapping in MongoDB so mobile app-switch / tab reloads / closed screens auto-reconcile 100%
+      await upsertRazorpayOrder({
+        orderId: order.id,
+        customerId: cust.id,
+        phone: cleanPhone || cust.phone || '',
+        username: cust.username || '',
+        companyName: cust.company_name || '',
+        contactPerson: cust.contact_person || '',
+        amount,
+        amountPaise: order.amount,
+        currency: order.currency || 'INR',
         receipt,
-        payment_capture: 1,
-        notes: {
-          customer_id: String(cust.id),
-          customer_phone: cleanPhone || String(cust.phone || ''),
-          customer_username: String(cust.username || ''),
-          checkout_source: source,
-        },
-      }),
-    });
-    const order = await response.json();
-    if (!response.ok || !order.id) {
-      console.error('[Razorpay] Order creation failed:', order.error?.description || response.status);
-      return res.status(502).json({ ok: false, error: order.error?.description || 'Could not start Razorpay checkout. Please try again.' });
+        source,
+      }).catch((e) => console.warn('[RazorpayOrder persist warning]', e.message));
+
+      const baseUrl = resolvePublicBaseUrl(req);
+
+      res.status(201).json({
+        ok: true,
+        keyId: razorpayKeyId,
+        orderId: order.id,
+        amount: order.amount,
+        amountRupees: amount,
+        currency: order.currency,
+        callbackUrl: `${baseUrl}/api/payments/razorpay/callback`,
+        customer: cust,
+        mode: razorpayKeyId.startsWith('rzp_live_') ? 'LIVE MODE' : 'TEST MODE',
+      });
+    } catch (err) {
+      console.error('[POST /api/payments/razorpay/order]', err);
+      res.status(500).json({ ok: false, error: sanitizePublicErrorMessage(err) });
     }
-
-    // Persist authoritative order mapping in MongoDB so mobile app-switch / tab reloads / closed screens auto-reconcile 100%
-    await upsertRazorpayOrder({
-      orderId: order.id,
-      customerId: cust.id,
-      phone: cleanPhone || cust.phone || '',
-      username: cust.username || '',
-      companyName: cust.company_name || '',
-      contactPerson: cust.contact_person || '',
-      amount,
-      amountPaise: order.amount,
-      currency: order.currency || 'INR',
-      receipt,
-      source,
-    }).catch((e) => console.warn('[RazorpayOrder persist warning]', e.message));
-
-    const baseUrl = resolvePublicBaseUrl(req);
-
-    res.status(201).json({
-      ok: true,
-      keyId: razorpayKeyId,
-      orderId: order.id,
-      amount: order.amount,
-      amountRupees: amount,
-      currency: order.currency,
-      callbackUrl: `${baseUrl}/api/payments/razorpay/callback`,
-      customer: req.auth ? cust : { id: cust.id },
-      mode: razorpayKeyId.startsWith('rzp_live_') ? 'LIVE MODE' : 'TEST MODE',
-    });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
   }
-});
+);
 
 // Public gateway config for UI (never leaks secrets)
 app.get('/api/payments/razorpay/config', (req, res) => {
@@ -4178,36 +4249,15 @@ app.post(
       if (!Number.isSafeInteger(amount) || amount < 550 || amount > 1000000) {
         return res.status(400).json({ ok: false, error: 'Enter an amount from ₹550 to ₹10,00,000.' });
       }
-      const cleanPhone = String(req.body?.phone || req.body?.customerId || '').replace(/\D/g, '').slice(-10);
-      let custDoc = await findCustomerFlexible({
-        id: req.body?.customerId || '',
-        phone: cleanPhone,
-        username: req.body?.username || '',
-      });
-      if (!custDoc && req.auth && (cleanPhone || req.body?.username)) {
-        const newCustId = req.body?.customerId && !String(req.body.customerId).startsWith('rzp_') ? String(req.body.customerId) : `cust_${Date.now()}`;
-        const newPhone = cleanPhone || '9999999999';
-        const newName = req.body?.contactPerson || req.body?.username || `Client ${newPhone.slice(-4)}`;
-        await Customer.updateOne(
-          { _id: newCustId },
-          {
-            $setOnInsert: {
-              phone: newPhone,
-              username: req.body?.username || newPhone,
-              contactPerson: newName,
-              companyName: req.body?.companyName || newName,
-              email: req.body?.email || `${newPhone}@client.admafia.marketing`,
-              passwordHash: `$2b$12$${randomBytes(32).toString('hex')}!LOCKED`,
-              status: 'active',
-              paymentStatus: 'pending',
-              registeredAt: new Date(),
-            },
-          },
-          { upsert: true }
-        ).catch(() => { });
+      // Strict tenant isolation: customers can ONLY generate payment links for their own account
+      let custDoc = null;
+      if (req.auth?.actorType === 'customer') {
+        custDoc = await Customer.findById(req.auth.actorId).lean();
+      } else {
+        const cleanPhone = String(req.body?.phone || req.body?.customerId || '').replace(/\D/g, '').slice(-10);
         custDoc = await findCustomerFlexible({
-          id: newCustId,
-          phone: newPhone,
+          id: req.body?.customerId || '',
+          phone: cleanPhone,
           username: req.body?.username || '',
         });
       }
@@ -4215,6 +4265,7 @@ app.post(
         return res.status(404).json({ ok: false, error: 'Customer account not found.' });
       }
       const cust = customerSummaryFromDoc(custDoc);
+      const cleanPhone = String(cust.phone || '').replace(/\D/g, '').slice(-10);
 
       const billingCurrency = await getBillingCurrency(cust.id);
       if (billingCurrency && billingCurrency !== 'INR') {
@@ -4437,36 +4488,47 @@ async function reconcileAndCaptureRazorpayOrder({
       return { ok: false, status: 'below_minimum', error: 'Payment amount is below minimum ₹550.' };
     }
 
+    // Authoritative customer resolution: NEVER allow untrusted caller customerId/phone to override Razorpay order/payment notes
     let resolvedCustomerId =
       orderDoc?.customerId ||
-      customerId ||
       winningPayment.notes?.customer_id ||
       '';
     let resolvedPhone = String(
       orderDoc?.phone ||
-      phone ||
       winningPayment.notes?.customer_phone ||
       winningPayment.contact ||
-      resolvedCustomerId
+      ''
     )
       .replace(/\D/g, '')
       .slice(-10);
     const resolvedUsername =
-      orderDoc?.username || username || winningPayment.notes?.customer_username || '';
+      orderDoc?.username || winningPayment.notes?.customer_username || '';
 
-    if (!resolvedCustomerId && !resolvedPhone && winningPayment.email) {
+    if (!resolvedCustomerId && (winningPayment.order_id || cleanOrderId)) {
+      const byOrder = await findPaymentCustomerByOrder(winningPayment.order_id || cleanOrderId).catch(() => null);
+      if (byOrder?.customerId) resolvedCustomerId = byOrder.customerId;
+    }
+    if (!resolvedCustomerId && resolvedPhone) {
+      const byPhone = await Customer.findOne({ phone: resolvedPhone }).select('_id phone').lean().catch(() => null);
+      if (byPhone) resolvedCustomerId = byPhone._id;
+    }
+    if (!resolvedCustomerId && winningPayment.email) {
       const byEmail = await findCustomerByEmailExact(winningPayment.email).catch(() => null);
       if (byEmail) {
         resolvedCustomerId = byEmail._id;
         resolvedPhone = String(byEmail.phone || '').replace(/\D/g, '').slice(-10);
       }
     }
-    if (!resolvedCustomerId && (winningPayment.order_id || cleanOrderId)) {
-      const byOrder = await findPaymentCustomerByOrder(winningPayment.order_id || cleanOrderId).catch(() => null);
-      if (byOrder?.customerId) resolvedCustomerId = byOrder.customerId;
+
+    if (!resolvedCustomerId) {
+      return {
+        ok: false,
+        status: 'unresolved_customer',
+        error: 'Unable to match this payment to a verified customer account.',
+      };
     }
 
-    const targetCustId = resolvedCustomerId || `cust_${resolvedPhone || Date.now()}`;
+    const targetCustId = resolvedCustomerId;
     const billingCurrency = await getBillingCurrency(targetCustId);
     if (billingCurrency && billingCurrency !== 'INR') {
       return { ok: false, status: 'invalid_wallet_currency', error: 'Razorpay cannot credit a non-INR wallet.' };
@@ -4531,7 +4593,7 @@ async function reconcileAndCaptureRazorpayOrder({
       failedAttempt.error_description ||
       failedAttempt.error_reason ||
       'Payment declined by bank or UPI app';
-    const failCustId = orderDoc?.customerId || customerId || failedAttempt.notes?.customer_id || '';
+    const failCustId = orderDoc?.customerId || failedAttempt.notes?.customer_id || '';
     if (cleanOrderId) {
       await markRazorpayOrderStatus(cleanOrderId, {
         status: 'failed',
@@ -4613,9 +4675,10 @@ app.all('/api/payments/razorpay/callback', async (req, res) => {
       const effectiveOrderId = orderId || metaOrderId;
       const effectivePaymentId = paymentId || metaPaymentId;
 
-      if (paymentId && orderId && signature) {
-        if (!verifyRazorpayOrderSignature(orderId, paymentId, signature)) {
-          console.warn('[Razorpay Callback] Invalid Standard Order HMAC signature:', orderId, paymentId);
+      // Require valid HMAC signature whenever paymentId + orderId are presented on callback
+      if (paymentId && orderId) {
+        if (!signature || !verifyRazorpayOrderSignature(orderId, paymentId, signature)) {
+          console.warn('[Razorpay Callback] Missing or invalid Standard Order HMAC signature:', orderId, paymentId);
           return res.redirect(
             303,
             `${baseUrl}/app/lead?payment_status=failed&order_id=${encodeURIComponent(orderId)}&reason=Invalid+payment+signature#app/wallet`
@@ -4623,7 +4686,7 @@ app.all('/api/payments/razorpay/callback', async (req, res) => {
         }
       }
 
-      // Always reconcile server-to-server against Razorpay (even on error callbacks, an earlier UPI attempt may have paid!)
+      // Always reconcile server-to-server against Razorpay API; NEVER trust raw untrusted error params to mutate DB state
       if (effectiveOrderId || effectivePaymentId) {
         const rec = await reconcileAndCaptureRazorpayOrder({
           orderId: effectiveOrderId,
@@ -4635,63 +4698,56 @@ app.all('/api/payments/razorpay/callback', async (req, res) => {
             `${baseUrl}/app/lead?payment_status=success&payment_id=${encodeURIComponent(rec.paymentId)}&order_id=${encodeURIComponent(rec.orderId || '')}&amount=${rec.amount}#app/wallet`
           );
         }
-        const failMsg = rec.reason || rawErrDesc || 'Payment cancelled or declined before bank confirmation';
-        if (effectiveOrderId && rawErrDesc && rec.status !== 'failed') {
-          await markRazorpayOrderStatus(effectiveOrderId, {
-            status: 'failed',
-            paymentId: effectivePaymentId || null,
-            failureReason: failMsg,
-          }).catch(() => { });
-        }
+        const failMsg = rec.reason || 'Payment cancelled or declined before bank confirmation';
         return res.redirect(
           303,
           `${baseUrl}/app/lead?payment_status=failed&order_id=${encodeURIComponent(effectiveOrderId || '')}&payment_id=${encodeURIComponent(effectivePaymentId || '')}&reason=${encodeURIComponent(failMsg)}#app/wallet`
         );
       }
 
-      const fallbackFail = rawErrDesc || 'Payment cancelled or declined';
       return res.redirect(
         303,
-        `${baseUrl}/app/lead?payment_status=failed&reason=${encodeURIComponent(fallbackFail)}#app/wallet`
+        `${baseUrl}/app/lead?payment_status=failed&reason=Payment+cancelled+or+declined#app/wallet`
       );
     }
 
     // -------------------------------------------------------------------------
     // BRANCH B: Hosted Payment Link Callback (`payment_link_id` flow)
     // -------------------------------------------------------------------------
-    if (signature && paymentLinkId && linkRefId && linkStatus && paymentId) {
+    if (paymentLinkId && linkRefId && linkStatus && paymentId) {
       const payload = `${paymentLinkId}|${linkRefId}|${linkStatus}|${paymentId}`;
       const expected = createHmac('sha256', razorpayKeySecret).update(payload).digest('hex');
       let valid = false;
       try {
-        valid = timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
+        valid = Boolean(signature) && expected.length === signature.length && timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
       } catch {
         valid = false;
       }
       if (!valid) {
-        console.warn('[Razorpay Callback] Invalid Payment Link HMAC signature:', signature);
+        console.warn('[Razorpay Callback] Missing or invalid Payment Link HMAC signature');
         return res.redirect(303, `${baseUrl}/app/lead?payment_status=failed&reason=Invalid+payment+signature#app/wallet`);
       }
     }
 
     if ((linkStatus && linkStatus !== 'paid') || !paymentId) {
       const failReason = linkStatus === 'cancelled' ? 'Payment Cancelled' : (linkStatus === 'failed' ? 'Transaction Failed' : 'Payment cancelled or declined');
-      let customerId = null;
+      // Only record a failure row when Razorpay API authoritatively confirms the link is cancelled/expired
       if (paymentLinkId) {
         try {
           const plinkResp = await fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(paymentLinkId)}`, {
             headers: { Authorization: razorpayBasicAuthHeader() },
           });
           const plinkData = await plinkResp.json();
-          customerId = plinkData?.notes?.customer_id;
+          const verifiedCustId = plinkData?.notes?.customer_id;
+          const verifiedStatus = String(plinkData?.status || '').toLowerCase();
+          if (plinkResp.ok && verifiedCustId && ['cancelled', 'expired'].includes(verifiedStatus)) {
+            await insertCallbackFailureRow({
+              customerId: verifiedCustId,
+              referenceUtr: paymentId || `FAIL_${paymentLinkId}`,
+              description: `Online recharge ${verifiedStatus}`,
+            }).catch(() => { });
+          }
         } catch { }
-      }
-      if (customerId) {
-        await insertCallbackFailureRow({
-          customerId,
-          referenceUtr: paymentId || `FAIL_${Date.now()}`,
-          description: `Online recharge ${failReason.toLowerCase()}`,
-        }).catch(() => { });
       }
       return res.redirect(303, `${baseUrl}/app/lead?payment_status=failed&reason=${encodeURIComponent(failReason)}#app/wallet`);
     }
@@ -4757,7 +4813,7 @@ app.all('/api/payments/razorpay/callback', async (req, res) => {
     );
   } catch (err) {
     console.error('[Razorpay Callback Error]', err);
-    return res.redirect(303, `${baseUrl}/app/lead?payment_status=failed&reason=${encodeURIComponent(err.message)}#app/wallet`);
+    return res.redirect(303, `${baseUrl}/app/lead?payment_status=failed&reason=Payment+verification+failed#app/wallet`);
   }
 });
 
@@ -4767,7 +4823,7 @@ app.post('/api/payments/razorpay/verify', paymentVerifyLimiter, async (req, res)
     if (!razorpayKeySecret) {
       return res.status(503).json({ ok: false, error: 'Razorpay is not configured on the server.' });
     }
-    const { orderId, paymentId, signature, customerId, phone, username } = req.body || {};
+    const { orderId, paymentId, signature } = req.body || {};
     if (!orderId || !paymentId || !signature) {
       return res.status(400).json({ ok: false, error: 'Missing Razorpay payment verification details.' });
     }
@@ -4780,9 +4836,6 @@ app.post('/api/payments/razorpay/verify', paymentVerifyLimiter, async (req, res)
     const rec = await reconcileAndCaptureRazorpayOrder({
       orderId,
       paymentId,
-      customerId,
-      phone,
-      username,
     });
 
     if (!rec.ok) {
@@ -4796,11 +4849,11 @@ app.post('/api/payments/razorpay/verify', paymentVerifyLimiter, async (req, res)
       });
     }
 
-    // Only include full customer / invoice objects if the caller holds a valid session for that customer or staff
+    // Only expose walletBalance / transaction / customer / invoice to an authenticated owner or staff
     const canViewDetails =
       req.auth &&
       (req.auth.actorType === 'staff' ||
-        String(req.auth.sub || '') === String(rec.creditResult?.customerId || ''));
+        String(req.auth.actorId || req.auth.sub || '') === String(rec.creditResult?.customerId || ''));
 
     if (canViewDetails) {
       return res.status(200).json(rec.creditResult);
@@ -4809,13 +4862,11 @@ app.post('/api/payments/razorpay/verify', paymentVerifyLimiter, async (req, res)
     return res.status(200).json({
       ok: true,
       alreadyCredited: Boolean(rec.creditResult?.alreadyCredited),
-      walletBalance: rec.creditResult?.walletBalance,
-      transaction: rec.creditResult?.transaction || null,
-      message: rec.creditResult?.message || 'Payment verified and credited.',
+      message: 'Payment verified and credited. Please sign in to view your updated balance.',
     });
   } catch (err) {
     console.error('[Razorpay Verify Handler Error]', err);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: sanitizePublicErrorMessage(err) });
   }
 });
 
@@ -4835,13 +4886,17 @@ app.post('/api/payments/razorpay/reconcile', paymentOrderLimiter, async (req, re
     if (!trackedOrder && !req.auth) {
       return res.status(404).json({ ok: false, error: 'Order not found for reconciliation.' });
     }
+    if (
+      trackedOrder &&
+      req.auth?.actorType === 'customer' &&
+      String(trackedOrder.customerId || '') !== String(req.auth.actorId || '')
+    ) {
+      return res.status(403).json({ ok: false, error: 'Forbidden: Order belongs to another account.' });
+    }
 
     const rec = await reconcileAndCaptureRazorpayOrder({
       orderId,
       paymentId,
-      customerId: trackedOrder?.customerId || req.body?.customerId,
-      phone: trackedOrder?.phone || req.body?.phone,
-      username: trackedOrder?.username || req.body?.username,
     });
 
     if (!rec.ok) {
@@ -4852,7 +4907,7 @@ app.post('/api/payments/razorpay/reconcile', paymentOrderLimiter, async (req, re
       const canViewDetails =
         req.auth &&
         (req.auth.actorType === 'staff' ||
-          String(req.auth.sub || '') === String(rec.creditResult?.customerId || ''));
+          String(req.auth.actorId || req.auth.sub || '') === String(rec.creditResult?.customerId || ''));
 
       return res.status(200).json({
         ok: true,
@@ -4860,11 +4915,11 @@ app.post('/api/payments/razorpay/reconcile', paymentOrderLimiter, async (req, re
         orderId: rec.orderId,
         paymentId: rec.paymentId,
         amount: rec.amount,
-        walletBalance: rec.creditResult?.walletBalance,
         alreadyCredited: Boolean(rec.creditResult?.alreadyCredited),
-        transaction: rec.creditResult?.transaction || null,
         ...(canViewDetails
           ? {
+            walletBalance: rec.creditResult?.walletBalance,
+            transaction: rec.creditResult?.transaction || null,
             customer: rec.creditResult?.customer || null,
             invoice: rec.creditResult?.invoice || null,
           }
@@ -4883,7 +4938,7 @@ app.post('/api/payments/razorpay/reconcile', paymentOrderLimiter, async (req, re
     });
   } catch (err) {
     console.error('[POST /api/payments/razorpay/reconcile]', err);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: sanitizePublicErrorMessage(err) });
   }
 });
 
@@ -5231,18 +5286,29 @@ app.post(
   async (req, res) => {
     try {
       const { customerId, phone, username, amount, activeDays, force, manual } = req.body || {};
-      const cleanPhone = String(phone || customerId || '').replace(/\D/g, '').slice(-10);
-
-      const cust = await findCustomerFlexible({
-        id: customerId || '',
-        phone: cleanPhone,
-        username: username || '',
-      });
+      // Strict tenant isolation: customers can ONLY deduct from their own authenticated account
+      let cust = null;
+      if (req.auth?.actorType === 'customer') {
+        cust = await Customer.findById(req.auth.actorId).lean();
+      } else {
+        const cleanPhone = String(phone || customerId || '').replace(/\D/g, '').slice(-10);
+        cust = await findCustomerFlexible({
+          id: customerId || '',
+          phone: cleanPhone,
+          username: username || '',
+        });
+      }
       if (!cust) {
         return res.status(404).json({ ok: false, error: 'Customer not found' });
       }
 
-      if (req.auth?.actorType === 'customer') {
+      const isCustomerActor = req.auth?.actorType === 'customer';
+      const staffDeptLower = String(req.auth?.department || req.auth?.role || '').trim().toLowerCase();
+      const canUseForceFlags =
+        req.auth?.actorType === 'staff' &&
+        (isSuperAdminAuth(req.auth) || staffDeptLower === 'marketing' || staffDeptLower === 'marketing & growth');
+
+      if (isCustomerActor) {
         const kTodayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
         const walCheck = await Wallet.findOne({ customerId: cust._id })
           .select('bookedDates lastDeductedAt')
@@ -5268,8 +5334,8 @@ app.post(
         cust,
         amount,
         activeDays,
-        force,
-        manual,
+        force: canUseForceFlags ? Boolean(force) : false,
+        manual: canUseForceFlags ? Boolean(manual) : false,
       });
 
       const unlockOut = await settleTodayAndUnlockHeldLeadsIfFunded(cust._id, {
@@ -5296,14 +5362,19 @@ app.post(
 app.get('/api/leads', requireAuth, async (req, res) => {
   try {
     // Enforce strict tenant isolation + hide held Line-Up leads when queried by a customer
+    // Strict multi-tenant isolation: customers NEVER inherit query phone/username filters (prevents cross-tenant lead dump)
     const scopedQuery =
       req.auth.actorType === 'customer'
-        ? { ...req.query, customerId: req.auth.customerId || req.auth.sub, excludeHeld: true }
+        ? {
+          customerId: String(req.auth.customerId || req.auth.actorId || req.auth.sub),
+          excludeHeld: true,
+          strictCustomerScope: true,
+        }
         : req.query || {};
     const rows = await listLeadRows(scopedQuery);
     res.json({ ok: true, leads: rows.map(mapLeadRow) });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: sanitizePublicErrorMessage(err) });
   }
 });
 
@@ -5372,38 +5443,46 @@ app.post('/api/leads', requireStaff(['sales', 'super admin', 'marketing']), asyn
 
 app.patch('/api/leads/:id', requireAuth, async (req, res) => {
   try {
-    if (req.auth.actorType === 'customer') {
+    const isCustomerActor = req.auth.actorType === 'customer';
+    const selfId = String(req.auth.customerId || req.auth.actorId || req.auth.sub);
+
+    if (isCustomerActor) {
+      // Strictly resolve by exact _id (NEVER fall back to buyer phone lookup for customer actors)
       const targetLead = await Lead.findById(req.params.id)
-        .select('customerId customerPhone deliveryStatus')
+        .select('customerId deliveryStatus')
         .lean();
-      if (targetLead) {
-        const selfId = String(req.auth.customerId || req.auth.sub);
-        const selfPhone = String(req.auth.phone || '').slice(-10);
-        if (targetLead.customerId !== selfId && (!selfPhone || targetLead.customerPhone !== selfPhone)) {
-          return res.status(403).json({ ok: false, error: 'Access denied: lead belongs to another workspace.' });
-        }
-        if (targetLead.deliveryStatus === 'held') {
-          return res.status(403).json({
-            ok: false,
-            error: 'This enquiry is locked until Today’s wallet delivery budget is settled.',
-          });
-        }
+      if (!targetLead) {
+        return res.status(404).json({ ok: false, error: 'Lead not found' });
+      }
+      if (String(targetLead.customerId || '') !== selfId) {
+        return res.status(403).json({ ok: false, error: 'Access denied: lead belongs to another workspace.' });
+      }
+      if (targetLead.deliveryStatus === 'held') {
+        return res.status(403).json({
+          ok: false,
+          error: 'This enquiry is locked until Today’s wallet delivery budget is settled.',
+        });
       }
     }
-    const updatedRow = await updateLeadAndSyncAssignment(req.params.id, req.body || {});
+
+    const updatedRow = await updateLeadAndSyncAssignment(req.params.id, req.body || {}, {
+      isStaff: req.auth.actorType === 'staff',
+      scopedCustomerId: isCustomerActor ? selfId : '',
+      disablePhoneFallback: isCustomerActor,
+    });
     if (!updatedRow) {
       return res.status(404).json({ ok: false, error: 'Lead not found' });
     }
     res.json({ ok: true, lead: mapLeadRow(updatedRow) });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(err.statusCode || 500).json({ ok: false, error: sanitizePublicErrorMessage(err) });
   }
 });
 
 // =============================================================================
 // 6. PAYMENTS, INVOICES, VERIFICATIONS, QUERIES, TASKS & GROUPS
 // =============================================================================
-app.get('/api/payments', requireStaff(), async (req, res) => {
+app.get('/api/payments', requireStaff(['sales', 'marketing', 'finance', 'super admin']), async (req, res) => {
   try {
     const rows = await listPaymentRecordRows();
     res.json({ ok: true, payments: rows.map(mapPaymentRecordRow) });
@@ -5439,7 +5518,7 @@ app.get('/api/invoices', requireAuth, async (req, res) => {
   }
 });
 
-app.get('/api/verifications', requireStaff(), async (req, res) => {
+app.get('/api/verifications', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const rows = await listPendingVerificationRows();
     const verifications = rows.map((r) => ({
@@ -5502,7 +5581,7 @@ app.post('/api/queries', requireAuth, async (req, res) => {
   }
 });
 
-app.patch('/api/queries/:id', requireStaff(), async (req, res) => {
+app.patch('/api/queries/:id', requireStaff(['sales', 'support', 'super admin']), async (req, res) => {
   try {
     const out = await updateSupportQueryRow(req.params.id, req.body || {});
     if (out.notFound) {
@@ -5515,7 +5594,7 @@ app.patch('/api/queries/:id', requireStaff(), async (req, res) => {
   }
 });
 
-app.delete('/api/queries/:id', requireStaff(), async (req, res) => {
+app.delete('/api/queries/:id', requireStaff(['sales', 'support', 'super admin']), async (req, res) => {
   try {
     const deletedCount = await deleteSupportQueryById(req.params.id);
     res.json({ ok: true, deletedCount });
@@ -5525,7 +5604,7 @@ app.delete('/api/queries/:id', requireStaff(), async (req, res) => {
   }
 });
 
-app.post('/api/tasks', requireStaff(), async (req, res) => {
+app.post('/api/tasks', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const task = await createSalesTaskRow(req.body || {});
     res.status(201).json({ ok: true, task });
@@ -5539,7 +5618,7 @@ app.post('/api/tasks', requireStaff(), async (req, res) => {
 // =============================================================================
 
 // List all Customer Groups with dynamic counts
-app.get('/api/groups', requireStaff(), async (req, res) => {
+app.get('/api/groups', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const groups = await getGroupEligibilityCounts();
     res.json({ ok: true, groups: groups.map(mapGroupRow) });
@@ -5550,7 +5629,7 @@ app.get('/api/groups', requireStaff(), async (req, res) => {
 });
 
 // List all categories and customer groups with live eligible customer counts
-app.get('/api/categories', requireStaff(), async (req, res) => {
+app.get('/api/categories', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const { categories, groups } = await getCategoryEligibilityCounts();
     res.json({
@@ -5565,7 +5644,7 @@ app.get('/api/categories', requireStaff(), async (req, res) => {
 });
 
 // Preview eligible recipients by category or group
-app.get('/api/categories/preview', requireStaff(), async (req, res) => {
+app.get('/api/categories/preview', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const targetCat = String(req.query.category || '').trim();
     const targetGroupId = String(req.query.groupId || '').trim();
@@ -5599,7 +5678,7 @@ app.get('/api/categories/preview', requireStaff(), async (req, res) => {
 });
 
 // Create a new Customer Group
-app.post('/api/groups', requireStaff(), async (req, res) => {
+app.post('/api/groups', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const { name } = req.body || {};
     if (!name || typeof name !== 'string' || !name.trim()) {
@@ -5616,7 +5695,7 @@ app.post('/api/groups', requireStaff(), async (req, res) => {
 });
 
 // Update an existing Customer Group
-app.put('/api/groups/:id', requireStaff(), async (req, res) => {
+app.put('/api/groups/:id', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const row = await updateCustomerGroupRow(req.params.id, req.body || {});
     if (!row) {
@@ -5632,7 +5711,7 @@ app.put('/api/groups/:id', requireStaff(), async (req, res) => {
 });
 
 // Delete a Customer Group
-app.delete('/api/groups/:id', requireStaff(), async (req, res) => {
+app.delete('/api/groups/:id', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     await deleteCustomerGroupCascade(req.params.id);
     res.json({ ok: true, message: 'Group deleted successfully' });
@@ -5642,7 +5721,7 @@ app.delete('/api/groups/:id', requireStaff(), async (req, res) => {
 });
 
 // List members of a Customer Group
-app.get('/api/groups/:id/members', requireStaff(), async (req, res) => {
+app.get('/api/groups/:id/members', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const members = await listGroupMembers(req.params.id);
     res.json({ ok: true, members });
@@ -5652,7 +5731,7 @@ app.get('/api/groups/:id/members', requireStaff(), async (req, res) => {
 });
 
 // Assign customers to a Customer Group (Batch assignment)
-app.post('/api/groups/:id/members', requireStaff(), async (req, res) => {
+app.post('/api/groups/:id/members', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const { customerIds = [] } = req.body || {};
     if (!Array.isArray(customerIds) || customerIds.length === 0) {
@@ -5676,7 +5755,7 @@ app.post('/api/groups/:id/members', requireStaff(), async (req, res) => {
 });
 
 // Remove customer from a Customer Group
-app.delete('/api/groups/:id/members/:customerId', requireStaff(), async (req, res) => {
+app.delete('/api/groups/:id/members/:customerId', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     await removeGroupMember(req.params.id, req.params.customerId);
     res.json({ ok: true, message: 'Customer removed from group successfully' });
@@ -5686,7 +5765,7 @@ app.delete('/api/groups/:id/members/:customerId', requireStaff(), async (req, re
 });
 
 // Preview distribution recipients for a group
-app.get('/api/groups/:id/preview-recipients', requireStaff(), async (req, res) => {
+app.get('/api/groups/:id/preview-recipients', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const groupId = req.params.id;
     const masterLeadId = String(req.query.masterLeadId || '').trim() || null;
@@ -5840,7 +5919,7 @@ app.post('/api/leads/distribute', requireStaff(['sales', 'marketing', 'super adm
 });
 
 // Lead Distribution History & Tracking
-app.get('/api/leads/distribution-history', requireStaff(), async (req, res) => {
+app.get('/api/leads/distribution-history', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const history = await listDistributionHistory();
     res.json({ ok: true, history });
@@ -5850,7 +5929,7 @@ app.get('/api/leads/distribution-history', requireStaff(), async (req, res) => {
 });
 
 // Inspect a specific distribution's recipient-level status
-app.get('/api/leads/distribution-history/:id', requireStaff(), async (req, res) => {
+app.get('/api/leads/distribution-history/:id', requireStaff(['sales', 'marketing', 'super admin']), async (req, res) => {
   try {
     const detail = await getDistributionDetail(req.params.id);
     if (!detail) {
@@ -5871,7 +5950,10 @@ app.patch('/api/lead-assignments/:id', requireAuth, async (req, res) => {
   try {
     if (req.auth.actorType === 'customer') {
       const existingAsgn = await LeadAssignment.findById(req.params.id).select('customerId').lean();
-      if (existingAsgn && existingAsgn.customerId !== (req.auth.customerId || req.auth.sub)) {
+      if (!existingAsgn) {
+        return res.status(404).json({ ok: false, error: 'Lead assignment not found' });
+      }
+      if (String(existingAsgn.customerId || '') !== String(req.auth.customerId || req.auth.sub)) {
         return res.status(403).json({ ok: false, error: 'Access denied: assignment belongs to another workspace.' });
       }
     }

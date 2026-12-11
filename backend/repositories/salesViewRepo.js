@@ -720,6 +720,7 @@ export function systemUserToRow(u) {
     department: u.department || '',
     permissions: u.permissions,
     status: u.status,
+    token_version: Number(u.tokenVersion ?? 1),
     last_login_at: u.lastLoginAt ?? null,
   };
 }

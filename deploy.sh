@@ -239,6 +239,9 @@ main() {
 
   # 4. Build & Launch Pure Docker Compose Stack
   echo "🐳 [4/5] Building & updating Docker Compose services..."
+  # Ensure non-root backend container (`USER node`, uid 1000) can safely read/write persistent uploads & backups (zero data loss)
+  mkdir -p "${APP_DIR}/backend/uploads/marketing" "${APP_DIR}/backups"
+  chown -R 1000:1000 "${APP_DIR}/backend/uploads" "${APP_DIR}/backups" 2>/dev/null || true
   docker compose -f "${COMPOSE_FILE}" up -d mongo redis
 
   if [[ "${NO_CACHE}" -eq 1 ]]; then

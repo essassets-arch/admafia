@@ -5,7 +5,8 @@
  *  2. Google Firebase Cloud Messaging (FCM HTTP v1) Web Push + Service Worker bridge
  */
 
-import crmApi, { getActiveAuthToken } from './crmApi';
+import crmApi, { getActiveAuthToken, hasActiveAuthSession } from './crmApi';
+import { sanitizeInternalRoute } from '../utils/urlSecurity';
 
 let cachedConfig = null;
 const recentlyShownTags = new Map();
@@ -108,7 +109,7 @@ export async function triggerDesktopOsNotification(data) {
     n.onclick = () => {
       window.focus();
       if (deepLink) {
-        window.location.href = deepLink;
+        window.location.href = sanitizeInternalRoute(deepLink, '/portal');
       }
     };
   } catch {
@@ -239,10 +240,23 @@ export function subscribeToRealtimeNotifications({ onNotification, onStatusChang
 
   const connect = () => {
     if (closed) return;
-    const token = getActiveAuthToken();
-    if (!token) return;
+    if (!hasActiveAuthSession() && !getActiveAuthToken()) return;
 
-    const streamUrl = `${getStreamBaseUrl()}/notifications/stream?token=${encodeURIComponent(token)}`;
+    const p = (window.location.pathname || '').toLowerCase();
+    const h = (window.location.hash || '').toLowerCase();
+    const isStaffSurface =
+      p.startsWith('/superadmin') ||
+      p.startsWith('/admin') ||
+      p.startsWith('/sales') ||
+      p.startsWith('/marketing') ||
+      p.startsWith('/graphics') ||
+      h.startsWith('#superadmin') ||
+      h.startsWith('#sales') ||
+      h.startsWith('#marketing') ||
+      h.startsWith('#graphics');
+
+    // Authenticate SSE purely via HttpOnly cookie (`withCredentials: true`) — NEVER pass JWT in URL query string!
+    const streamUrl = `${getStreamBaseUrl()}/notifications/stream${isStaffSurface ? '?scope=staff' : ''}`;
     try {
       es = new EventSource(streamUrl, { withCredentials: true });
     } catch (e) {

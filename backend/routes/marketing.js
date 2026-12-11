@@ -22,6 +22,8 @@ import {
   HttpError,
 } from '../repositories/marketingRepo.js';
 import { validateMediaUploadMagicBytes } from '../middleware/securityMiddleware.js';
+import { normalizeDepartmentKey } from '../middleware/authMiddleware.js';
+import { sanitizeMediaUrl, sanitizePublicErrorMessage } from '../utils/urlSecurity.js';
 import { storeMediaAsset } from '../services/storageProvider.js';
 import { recordOutboxEvent } from '../services/outboxWorker.js';
 import {
@@ -35,6 +37,23 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const marketingRouter = express.Router();
+
+// Strict least-privilege split: Graphics staff may ONLY access POST /media/upload on this router,
+// never marketing post approval/editing, campaign controls, pacing, or customer wallet ledgers.
+marketingRouter.use((req, res, next) => {
+  const deptKey = req.auth?.departmentKey || normalizeDepartmentKey(req.auth?.department, req.auth?.role);
+  if (deptKey === 'superadmin' || deptKey === 'marketing') {
+    return next();
+  }
+  if (deptKey === 'graphics' && req.method === 'POST' && req.path === '/media/upload') {
+    return next();
+  }
+  return res.status(403).json({
+    ok: false,
+    code: 'FORBIDDEN_DEPARTMENT',
+    error: 'Access denied: Marketing or Super Admin privileges required for this action.',
+  });
+});
 
 // Ensure uploads/marketing directory exists
 const uploadDir = path.join(__dirname, '..', 'uploads', 'marketing');
@@ -1056,7 +1075,14 @@ marketingRouter.post('/posts', async (req, res) => {
     const allowedInitialStatuses = ['Pending Graphics', 'Pending Verification', 'Draft'];
     const finalStatus = allowedInitialStatuses.includes(status) ? status : 'Draft';
     const subTime = finalStatus === 'Pending Verification' ? now : null;
-    const hasUploadedMedia = Boolean(mediaUrl && String(mediaUrl).trim());
+
+    const mediaCheck = sanitizeMediaUrl(mediaUrl, { allowEmpty: true });
+    if (!mediaCheck.valid) {
+      return res.status(400).json({ ok: false, error: mediaCheck.error });
+    }
+    const safeMediaUrl = mediaCheck.url;
+    const hasUploadedMedia = Boolean(safeMediaUrl);
+    const verifiedSubmittedBy = String(req.auth?.fullName || req.auth?.username || submittedBy || 'Marketing Staff').trim();
 
     await MarketingPost.create({
       _id: postId,
@@ -1068,7 +1094,7 @@ marketingRouter.post('/posts', async (req, res) => {
       caption: effectiveCaption,
       hashtags,
       callToAction,
-      mediaUrl,
+      mediaUrl: safeMediaUrl,
       mediaType,
       creativeFormat,
       creativeInstructions: String(creativeInstructions || '').trim(),
@@ -1080,10 +1106,10 @@ marketingRouter.post('/posts', async (req, res) => {
       requestedAt: now,
       artworkUploadedAt: hasUploadedMedia ? now : null,
       status: finalStatus,
-      submittedBy,
+      submittedBy: verifiedSubmittedBy,
       submittedAt: subTime,
       currentRevisionNumber: 1,
-      createdBy: submittedBy,
+      createdBy: verifiedSubmittedBy,
     });
 
     if (finalStatus === 'Pending Graphics') {
@@ -1175,6 +1201,15 @@ marketingRouter.patch('/posts/:id', async (req, res) => {
       nextRev += 1;
     }
 
+    let safePatchedMediaUrl = null;
+    if (mediaUrl !== undefined) {
+      const patchMediaCheck = sanitizeMediaUrl(mediaUrl, { allowEmpty: true });
+      if (!patchMediaCheck.valid) {
+        return res.status(400).json({ ok: false, error: patchMediaCheck.error });
+      }
+      safePatchedMediaUrl = patchMediaCheck.url;
+    }
+
     const set = coalesceSet({
       title: title !== undefined ? title.trim() : null,
       platform: platform || null,
@@ -1182,7 +1217,7 @@ marketingRouter.patch('/posts/:id', async (req, res) => {
       caption: caption !== undefined ? caption.trim() : null,
       hashtags: hashtags !== undefined ? hashtags : null,
       callToAction: callToAction !== undefined ? callToAction : null,
-      mediaUrl: mediaUrl !== undefined ? mediaUrl : null,
+      mediaUrl: safePatchedMediaUrl,
       mediaType: mediaType || null,
       language: language || null,
       campaignAssociation: campaignAssociation !== undefined ? campaignAssociation : null,
@@ -1560,8 +1595,8 @@ marketingRouter.post('/media/upload', async (req, res) => {
       });
     }
 
-    // Positive Magic-Byte Verification (PNG / JPEG / WebP / GIF / MP4) + Script Block
-    const magicCheck = validateMediaUploadMagicBytes(base64Data);
+    // Positive Magic-Byte Verification (PNG / JPEG / WebP / GIF / MP4 / WebM) + strict declared MIME match
+    const magicCheck = validateMediaUploadMagicBytes(base64Data, contentType, { allowPdf: false });
     if (!magicCheck.valid) {
       return res.status(415).json({
         ok: false,
@@ -1569,12 +1604,15 @@ marketingRouter.post('/media/upload', async (req, res) => {
       });
     }
 
-    const safeName = `media_${Date.now()}_${Math.random().toString(36).substr(2, 6)}${userExt}`;
+    // Derive stored file extension & Content-Type strictly from verified binary magic bytes (never caller extension)
+    const verifiedExt = `.${magicCheck.detectedExt}`;
+    const verifiedMime = magicCheck.detectedMime;
+    const safeName = `media_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${verifiedExt}`;
     const stored = await storeMediaAsset({
       folder: 'marketing',
       fileName: safeName,
       buffer,
-      contentType,
+      contentType: verifiedMime,
     });
 
     res.json({
@@ -1583,12 +1621,12 @@ marketingRouter.post('/media/upload', async (req, res) => {
       provider: stored.provider,
       filename: safeName,
       sizeBytes: buffer.length,
-      mimeType: contentType,
+      mimeType: verifiedMime,
       message: 'Media creative uploaded and stored securely.',
     });
   } catch (err) {
     console.error('[POST /api/marketing/media/upload]', err);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: sanitizePublicErrorMessage(err) });
   }
 });
 

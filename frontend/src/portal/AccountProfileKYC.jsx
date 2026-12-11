@@ -84,7 +84,7 @@ export default function AccountProfileKYC({
   useEffect(() => {
     const idOrPhone = customer?.id || customer?.phone;
     if (idOrPhone) {
-      const fetchPromise = crmApi.getCustomerToken()
+      const fetchPromise = crmApi.hasActiveCustomerSession()
         ? crmApi.getMyWorkspace()
         : crmApi.getCustomerWorkspace(idOrPhone);
       fetchPromise
