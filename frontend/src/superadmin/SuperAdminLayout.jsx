@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import {
   LayoutDashboard,
   HelpCircle,
@@ -18,17 +18,18 @@ import {
 } from 'lucide-react';
 
 import SuperAdminDashboardDesk from './SuperAdminDashboardDesk';
-const SuperAdminGrowthAnalyticsDesk = lazy(() => import('./SuperAdminGrowthAnalyticsDesk'));
-const SuperAdminLaunchOfferDesk = lazy(() => import('./SuperAdminLaunchOfferDesk'));
-const SuperAdminDatabaseDesk = lazy(() => import('./SuperAdminDatabaseDesk'));
-const SuperAdminQueriesDesk = lazy(() => import('./SuperAdminQueriesDesk'));
-const SuperAdminFinanceDesk = lazy(() => import('./SuperAdminFinanceDesk'));
-const SuperAdminUnitFinanceDesk = lazy(() => import('./SuperAdminUnitFinanceDesk'));
-const SuperAdminRefundsDesk = lazy(() => import('./SuperAdminRefundsDesk'));
-const SuperAdminTopupsDesk = lazy(() => import('./SuperAdminTopupsDesk'));
-const SuperAdminAccountsDesk = lazy(() => import('./SuperAdminAccountsDesk'));
-const SuperAdminAddUserDesk = lazy(() => import('./SuperAdminAddUserDesk'));
-const SuperAdminCountryPricingDesk = lazy(() => import('./SuperAdminCountryPricingDesk'));
+import { lazyWithRetry } from '../utils/lazyWithRetry';
+const SuperAdminGrowthAnalyticsDesk = lazyWithRetry(() => import('./SuperAdminGrowthAnalyticsDesk'));
+const SuperAdminLaunchOfferDesk = lazyWithRetry(() => import('./SuperAdminLaunchOfferDesk'));
+const SuperAdminDatabaseDesk = lazyWithRetry(() => import('./SuperAdminDatabaseDesk'));
+const SuperAdminQueriesDesk = lazyWithRetry(() => import('./SuperAdminQueriesDesk'));
+const SuperAdminFinanceDesk = lazyWithRetry(() => import('./SuperAdminFinanceDesk'));
+const SuperAdminUnitFinanceDesk = lazyWithRetry(() => import('./SuperAdminUnitFinanceDesk'));
+const SuperAdminRefundsDesk = lazyWithRetry(() => import('./SuperAdminRefundsDesk'));
+const SuperAdminTopupsDesk = lazyWithRetry(() => import('./SuperAdminTopupsDesk'));
+const SuperAdminAccountsDesk = lazyWithRetry(() => import('./SuperAdminAccountsDesk'));
+const SuperAdminAddUserDesk = lazyWithRetry(() => import('./SuperAdminAddUserDesk'));
+const SuperAdminCountryPricingDesk = lazyWithRetry(() => import('./SuperAdminCountryPricingDesk'));
 
 import superadminApi from '../services/superadminApi';
 import adminAuthApi from '../services/adminAuthApi';

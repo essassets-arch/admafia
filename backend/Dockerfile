@@ -1,6 +1,6 @@
 FROM node:20-alpine AS frontend-builder
 
-WORKDIR /site
+WORKDIR /app
 COPY frontend/package*.json ./
 RUN npm ci
 COPY frontend/ ./
@@ -20,8 +20,8 @@ RUN npm ci --omit=dev
 
 # Copy immutable application files and compiled SSR frontend bundle
 COPY backend/ ./
-COPY --from=frontend-builder /site/dist /frontend/dist
-COPY --from=frontend-builder /site/node_modules /frontend/node_modules
+COPY --from=frontend-builder /app/dist /frontend/dist
+COPY --from=frontend-builder /app/node_modules /frontend/node_modules
 
 # Prepare writable data directories owned by non-root `node` user
 RUN mkdir -p /app/uploads/marketing /backups && \

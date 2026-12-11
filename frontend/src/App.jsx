@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import Swal from 'sweetalert2';
 import { 
   Menu, X, ChevronRight, ChevronDown, Laptop, Shield, 
@@ -17,23 +17,24 @@ import {
   clearPendingWhatsAppRedirect,
   saveRegisterPrefill,
 } from './utils/whatsappGate';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import './portal/portal.css';
 
 // Route-level code splitting: Landing stays synchronous for SSR `/`, while heavy workspaces load on demand
-const AuthPage = lazy(() => import('./components/AuthPage'));
-const PortalDashboard = lazy(() => import('./portal/PortalDashboard'));
-const WorkspaceSetupPage = lazy(() => import('./portal/WorkspaceSetupPage'));
-const CheckoutPage = lazy(() => import('./portal/CheckoutPage'));
-const SalesExecutiveDashboard = lazy(() => import('./sales/SalesExecutiveDashboard'));
-const MarketingLayout = lazy(() => import('./marketing/MarketingLayout'));
-const GraphicsLayout = lazy(() => import('./graphics/GraphicsLayout'));
-const SuperAdminLayout = lazy(() => import('./superadmin/SuperAdminLayout'));
-const AdminLoginPage = lazy(() => import('./admin/AdminLoginPage'));
-const CustomerAuthShell = lazy(() =>
-  import('./portal/AuthPages').then((mod) => ({ default: mod.CustomerAuthShell }))
+const AuthPage = lazyWithRetry(() => import('./components/AuthPage'));
+const PortalDashboard = lazyWithRetry(() => import('./portal/PortalDashboard'));
+const WorkspaceSetupPage = lazyWithRetry(() => import('./portal/WorkspaceSetupPage'));
+const CheckoutPage = lazyWithRetry(() => import('./portal/CheckoutPage'));
+const SalesExecutiveDashboard = lazyWithRetry(() => import('./sales/SalesExecutiveDashboard'));
+const MarketingLayout = lazyWithRetry(() => import('./marketing/MarketingLayout'));
+const GraphicsLayout = lazyWithRetry(() => import('./graphics/GraphicsLayout'));
+const SuperAdminLayout = lazyWithRetry(() => import('./superadmin/SuperAdminLayout'));
+const AdminLoginPage = lazyWithRetry(() => import('./admin/AdminLoginPage'));
+const CustomerAuthShell = lazyWithRetry(() =>
+  import('./portal/AuthPages').then((mod) => ({ default: mod?.CustomerAuthShell }))
 );
 
-function WorkspaceChunkLoader() {
+function WorkspaceChunkLoader({ label = 'Loading workspace...' }) {
   return (
     <div
       style={{
@@ -58,7 +59,7 @@ function WorkspaceChunkLoader() {
           animation: 'spin 0.7s linear infinite',
         }}
       />
-      <div style={{ fontSize: 13, fontWeight: 600, color: '#94a3b8' }}>Loading workspace...</div>
+      <div style={{ fontSize: 13, fontWeight: 600, color: '#94a3b8' }}>{label}</div>
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
     </div>
   );
