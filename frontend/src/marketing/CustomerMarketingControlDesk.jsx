@@ -59,7 +59,7 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
 
     try {
       const [custRes, campRes] = await Promise.all([
-        marketingApi.getCustomers({ q: search, campaignStatus: filterCampaignStatus, limit: 100 }),
+        marketingApi.getCustomers({ q: search, campaignStatus: filterCampaignStatus, includeAll: 'true', limit: 500 }),
         marketingApi.getCampaigns(),
       ]);
 
@@ -109,11 +109,6 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
       setSelectedCampaignCustomer(customer);
       setCampaignName(`${customer.name} - Meta Inbound Ads`);
       setCreateMarketingCode(customer.marketingCode || '');
-    } else if (customers.length > 0) {
-      setSelectedCustomerId(customers[0].id);
-      setSelectedCampaignCustomer(customers[0]);
-      setCampaignName(`${customers[0].name} - Meta Inbound Ads`);
-      setCreateMarketingCode(customers[0].marketingCode || '');
     } else {
       setSelectedCustomerId('');
       setSelectedCampaignCustomer(null);
@@ -808,6 +803,7 @@ export default function CustomerMarketingControlDesk({ onNavigateToDesk }) {
                     customers={customers}
                     selectedCustomerId={selectedCustomerId}
                     selectedCustomer={selectedCampaignCustomer}
+                    autoOpen={!selectedCustomerId}
                     onSelect={(cust) => handleCustomerSelectedForCampaign(cust)}
                     onClear={() => handleCustomerSelectedForCampaign('')}
                   />

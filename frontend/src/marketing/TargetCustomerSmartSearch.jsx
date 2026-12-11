@@ -88,12 +88,14 @@ export default function TargetCustomerSmartSearch({
   selectedCustomer = null,
   onSelect,
   onClear,
-  placeholder = 'Search & select target customer...',
+  placeholder = 'Search & select from all customers...',
+  autoOpen = false,
 }) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(Boolean(autoOpen));
   const [query, setQuery] = useState('');
   const [highlightedIdx, setHighlightedIdx] = useState(0);
   const [catalogCustomers, setCatalogCustomers] = useState([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [remoteCustomers, setRemoteCustomers] = useState([]);
   const [searchingRemote, setSearchingRemote] = useState(false);
 
@@ -102,23 +104,27 @@ export default function TargetCustomerSmartSearch({
   const optionRefs = useRef([]);
   const searchSeqRef = useRef(0);
 
-  // Load unfiltered completed customer catalog when mounted so table filters don't hide clients
+  // Load full unfiltered catalog of ALL customers when mounted so every customer name is selectable
   useEffect(() => {
     let active = true;
+    setLoadingCatalog(true);
     marketingApi
-      .getCustomers({ limit: 100 })
+      .getCustomers({ includeAll: 'true', limit: 2000, sortBy: 'name', sortOrder: 'asc' })
       .then((res) => {
         if (active && res?.ok && Array.isArray(res.customers)) {
           setCatalogCustomers(res.customers);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingCatalog(false);
+      });
     return () => {
       active = false;
     };
   }, []);
 
-  // Debounced server-side smart search so accounts beyond the first 100 are always discoverable
+  // Debounced server-side smart search across ALL customers
   useEffect(() => {
     const trimmed = query.trim();
     if (!isOpen || !trimmed) {
@@ -131,7 +137,7 @@ export default function TargetCustomerSmartSearch({
     setSearchingRemote(true);
     const timer = setTimeout(() => {
       marketingApi
-        .getCustomers({ q: trimmed, limit: 50 })
+        .getCustomers({ q: trimmed, includeAll: 'true', limit: 200, sortBy: 'name', sortOrder: 'asc' })
         .then((res) => {
           if (searchSeqRef.current !== seq) return;
           if (res?.ok && Array.isArray(res.customers)) {
@@ -204,7 +210,13 @@ export default function TargetCustomerSmartSearch({
   const filteredCustomers = useMemo(() => {
     const trimmed = query.trim();
     if (!trimmed) {
-      return mergedCustomers;
+      return [...mergedCustomers].sort((a, b) =>
+        String(a.name || a.companyName || '').localeCompare(
+          String(b.name || b.companyName || ''),
+          undefined,
+          { sensitivity: 'base' }
+        )
+      );
     }
     const scored = [];
     for (const c of mergedCustomers) {
@@ -285,7 +297,7 @@ export default function TargetCustomerSmartSearch({
     ? normalizeDisplayAmmCode(resolvedSelected.marketingCode)
     : '';
   const selectedBalance = Number(resolvedSelected?.availableBalance || 0);
-  const selectedDaily = Number(resolvedSelected?.dailyAdSpend || 300);
+  const selectedDaily = Number(resolvedSelected?.dailyAdSpend || 550);
 
   return (
     <div ref={containerRef} className="mkt-smart-select-root">
@@ -373,11 +385,18 @@ export default function TargetCustomerSmartSearch({
               autoComplete="off"
               spellCheck={false}
             />
-            {searchingRemote ? (
+            {searchingRemote || (loadingCatalog && filteredCustomers.length === 0) ? (
               <RefreshCw size={13} className="spin mkt-smart-select-search-spinner" />
             ) : (
               <span className="mkt-smart-select-count">
-                {filteredCustomers.length} {filteredCustomers.length === 1 ? 'match' : 'matches'}
+                {filteredCustomers.length}{' '}
+                {query.trim()
+                  ? filteredCustomers.length === 1
+                    ? 'match'
+                    : 'matches'
+                  : filteredCustomers.length === 1
+                    ? 'customer'
+                    : 'customers'}
               </span>
             )}
             {query && (
@@ -400,10 +419,12 @@ export default function TargetCustomerSmartSearch({
             {filteredCustomers.length === 0 ? (
               <div className="mkt-smart-select-empty">
                 <div>
-                  {query.trim() ? (
-                    <>No completed customers found for <strong>&ldquo;{query}&rdquo;</strong></>
+                  {loadingCatalog ? (
+                    'Loading all customers...'
+                  ) : query.trim() ? (
+                    <>No customers found for <strong>&ldquo;{query}&rdquo;</strong></>
                   ) : (
-                    'No completed customers available yet.'
+                    'No customers available yet.'
                   )}
                 </div>
                 {query && (
@@ -426,7 +447,7 @@ export default function TargetCustomerSmartSearch({
                 const code = normalizeDisplayAmmCode(c.marketingCode);
                 const phoneDigits = String(c.phone || '').replace(/\D/g, '').slice(-10);
                 const bal = Number(c.availableBalance || 0);
-                const daily = Number(c.dailyAdSpend || 300);
+                const daily = Number(c.dailyAdSpend || 550);
                 const isFunded = bal >= daily && bal > 0;
                 const isRunning = c.campaignStatus === 'Running';
 

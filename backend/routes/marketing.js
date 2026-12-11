@@ -377,15 +377,58 @@ async function buildCustomerRows(customers) {
   });
 }
 
+function isGenericMarketingCustomerName(str) {
+  if (!str) return true;
+  const s = String(str).trim().toLowerCase();
+  return (
+    s === 'registered business' ||
+    s === 'corporate workspace' ||
+    s === 'workspace' ||
+    s === 'client member' ||
+    s === 'account admin' ||
+    s === 'authorized lead' ||
+    s === 'customer' ||
+    s === 'user' ||
+    s === 'not set' ||
+    s === 'not provided' ||
+    s === 'null' ||
+    s === 'undefined'
+  );
+}
+
+function resolveMarketingCustomerDisplayName(r) {
+  const rawComp = String(r.company_name || '').trim();
+  const rawContact = String(r.contact_person || '').trim();
+  const rawUser = String(r.username || '').replace(/^@/, '').trim();
+  const capUser = rawUser ? rawUser.charAt(0).toUpperCase() + rawUser.slice(1) : '';
+  const cleanPhone = String(r.phone || '').replace(/\D/g, '').slice(-10);
+
+  if (!isGenericMarketingCustomerName(rawComp)) return rawComp;
+  if (!isGenericMarketingCustomerName(rawContact)) return rawContact;
+  if (capUser) return capUser;
+  if (cleanPhone) return `Customer ${cleanPhone.slice(-4)}`;
+  return 'Client Account';
+}
+
 function mapCustomerRow(r) {
+  const displayName = resolveMarketingCustomerDisplayName(r);
+  const rawContact = String(r.contact_person || '').trim();
+  const resolvedOwner = !isGenericMarketingCustomerName(rawContact) ? rawContact : displayName;
+  const resolvedKyc =
+    r.kyc_percent !== undefined && r.kyc_percent !== null && Number.isFinite(Number(r.kyc_percent))
+      ? Number(r.kyc_percent)
+      : r.profile_status === 'complete'
+        ? 100
+        : 0;
+
   return {
     id: r.id,
     customerId: r.id,
     username: r.username,
-    name: r.company_name,
-    companyName: r.company_name,
-    owner: r.contact_person,
-    contactPerson: r.contact_person,
+    name: displayName,
+    companyName: displayName,
+    owner: resolvedOwner,
+    contactPerson: resolvedOwner,
     phone: (r.phone || '').trim(),
     email: r.email,
     personalEmail: r.personal_email,
@@ -398,7 +441,7 @@ function mapCustomerRow(r) {
     status: r.status,
     profileStatus: r.profile_status,
     paymentStatus: r.payment_status,
-    kycPercent: Number(r.kyc_percent || 100),
+    kycPercent: resolvedKyc,
     verified: r.verified !== false,
     isSelfRegistered: Boolean(r.is_self_registered),
     registeredFrom: r.registered_from || 'https://admafia.marketing/#register',
@@ -517,14 +560,26 @@ marketingRouter.get('/customers', async (req, res) => {
       sortOrder = 'desc',
       page = 1,
       limit = 20,
+      includeAll = '',
     } = req.query;
 
+    const shouldIncludeAll = ['true', '1', 'yes', 'all'].includes(
+      String(includeAll || '').trim().toLowerCase()
+    );
+    const maxLimit = shouldIncludeAll ? 2000 : 100;
+    const defaultLimit = shouldIncludeAll ? 500 : 20;
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const limitNum = Math.min(maxLimit, Math.max(1, parseInt(limit, 10) || defaultLimit));
     const offset = (pageNum - 1) * limitNum;
 
-    // Filters for Completed Registrations
-    const andClauses = [{ $or: [{ profileStatus: 'complete' }, { kycPercent: 100 }] }];
+    // Default preserves completed-registration filtering; includeAll=true returns all real customers
+    const andClauses = shouldIncludeAll
+      ? [
+          { username: { $nin: ['abc', 'xxx'] } },
+          { phone: { $nin: ['7383198428', '1111111111'] } },
+          { email: { $not: /^aviralshukla2612@gmail\.com$/i } },
+        ]
+      : [{ $or: [{ profileStatus: 'complete' }, { kycPercent: 100 }] }];
 
     if (q && q.trim()) {
       const tokens = q.trim().split(/\s+/).filter(Boolean).slice(0, 5);
@@ -567,9 +622,26 @@ marketingRouter.get('/customers', async (req, res) => {
     }
 
     const basePipeline = [
-      { $match: { $and: andClauses } },
+      ...(andClauses.length > 0 ? [{ $match: { $and: andClauses } }] : []),
       { $lookup: { from: 'wallets', localField: '_id', foreignField: 'customerId', as: '_w' } },
-      { $addFields: { _balance: { $ifNull: [{ $arrayElemAt: ['$_w.availableBalance', 0] }, 0] } } },
+      {
+        $addFields: {
+          _balance: { $ifNull: [{ $arrayElemAt: ['$_w.availableBalance', 0] }, 0] },
+          _sortName: {
+            $cond: [
+              { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ['$companyName', ''] } } } }, 0] },
+              '$companyName',
+              {
+                $cond: [
+                  { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ['$contactPerson', ''] } } } }, 0] },
+                  '$contactPerson',
+                  { $ifNull: ['$username', '$phone'] },
+                ],
+              },
+            ],
+          },
+        },
+      },
     ];
 
     const balanceMatch = {};
@@ -580,7 +652,7 @@ marketingRouter.get('/customers', async (req, res) => {
     // Sorting
     let sortField = 'registeredAt';
     if (sortBy === 'balance' || sortBy === 'wallet') sortField = '_balance';
-    else if (sortBy === 'name') sortField = 'companyName';
+    else if (sortBy === 'name') sortField = '_sortName';
     else if (sortBy === 'city') sortField = 'city';
     else if (sortBy === 'category') sortField = 'category';
 
@@ -597,7 +669,7 @@ marketingRouter.get('/customers', async (req, res) => {
           { $sort: { [sortField]: orderDir, _id: 1 } },
           { $skip: offset },
           { $limit: limitNum },
-          { $project: { _w: 0, _balance: 0 } },
+          { $project: { _w: 0, _balance: 0, _sortName: 0 } },
         ],
         { collation: { locale: 'en' } }
       ),

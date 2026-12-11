@@ -1828,7 +1828,7 @@
 }
 
 .mkt-smart-select-list {
-  max-height: 256px;
+  max-height: min(320px, 44vh);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
