@@ -3154,6 +3154,8 @@
   background: var(--adm-bg-card, #ffffff);
   border: 1px solid var(--adm-border, #e2e8f0);
   border-radius: 14px;
+  padding: 0 !important;
+  margin: 0;
   overflow: hidden;
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
@@ -3444,6 +3446,21 @@
   .tx-cust-box-head {
     padding: 12px 13px;
     gap: 10px;
+  }
+
+  .tx-cust-box-identity {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+
+  .tx-cust-box-identity .tx-customer-name-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .tx-cust-box-identity .tx-customer-name {
+    white-space: normal;
+    line-height: 1.25;
   }
 
   .tx-cust-box-summary {

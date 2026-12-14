@@ -1052,7 +1052,7 @@ export default function MasterTransactionLogsDesk({
                   const hiddenCount = Math.max(0, group.entries.length - visibleEntries.length);
 
                   return (
-                    <section key={group.key} className="tx-cust-box">
+                    <article key={group.key} className="tx-cust-box">
                       {/* Customer Box Header: Identity + Credit / Debit / Balance Totals */}
                       <div
                         className="tx-cust-box-head"
@@ -1339,7 +1339,7 @@ export default function MasterTransactionLogsDesk({
                           )}
                         </div>
                       )}
-                    </section>
+                    </article>
                   );
                 })}
               </div>
