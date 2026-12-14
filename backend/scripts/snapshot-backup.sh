@@ -16,6 +16,11 @@ RAW_ARCHIVE="${BACKUP_DIR}/admafia_snapshot_${TIMESTAMP}.archive.gz"
 
 # Note: `mongodump --oplog` requires a cluster-level URI without a database path (e.g. `mongodb://host:27017/?...`)
 OPLOG_MONGO_URI="$(printf '%s' "${MONGO_URI}" | sed -E 's#(mongodb(\+srv)?://[^/?]+)/[^?]*#\1/#')"
+if [[ "${MONGO_ENABLE_AUTH:-false}" == "true" && -n "${MONGO_ROOT_USER:-}" && -n "${MONGO_ROOT_PASSWORD:-}" ]]; then
+  MONGO_HOST_PART="$(printf '%s' "${MONGO_URI}" | sed -E 's#^mongodb(\+srv)?://([^/@]+@)?([^/?]+).*#\3#')"
+  [[ -z "${MONGO_HOST_PART}" ]] && MONGO_HOST_PART="mongo:27017"
+  OPLOG_MONGO_URI="mongodb://${MONGO_ROOT_USER}:${MONGO_ROOT_PASSWORD}@${MONGO_HOST_PART}/?authSource=admin&directConnection=true"
+fi
 
 echo "[1/4] Capturing atomic point-in-time --oplog snapshot -> ${RAW_ARCHIVE}..."
 if command -v mongodump >/dev/null 2>&1; then

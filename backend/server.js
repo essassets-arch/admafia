@@ -246,7 +246,8 @@ app.use('/api/notifications', notificationsRouter);
 
 const razorpayKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
 const razorpayKeySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-const razorpayWebhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || razorpayKeySecret).trim();
+const explicitRazorpayWebhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
+const razorpayWebhookSecret = explicitRazorpayWebhookSecret || razorpayKeySecret;
 const walletCreditToken = randomBytes(32).toString('hex');
 
 function getRazorpayConfigInfo() {
@@ -4977,10 +4978,11 @@ async function sweepPendingRazorpayOrders() {
   return { checked, credited };
 }
 
-// Helper: Multi-Secret Cryptographic Webhook Signature Validator
+// Helper: Cryptographic Webhook Signature Validator
+// Security: When a dedicated RAZORPAY_WEBHOOK_SECRET is configured, strictly reject fallback to RAZORPAY_KEY_SECRET.
 function verifyRazorpayWebhookSignature(rawPayload, signature, primarySecret, fallbackSecret) {
   if (!signature) return false;
-  const secrets = [primarySecret, fallbackSecret].filter(Boolean);
+  const secrets = primarySecret ? [primarySecret] : [fallbackSecret].filter(Boolean);
   const cleanSig = String(signature).trim();
 
   for (const secret of secrets) {
@@ -4998,16 +5000,115 @@ function verifyRazorpayWebhookSignature(rawPayload, signature, primarySecret, fa
   return false;
 }
 
+/**
+ * Authoritative live server-to-server Razorpay payment verification.
+ * Eliminates forged-webhook wallet credits even if an HMAC secret is ever exposed:
+ * never trusts amount, status, currency, or customer notes from untrusted webhook JSON alone.
+ */
+async function fetchAuthoritativeRazorpayPayment(paymentId) {
+  const cleanId = String(paymentId || '').trim();
+  if (!cleanId || !/^pay_[A-Za-z0-9]+$/.test(cleanId)) {
+    return { ok: false, forged: true, statusCode: 400, reason: `Malformed Razorpay payment ID: ${cleanId}` };
+  }
+  if (!razorpayKeyId || !razorpayKeySecret) {
+    return { ok: false, forged: false, statusCode: 503, reason: 'Razorpay API credentials not configured.' };
+  }
+
+  const resp = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(cleanId)}`, {
+    method: 'GET',
+    headers: {
+      Authorization: razorpayBasicAuthHeader(),
+      'Content-Type': 'application/json',
+    },
+    signal: AbortSignal.timeout(12000),
+  });
+
+  if (resp.status === 400 || resp.status === 404) {
+    return { ok: false, forged: true, statusCode: resp.status, reason: `Payment ${cleanId} not found in live Razorpay API (HTTP ${resp.status}).` };
+  }
+  if (!resp.ok) {
+    throw new Error(`Transient Razorpay API HTTP ${resp.status} while verifying payment ${cleanId}`);
+  }
+  const livePayment = await resp.json();
+  if (!livePayment || String(livePayment.id || '') !== cleanId) {
+    return { ok: false, forged: true, statusCode: 400, reason: `Mismatched Razorpay payment entity for ${cleanId}.` };
+  }
+  return { ok: true, payment: livePayment };
+}
+
+/**
+ * Authoritative live server-to-server Razorpay refund verification.
+ */
+async function fetchAuthoritativeRazorpayRefund(refundId) {
+  const cleanId = String(refundId || '').trim();
+  if (!cleanId || !/^rfnd_[A-Za-z0-9]+$/.test(cleanId)) {
+    return { ok: false, forged: true, statusCode: 400, reason: `Malformed Razorpay refund ID: ${cleanId}` };
+  }
+  if (!razorpayKeyId || !razorpayKeySecret) {
+    return { ok: false, forged: false, statusCode: 503, reason: 'Razorpay API credentials not configured.' };
+  }
+
+  const resp = await fetch(`https://api.razorpay.com/v1/refunds/${encodeURIComponent(cleanId)}`, {
+    method: 'GET',
+    headers: {
+      Authorization: razorpayBasicAuthHeader(),
+      'Content-Type': 'application/json',
+    },
+    signal: AbortSignal.timeout(12000),
+  });
+
+  if (resp.status === 400 || resp.status === 404) {
+    return { ok: false, forged: true, statusCode: resp.status, reason: `Refund ${cleanId} not found in live Razorpay API (HTTP ${resp.status}).` };
+  }
+  if (!resp.ok) {
+    throw new Error(`Transient Razorpay API HTTP ${resp.status} while verifying refund ${cleanId}`);
+  }
+  const liveRefund = await resp.json();
+  if (!liveRefund || String(liveRefund.id || '') !== cleanId) {
+    return { ok: false, forged: true, statusCode: 400, reason: `Mismatched Razorpay refund entity for ${cleanId}.` };
+  }
+  return { ok: true, refund: liveRefund };
+}
+
 async function processRazorpayWebhookEventBody(body) {
   const event = body?.event;
+  const mustVerifyLiveApi =
+    String(process.env.NODE_ENV || '').toLowerCase() === 'production' ||
+    razorpayKeyId.startsWith('rzp_live_');
+
   if (event === 'payment.captured' || event === 'payment.authorized') {
-    let payment = body?.payload?.payment?.entity;
-    const paymentId = payment?.id;
+    const rawPayment = body?.payload?.payment?.entity;
+    const paymentId = rawPayment?.id;
+    let payment = rawPayment;
+
+    if (mustVerifyLiveApi) {
+      const verified = await fetchAuthoritativeRazorpayPayment(paymentId);
+      if (!verified.ok) {
+        await SecurityEventLog.create({
+          category: 'WEBHOOK_FORGERY',
+          ipAddress: 'webhook-worker',
+          path: '/api/payments/razorpay/webhook',
+          method: 'POST',
+          detail: `Blocked unverified Razorpay payment webhook (${String(paymentId || 'missing')}): ${verified.reason}`,
+        }).catch(() => {});
+        console.error(`[Razorpay Webhook BLOCKED] ${verified.reason}`);
+        return;
+      }
+      // Replace untrusted webhook JSON with authoritative Razorpay live API payment entity
+      payment = verified.payment;
+    }
+
     let customerId = payment?.notes?.customer_id;
     let cleanPhone = String(payment?.contact || payment?.notes?.customer_phone || '').replace(/\D/g, '').slice(-10);
 
     payment = await captureRazorpayPaymentIfNeeded(payment);
     const amount = Number(payment?.amount || 0) / 100;
+    const currencyUpper = String(payment?.currency || 'INR').toUpperCase();
+
+    if (currencyUpper !== 'INR') {
+      console.warn(`[Razorpay Webhook] Rejected non-INR payment ${paymentId}: currency=${currencyUpper}`);
+      return;
+    }
 
     if (!customerId && !cleanPhone && payment?.email) {
       try {
@@ -5042,7 +5143,7 @@ async function processRazorpayWebhookEventBody(body) {
         paymentMethod: payment.method ? `Razorpay ${String(payment.method).toUpperCase()}` : 'Razorpay Secure (UPI/Card)',
         description: `Ad Mafia wallet top-up (₹${amount.toLocaleString('en-IN')})`,
       });
-      console.log(`[Razorpay Webhook] Successfully credited ₹${amount} for payment ${paymentId} (Customer: ${customerId || cleanPhone}).`);
+      console.log(`[Razorpay Webhook] Verified & credited ₹${amount} for payment ${paymentId} (Customer: ${customerId || cleanPhone}).`);
     } else {
       console.warn(`[Razorpay Webhook] Skipped credit: status=${payment?.status}, amount=${amount}, customerId=${customerId}, phone=${cleanPhone}`);
     }
@@ -5061,9 +5162,26 @@ async function processRazorpayWebhookEventBody(body) {
       }
     }
   } else if (event === 'refund.processed' || event === 'refund.created') {
-    const refund = body?.payload?.refund?.entity;
+    let refund = body?.payload?.refund?.entity;
     const payment = body?.payload?.payment?.entity;
     const refundId = refund?.id;
+
+    if (mustVerifyLiveApi) {
+      const verifiedRefund = await fetchAuthoritativeRazorpayRefund(refundId);
+      if (!verifiedRefund.ok) {
+        await SecurityEventLog.create({
+          category: 'WEBHOOK_FORGERY',
+          ipAddress: 'webhook-worker',
+          path: '/api/payments/razorpay/webhook',
+          method: 'POST',
+          detail: `Blocked unverified Razorpay refund webhook (${String(refundId || 'missing')}): ${verifiedRefund.reason}`,
+        }).catch(() => {});
+        console.error(`[Razorpay Webhook BLOCKED] ${verifiedRefund.reason}`);
+        return;
+      }
+      refund = verifiedRefund.refund;
+    }
+
     const paymentId = refund?.payment_id || payment?.id;
     const refundAmt = Number(refund?.amount || 0) / 100;
 
@@ -5188,7 +5306,7 @@ app.post('/api/payments/razorpay/webhook', async (req, res) => {
     }
 
     const rawPayload = req.rawBody || (typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
-    const isValid = verifyRazorpayWebhookSignature(rawPayload, signature, razorpayWebhookSecret, razorpayKeySecret);
+    const isValid = verifyRazorpayWebhookSignature(rawPayload, signature, explicitRazorpayWebhookSecret, razorpayKeySecret);
 
     if (!isValid) {
       SecurityEventLog.create({
