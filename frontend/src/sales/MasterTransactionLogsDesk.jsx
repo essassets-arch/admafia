@@ -19,8 +19,15 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Zap,
   ShieldCheck,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Layers,
+  List,
+  Wallet,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import crmApi from '../services/crmApi';
@@ -36,6 +43,8 @@ const formatINR = (val) =>
   }).format(val || 0);
 
 const MOBILE_PAGE_SIZE = 15;
+const CUSTOMER_BOX_PAGE_SIZE = 10;
+const DEFAULT_VISIBLE_TX_PER_BOX = 5;
 
 export function synthesizeMasterTransactions(txList = [], custList = [], invList = []) {
   const seenRefs = new Set();
@@ -200,6 +209,10 @@ export default function MasterTransactionLogsDesk({
   const [methodFilter, setMethodFilter] = useState('all'); // 'all' | 'upi' | 'card' | 'debit' | 'bank'
   const [dateFilter, setDateFilter] = useState('all'); // 'all' | 'today' | '7days' | '30days'
   const [mobilePage, setMobilePage] = useState(1);
+  const [viewMode, setViewMode] = useState('grouped'); // 'grouped' (1 box per customer) | 'flat' (all entries)
+  const [groupedPage, setGroupedPage] = useState(1);
+  const [collapsedGroups, setCollapsedGroups] = useState({});
+  const [expandedRowGroups, setExpandedRowGroups] = useState({});
   const [selectedTx, setSelectedTx] = useState(null);
   const [activeReceipt, setActiveReceipt] = useState(null);
   const [copyFeedback, setCopyFeedback] = useState(null);
@@ -211,10 +224,11 @@ export default function MasterTransactionLogsDesk({
     );
   }, [initialTx, customers, invoices]);
 
-  // Reset mobile page when filters change
+  // Reset pagination when filters change
   useEffect(() => {
     setMobilePage(1);
-  }, [search, statusFilter, methodFilter, dateFilter]);
+    setGroupedPage(1);
+  }, [search, statusFilter, methodFilter, dateFilter, viewMode]);
 
   // Fetch latest transactions dynamically from backend
   const fetchTransactions = async (showToast = false) => {
@@ -326,12 +340,20 @@ export default function MasterTransactionLogsDesk({
 
       if (q) {
         const identity = resolveCustomerIdentity(tx, customers);
+        const cleanPhone = String(tx.phone || '').replace(/\D/g, '').slice(-10);
+        const matchedCustomer = customers.find(
+          (c) =>
+            (tx.customerId && c.id === tx.customerId) ||
+            (cleanPhone && String(c.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone)
+        );
+        const marketingCode = String(matchedCustomer?.marketingCode || tx.marketingCode || '').toLowerCase();
         const matchSearch =
           (tx.id || '').toLowerCase().includes(q) ||
           (tx.ref || '').toLowerCase().includes(q) ||
           (tx.receiptNo || tx.receiptNumber || '').toLowerCase().includes(q) ||
           (tx.phone || '').includes(q) ||
           (tx.username || '').toLowerCase().includes(q) ||
+          marketingCode.includes(q) ||
           (identity.displayName || '').toLowerCase().includes(q) ||
           (identity.contactPerson || '').toLowerCase().includes(q) ||
           (tx.description || '').toLowerCase().includes(q) ||
@@ -411,13 +433,158 @@ export default function MasterTransactionLogsDesk({
     };
   }, [transactions]);
 
-  // Mobile pagination slice
+  // Mobile pagination slice (All Entries view)
   const mobileTotalPages = Math.max(1, Math.ceil(filtered.length / MOBILE_PAGE_SIZE));
   const safeMobilePage = Math.min(mobilePage, mobileTotalPages);
   const mobilePageItems = useMemo(() => {
     const start = (safeMobilePage - 1) * MOBILE_PAGE_SIZE;
     return filtered.slice(start, start + MOBILE_PAGE_SIZE);
   }, [filtered, safeMobilePage]);
+
+  // Customer-Grouped Passbook Boxes (1 box per customer showing all Credits & Debits together)
+  const customerGroups = useMemo(() => {
+    const customerById = new Map();
+    const customerByPhone = new Map();
+    const customerByUser = new Map();
+
+    for (const c of customers || []) {
+      if (!c) continue;
+      if (c.id) customerById.set(c.id, c);
+      const cp = String(c.phone || c.mobile || '').replace(/\D/g, '').slice(-10);
+      if (cp.length === 10) customerByPhone.set(cp, c);
+      const cu = String(c.username || '').replace(/^@/, '').trim().toLowerCase();
+      if (cu) customerByUser.set(cu, c);
+    }
+
+    const bucketMap = new Map();
+
+    for (const tx of filtered) {
+      const identity = resolveCustomerIdentity(tx, customers);
+      const txPhone = String(tx.phone || '').replace(/\D/g, '').slice(-10);
+      const txUser = String(tx.username || identity.username || '').replace(/^@/, '').trim().toLowerCase();
+
+      const matchedCust =
+        (tx.customerId && customerById.get(tx.customerId)) ||
+        (txPhone.length === 10 && customerByPhone.get(txPhone)) ||
+        (txUser && customerByUser.get(txUser)) ||
+        null;
+
+      const canonicalKey =
+        matchedCust?.id ||
+        tx.customerId ||
+        (txPhone.length === 10 ? `phone_${txPhone}` : '') ||
+        (txUser ? `user_${txUser}` : '') ||
+        `name_${(identity.displayName || 'client').toLowerCase()}`;
+
+      const cleanPhone =
+        String(matchedCust?.phone || tx.phone || '').replace(/\D/g, '').slice(-10);
+
+      let group = bucketMap.get(canonicalKey);
+      if (!group) {
+        const liveWalletBal =
+          matchedCust?.walletBalance ??
+          matchedCust?.availableBalance ??
+          matchedCust?.wallet?.availableBalance ??
+          matchedCust?.balance ??
+          null;
+
+        group = {
+          key: canonicalKey,
+          identity,
+          cleanPhone,
+          marketingCode: matchedCust?.marketingCode || tx.marketingCode || '',
+          liveWalletBalance: liveWalletBal !== null && liveWalletBal !== undefined ? Number(liveWalletBal) : null,
+          latestBalanceAfter: null,
+          creditSum: 0,
+          creditCount: 0,
+          debitSum: 0,
+          debitCount: 0,
+          failedCount: 0,
+          pendingCount: 0,
+          refundedCount: 0,
+          latestTs: 0,
+          entries: [],
+        };
+        bucketMap.set(canonicalKey, group);
+      }
+
+      const amt = Number(tx.amount || 0);
+      const { isDebit, isVerified, isFailed, isPending, isRefunded } = classifyTransaction(tx);
+
+      if (isDebit) {
+        group.debitSum += amt;
+        group.debitCount += 1;
+      } else if (isVerified) {
+        group.creditSum += amt;
+        group.creditCount += 1;
+      } else if (isFailed) {
+        group.failedCount += 1;
+      } else if (isPending) {
+        group.pendingCount += 1;
+      } else if (isRefunded) {
+        group.refundedCount += 1;
+      }
+
+      const ts = tx.createdAt ? new Date(tx.createdAt).getTime() : 0;
+      if (!Number.isNaN(ts) && ts > group.latestTs) {
+        group.latestTs = ts;
+      }
+      if (group.latestBalanceAfter === null && tx.balanceAfter != null) {
+        group.latestBalanceAfter = Number(tx.balanceAfter);
+      }
+
+      group.entries.push(tx);
+    }
+
+    const groups = Array.from(bucketMap.values()).map((g) => {
+      g.entries.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+      const newestWithBal = g.entries.find((e) => e.balanceAfter != null);
+      const currentBalance =
+        g.liveWalletBalance !== null
+          ? g.liveWalletBalance
+          : newestWithBal
+            ? Number(newestWithBal.balanceAfter)
+            : Math.max(0, g.creditSum - g.debitSum);
+      return { ...g, currentBalance };
+    });
+
+    groups.sort((a, b) => b.latestTs - a.latestTs);
+    return groups;
+  }, [filtered, customers]);
+
+  const groupedTotalPages = Math.max(1, Math.ceil(customerGroups.length / CUSTOMER_BOX_PAGE_SIZE));
+  const safeGroupedPage = Math.min(groupedPage, groupedTotalPages);
+  const groupedPageItems = useMemo(() => {
+    const start = (safeGroupedPage - 1) * CUSTOMER_BOX_PAGE_SIZE;
+    return customerGroups.slice(start, start + CUSTOMER_BOX_PAGE_SIZE);
+  }, [customerGroups, safeGroupedPage]);
+
+  const allVisibleCollapsed =
+    groupedPageItems.length > 0 && groupedPageItems.every((g) => Boolean(collapsedGroups[g.key]));
+
+  const toggleGroupCollapse = (key) => {
+    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const toggleAllVisibleGroups = () => {
+    if (allVisibleCollapsed) {
+      setCollapsedGroups((prev) => {
+        const next = { ...prev };
+        for (const g of groupedPageItems) delete next[g.key];
+        return next;
+      });
+    } else {
+      setCollapsedGroups((prev) => {
+        const next = { ...prev };
+        for (const g of groupedPageItems) next[g.key] = true;
+        return next;
+      });
+    }
+  };
+
+  const toggleGroupExpandRows = (key) => {
+    setExpandedRowGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const handleCopy = (text, key, e) => {
     if (e) e.stopPropagation();
@@ -490,7 +657,7 @@ export default function MasterTransactionLogsDesk({
       title: 'Sales-Assisted Top-Up Recovery',
       html: `
         <div style="text-align: left; font-size: 0.90rem; color: #334155;">
-          <p>Credit customer advertising wallet directly in MongoDB:</p>
+          <p>Credit customer advertising wallet directly:</p>
           <div style="background: #f8fafc; padding: 10px 14px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 12px;">
             <div>Customer: <strong>${identity.displayName}</strong> (@${identity.username})</div>
             <div>Phone: <strong>+91 ${tx.phone}</strong></div>
@@ -586,7 +753,7 @@ export default function MasterTransactionLogsDesk({
             className="desk-action-btn"
             onClick={() => fetchTransactions(true)}
             disabled={loading}
-            title="Reload live transactions from MongoDB database"
+            title="Reload latest live transactions"
           >
             <RefreshCw size={14} className={loading ? 'desk-spin' : ''} />
             <span>{loading ? 'Syncing...' : 'Sync Live'}</span>
@@ -774,6 +941,29 @@ export default function MasterTransactionLogsDesk({
           </div>
 
           <div className="tx-select-group">
+            <div className="tx-view-switch" role="group" aria-label="Ledger layout mode">
+              <button
+                type="button"
+                className={`tx-view-switch-btn ${viewMode === 'grouped' ? 'active' : ''}`}
+                onClick={() => setViewMode('grouped')}
+                title="Group credits and debits into 1 box per customer"
+              >
+                <Layers size={13} />
+                <span>By Customer</span>
+                <span className="tx-view-switch-count">{customerGroups.length}</span>
+              </button>
+              <button
+                type="button"
+                className={`tx-view-switch-btn ${viewMode === 'flat' ? 'active' : ''}`}
+                onClick={() => setViewMode('flat')}
+                title="View all individual entries chronologically"
+              >
+                <List size={13} />
+                <span>All Entries</span>
+                <span className="tx-view-switch-count">{filtered.length}</span>
+              </button>
+            </div>
+
             <select
               className="tx-select"
               value={methodFilter}
@@ -814,8 +1004,378 @@ export default function MasterTransactionLogsDesk({
         </div>
       </div>
 
-      {/* 4A. Desktop & Tablet Clean 5-Column Table (> 768px) */}
-      <div className="desk-table-card tx-table-card tx-desktop-table-wrap">
+      {/* 4. GROUPED CUSTOMER PASSBOOK BOXES (1 Box = Same Customer Credits & Debits) */}
+      {viewMode === 'grouped' ? (
+        <div className="tx-grouped-wrap">
+          {customerGroups.length === 0 ? (
+            <div className="tx-mobile-empty">
+              <Receipt size={34} className="tx-empty-icon" />
+              <div className="tx-empty-title">No Transaction Logs Found</div>
+              <div className="tx-empty-sub">
+                Try clearing your search query or switching the status filter.
+              </div>
+              {hasActiveFilters && (
+                <button type="button" className="tx-reset-btn" onClick={resetAllFilters}>
+                  <RotateCcw size={13} />
+                  <span>Reset Filters</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="tx-grouped-toolbar">
+                <div className="tx-grouped-summary">
+                  Showing{' '}
+                  <strong>
+                    {(safeGroupedPage - 1) * CUSTOMER_BOX_PAGE_SIZE + 1}–
+                    {Math.min(safeGroupedPage * CUSTOMER_BOX_PAGE_SIZE, customerGroups.length)}
+                  </strong>{' '}
+                  of <strong>{customerGroups.length}</strong> customers ({filtered.length} entries)
+                </div>
+                <button
+                  type="button"
+                  className="desk-action-btn tx-collapse-all-btn"
+                  onClick={toggleAllVisibleGroups}
+                >
+                  {allVisibleCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+                  <span>{allVisibleCollapsed ? 'Expand All' : 'Collapse All'}</span>
+                </button>
+              </div>
+
+              <div className="tx-cust-box-list">
+                {groupedPageItems.map((group) => {
+                  const isCollapsed = Boolean(collapsedGroups[group.key]);
+                  const showAllEntries = Boolean(expandedRowGroups[group.key]);
+                  const visibleEntries = showAllEntries
+                    ? group.entries
+                    : group.entries.slice(0, DEFAULT_VISIBLE_TX_PER_BOX);
+                  const hiddenCount = Math.max(0, group.entries.length - visibleEntries.length);
+
+                  return (
+                    <section key={group.key} className="tx-cust-box">
+                      {/* Customer Box Header: Identity + Credit / Debit / Balance Totals */}
+                      <div
+                        className="tx-cust-box-head"
+                        onClick={() => toggleGroupCollapse(group.key)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            toggleGroupCollapse(group.key);
+                          }
+                        }}
+                        aria-expanded={!isCollapsed}
+                      >
+                        <div className="tx-cust-box-identity">
+                          <div
+                            className={`tx-avatar is-${group.creditCount > 0 ? 'verified' : group.debitCount > 0 ? 'debit' : 'failed'}`}
+                          >
+                            {group.identity.initials}
+                          </div>
+                          <div className="tx-customer-info">
+                            <div className="tx-customer-name-row">
+                              <span className="tx-customer-name" title={group.identity.displayName}>
+                                {group.identity.displayName}
+                              </span>
+                              {group.marketingCode && (
+                                <span className="tx-code-pill">{group.marketingCode}</span>
+                              )}
+                              {group.identity.username && (
+                                <span className="tx-username-pill">@{group.identity.username}</span>
+                              )}
+                            </div>
+                            <div className="tx-customer-meta">
+                              <span>{group.identity.contactPerson}</span>
+                              {group.cleanPhone && (
+                                <span className="tx-mono-phone">+91 {group.cleanPhone}</span>
+                              )}
+                              <span className="tx-cust-entry-count">
+                                {group.entries.length}{' '}
+                                {group.entries.length === 1 ? 'entry' : 'entries'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="tx-cust-box-summary">
+                          <div className="tx-cust-metric is-credit" title="Total verified credits">
+                            <span className="tx-cust-metric-label">
+                              <ArrowDownLeft size={12} />
+                              <span>Credit ({group.creditCount})</span>
+                            </span>
+                            <span className="tx-cust-metric-val">
+                              + {formatINR(group.creditSum)}
+                            </span>
+                          </div>
+
+                          <div className="tx-cust-metric is-debit" title="Total ad spend debits">
+                            <span className="tx-cust-metric-label">
+                              <ArrowUpRight size={12} />
+                              <span>Debit ({group.debitCount})</span>
+                            </span>
+                            <span className="tx-cust-metric-val">
+                              - {formatINR(group.debitSum)}
+                            </span>
+                          </div>
+
+                          <div className="tx-cust-metric is-balance" title="Current wallet balance">
+                            <span className="tx-cust-metric-label">
+                              <Wallet size={12} />
+                              <span>Balance</span>
+                            </span>
+                            <span className="tx-cust-metric-val">
+                              {formatINR(group.currentBalance)}
+                            </span>
+                          </div>
+
+                          {group.failedCount > 0 && (
+                            <span className="tx-cust-failed-chip">
+                              {group.failedCount} Failed
+                            </span>
+                          )}
+
+                          <div
+                            className="tx-cust-head-actions"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {group.cleanPhone && (
+                              <a
+                                href={`https://wa.me/91${group.cleanPhone}?text=Hello%20${encodeURIComponent(group.identity.contactPerson)},%20Ad%20Mafia%20Financial%20Ops%20checking%20in%20on%20your%20account%20wallet.`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="desk-action-btn tx-icon-btn tx-btn-emerald"
+                                title={`WhatsApp +91 ${group.cleanPhone}`}
+                                aria-label="WhatsApp customer"
+                              >
+                                <MessageSquare size={14} />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              className="desk-action-btn tx-icon-btn"
+                              onClick={() => toggleGroupCollapse(group.key)}
+                              title={isCollapsed ? 'Expand entries' : 'Collapse entries'}
+                              aria-label={isCollapsed ? 'Expand entries' : 'Collapse entries'}
+                            >
+                              {isCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Customer's Unified Credit & Debit Rows */}
+                      {!isCollapsed && (
+                        <div className="tx-cust-box-body">
+                          {visibleEntries.map((tx) => {
+                            const { isDebit, isVerified, isFailed, tone } = classifyTransaction(tx);
+                            const primaryRef = isDebit
+                              ? tx.ref && tx.ref.startsWith('SYS-')
+                                ? tx.ref
+                                : tx.receiptNo || 'DEB-AUTO'
+                              : tx.receiptNo || tx.receiptNumber || 'RCP-2026';
+                            const showSubUtr = Boolean(tx.ref && !isDebit && tx.ref !== primaryRef);
+
+                            return (
+                              <div
+                                key={tx.id || tx.ref}
+                                className={`tx-ledger-row is-${tone}`}
+                                onClick={() => setSelectedTx(tx)}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    setSelectedTx(tx);
+                                  }
+                                }}
+                              >
+                                {/* 1. Direction + Amount + Balance After */}
+                                <div className="tx-lr-amount">
+                                  <span className={`tx-lr-dir is-${tone}`} aria-hidden="true">
+                                    {isDebit ? (
+                                      <ArrowUpRight size={14} />
+                                    ) : isVerified ? (
+                                      <ArrowDownLeft size={14} />
+                                    ) : isFailed ? (
+                                      <AlertCircle size={14} />
+                                    ) : (
+                                      <RotateCcw size={13} />
+                                    )}
+                                  </span>
+                                  <div className="tx-amount-cell">
+                                    <span className={`tx-amount-val is-${tone}`}>
+                                      {isDebit
+                                        ? `- ${formatINR(tx.amount)}`
+                                        : isVerified
+                                          ? `+ ${formatINR(tx.amount)}`
+                                          : formatINR(tx.amount)}
+                                    </span>
+                                    {tx.balanceAfter != null && (
+                                      <span className="tx-bal-after">
+                                        Bal: {formatINR(tx.balanceAfter)}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* 2. Receipt / Method / Razorpay Ref */}
+                                <div className="tx-lr-details">
+                                  <div className="tx-lr-ref-row">
+                                    <span className={`tx-ref-badge is-${tone}`}>{primaryRef}</span>
+                                    {tx.ref && !isDebit && (
+                                      <button
+                                        type="button"
+                                        className="tx-copy-icon-btn"
+                                        onClick={(e) => handleCopy(tx.ref, tx.ref, e)}
+                                        title={`Copy Ref: ${tx.ref}`}
+                                        aria-label="Copy Reference ID"
+                                      >
+                                        {copyFeedback === tx.ref ? (
+                                          <Check size={12} color="#059669" />
+                                        ) : (
+                                          <Copy size={12} />
+                                        )}
+                                      </button>
+                                    )}
+                                    <span className="tx-purpose-line" title={tx.paymentMode || ''}>
+                                      <CreditCard size={11} />
+                                      <span>
+                                        {tx.paymentMode ||
+                                          (isDebit ? 'Automated Daily Burn' : 'Razorpay Gateway')}
+                                      </span>
+                                    </span>
+                                  </div>
+                                  <div className="tx-lr-sub-row">
+                                    {showSubUtr && (
+                                      <span className="tx-lr-utr-tag" title={tx.ref}>
+                                        {tx.ref}
+                                      </span>
+                                    )}
+                                    {(tx.failureReason || tx.description) && (
+                                      <span
+                                        className={`tx-lr-desc ${isFailed ? 'is-failed' : ''}`}
+                                        title={tx.failureReason || tx.description}
+                                      >
+                                        {tx.failureReason || tx.description}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* 3. Status + Timestamp */}
+                                <div className="tx-lr-status">
+                                  {renderStatusBadge(tx)}
+                                  <span className="tx-time-text">
+                                    {formatIndianDateTime(tx.date, tx.createdAt || tx.createdAtRaw)}
+                                  </span>
+                                </div>
+
+                                {/* 4. Quick Row Actions */}
+                                <div
+                                  className="tx-row-actions tx-lr-actions"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <button
+                                    type="button"
+                                    className="desk-action-btn tx-icon-btn"
+                                    onClick={() => setSelectedTx(tx)}
+                                    title="Inspect full transaction details"
+                                    aria-label="Inspect transaction"
+                                  >
+                                    <Eye size={14} />
+                                  </button>
+
+                                  {isVerified && (
+                                    <button
+                                      type="button"
+                                      className="desk-action-btn tx-icon-btn tx-btn-emerald"
+                                      onClick={() => setActiveReceipt(tx)}
+                                      title="View & print official tax receipt"
+                                      aria-label="View tax receipt"
+                                    >
+                                      <Printer size={14} />
+                                    </button>
+                                  )}
+
+                                  {isFailed && (
+                                    <button
+                                      type="button"
+                                      className="tx-topup-btn"
+                                      onClick={(e) => handleManualCredit(tx, e)}
+                                      title="Sales assisted credit recovery"
+                                    >
+                                      <Plus size={12} />
+                                      <span>Top-Up</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {(hiddenCount > 0 || (showAllEntries && group.entries.length > DEFAULT_VISIBLE_TX_PER_BOX)) && (
+                            <button
+                              type="button"
+                              className="tx-cust-more-btn"
+                              onClick={() => toggleGroupExpandRows(group.key)}
+                            >
+                              {showAllEntries ? (
+                                <>
+                                  <ChevronUp size={14} />
+                                  <span>Show latest {DEFAULT_VISIBLE_TX_PER_BOX} entries</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ChevronDown size={14} />
+                                  <span>
+                                    Show {hiddenCount} older{' '}
+                                    {hiddenCount === 1 ? 'entry' : 'entries'} ({group.entries.length}{' '}
+                                    total)
+                                  </span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+
+              {groupedTotalPages > 1 && (
+                <div className="tx-grouped-pagination">
+                  <button
+                    type="button"
+                    className="desk-action-btn"
+                    disabled={safeGroupedPage <= 1}
+                    onClick={() => setGroupedPage((p) => Math.max(1, p - 1))}
+                  >
+                    <ChevronLeft size={14} />
+                    <span>Prev</span>
+                  </button>
+                  <span className="tx-mobile-page-label">
+                    Page {safeGroupedPage} of {groupedTotalPages} ({customerGroups.length} customers)
+                  </span>
+                  <button
+                    type="button"
+                    className="desk-action-btn"
+                    disabled={safeGroupedPage >= groupedTotalPages}
+                    onClick={() => setGroupedPage((p) => Math.min(groupedTotalPages, p + 1))}
+                  >
+                    <span>Next</span>
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* 4A. Desktop & Tablet Clean 5-Column Table (> 768px) */}
+          <div className="desk-table-card tx-table-card tx-desktop-table-wrap">
         <SmartTable
           title="Master Transaction Ledger"
           exportFilename="master-transactions"
@@ -1180,6 +1740,8 @@ export default function MasterTransactionLogsDesk({
           </>
         )}
       </div>
+        </>
+      )}
 
       {/* 5. SLIDE-OVER 360° TRANSACTION INSPECTOR DRAWER */}
       <CleanSlideDrawer

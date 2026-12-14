@@ -454,6 +454,7 @@
 [data-admin-theme="dark"] .appr-kpi-card,
 [data-admin-theme="dark"] .tx-table-card,
 [data-admin-theme="dark"] .tx-kpi-card,
+[data-admin-theme="dark"] .tx-cust-box,
 [data-admin-theme="dark"] .wallet-table-card,
 [data-admin-theme="dark"] .wallet-kpi-card,
 [data-admin-theme="dark"] .ov-kpi-card,
@@ -480,10 +481,48 @@
 [data-admin-theme="dark"] .sa-table-header,
 [data-admin-theme="dark"] .desk-card-header,
 [data-admin-theme="dark"] .marketing-card-header,
-[data-admin-theme="dark"] .graphics-card-header {
+[data-admin-theme="dark"] .graphics-card-header,
+[data-admin-theme="dark"] .tx-cust-box-head {
   background: #0f172a !important;
   border-bottom-color: #1e293b !important;
   color: #f8fafc !important;
+}
+
+[data-admin-theme="dark"] .tx-view-switch {
+  background: #0f172a !important;
+  border-color: #1e293b !important;
+}
+
+[data-admin-theme="dark"] .tx-view-switch-btn.active {
+  background: #1e293b !important;
+  color: #a5b4fc !important;
+}
+
+[data-admin-theme="dark"] .tx-cust-metric.is-balance,
+[data-admin-theme="dark"] .tx-cust-entry-count,
+[data-admin-theme="dark"] .tx-lr-utr-tag {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  color: #e2e8f0 !important;
+}
+
+[data-admin-theme="dark"] .tx-code-pill {
+  background: rgba(148, 163, 184, 0.16) !important;
+  color: #f1f5f9 !important;
+}
+
+[data-admin-theme="dark"] .tx-ledger-row {
+  border-bottom-color: #1e293b !important;
+}
+
+[data-admin-theme="dark"] .tx-ledger-row:hover,
+[data-admin-theme="dark"] .tx-cust-more-btn {
+  background: rgba(30, 41, 59, 0.55) !important;
+  border-top-color: #1e293b !important;
+}
+
+[data-admin-theme="dark"] .tx-cust-more-btn {
+  color: #a5b4fc !important;
 }
 
 /* Headings & Text inside Dark Admin Scope */
