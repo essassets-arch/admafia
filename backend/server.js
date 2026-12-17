@@ -233,7 +233,18 @@ app.use(attachOptionalAuth);
 
 // 4. Multi-Tier Distributed Rate Limiters (Redis-backed with resilient in-memory fail-safe fallback)
 const globalApiLimiter = createRateLimiter({ name: 'api_global', maxRequests: 300, windowSeconds: 60 });
-const loginBruteForceLimiter = createRateLimiter({ name: 'auth_login', maxRequests: 10, windowSeconds: 300 });
+const loginAccountLimiter = createRateLimiter({
+  name: 'auth_login_acct',
+  maxRequests: 10,
+  windowSeconds: 300,
+  keyFn: (req, ip) => {
+    const rawId = String(req.body?.identifier || req.body?.username || '').trim().toLowerCase().slice(0, 64);
+    const safeId = rawId.replace(/[^a-z0-9@._+-]/g, '_') || '_anon';
+    return `${ip}:${safeId}`;
+  },
+});
+const loginIpStuffingLimiter = createRateLimiter({ name: 'auth_login_ip', maxRequests: 40, windowSeconds: 300 });
+const loginBruteForceLimiter = [loginAccountLimiter, loginIpStuffingLimiter];
 const registerAbuseLimiter = createRateLimiter({ name: 'auth_register', maxRequests: 12, windowSeconds: 900 });
 const paymentOrderLimiter = createRateLimiter({ name: 'rzp_order', maxRequests: 35, windowSeconds: 300 });
 const paymentVerifyLimiter = createRateLimiter({ name: 'rzp_verify', maxRequests: 40, windowSeconds: 300 });

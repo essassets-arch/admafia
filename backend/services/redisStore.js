@@ -102,6 +102,34 @@ class RedisConnection {
     this.lastRetryAt = 0;
   }
 
+  /**
+   * Hard-resets the TCP socket, clears partial RESP bytes, and fails all in-flight
+   * commands so a command timeout or protocol framing error can NEVER leave the
+   * Redis pipeline off-by-one desynchronized.
+   */
+  resetSocket(err, targetSock = null) {
+    if (targetSock && this.socket && this.socket !== targetSock) {
+      return;
+    }
+    const reason = err instanceof Error ? err : new Error(String(err || 'Redis socket reset'));
+    this.lastError = reason.message;
+    this.connected = false;
+    const sockToClose = this.socket || targetSock;
+    this.socket = null;
+    this.buffer = Buffer.alloc(0);
+    const pending = this.queue.splice(0, this.queue.length);
+    if (sockToClose && !sockToClose.destroyed) {
+      try {
+        sockToClose.destroy();
+      } catch {
+        // Ignore destroy errors
+      }
+    }
+    for (const entry of pending) {
+      entry.reject(reason);
+    }
+  }
+
   async ensureConnected() {
     if (!this.cfg) return false;
     if (this.connected && this.socket && !this.socket.destroyed) return true;
@@ -124,33 +152,35 @@ class RedisConnection {
 
       sock.setTimeout(2500);
       sock.on('timeout', () => {
-        this.lastError = 'Redis socket timeout';
-        sock.destroy();
+        this.resetSocket(new Error('Redis socket timeout'), sock);
         finish(false);
       });
 
       sock.on('error', (err) => {
-        this.lastError = err.message;
-        this.connected = false;
-        while (this.queue.length > 0) {
-          this.queue.shift().reject(err);
-        }
+        this.resetSocket(err, sock);
         finish(false);
       });
 
       sock.on('close', () => {
-        this.connected = false;
-        while (this.queue.length > 0) {
-          this.queue.shift().reject(new Error('Redis connection closed'));
-        }
+        this.resetSocket(new Error('Redis connection closed'), sock);
         finish(false);
       });
 
       sock.on('data', (chunk) => {
+        if (this.socket !== sock) return;
         this.buffer = Buffer.concat([this.buffer, chunk]);
-        while (this.queue.length > 0) {
+        while (this.buffer.length > 0) {
+          if (this.queue.length === 0) {
+            // Unsolicited or late reply on an idle socket indicates pipeline drift; reset immediately
+            this.resetSocket(new Error('Redis unsolicited reply detected'), sock);
+            return;
+          }
           const parsed = parseRespReply(this.buffer, 0);
           if (!parsed) break;
+          if (parsed.error && String(parsed.error.message || '').startsWith('Unexpected RESP prefix:')) {
+            this.resetSocket(parsed.error, sock);
+            return;
+          }
           this.buffer = this.buffer.subarray(parsed.nextOffset);
           const pending = this.queue.shift();
           if (parsed.error) pending.reject(parsed.error);
@@ -160,6 +190,7 @@ class RedisConnection {
 
       sock.once(this.cfg.isTls ? 'secureConnect' : 'connect', async () => {
         sock.setTimeout(0);
+        this.buffer = Buffer.alloc(0);
         this.socket = sock;
         try {
           if (this.cfg.password) {
@@ -171,13 +202,15 @@ class RedisConnection {
           if (this.cfg.db > 0) {
             await this.sendRaw(['SELECT', String(this.cfg.db)]);
           }
+          if (this.socket !== sock || sock.destroyed) {
+            finish(false);
+            return;
+          }
           this.connected = true;
           this.lastError = null;
           finish(true);
         } catch (authErr) {
-          this.lastError = authErr.message;
-          this.connected = false;
-          sock.destroy();
+          this.resetSocket(authErr, sock);
           finish(false);
         }
       });
@@ -191,10 +224,12 @@ class RedisConnection {
       if (!this.socket || this.socket.destroyed) {
         return reject(new Error('Redis socket unavailable'));
       }
+      const activeSock = this.socket;
       const timer = setTimeout(() => {
-        const idx = this.queue.indexOf(entry);
-        if (idx !== -1) this.queue.splice(idx, 1);
-        reject(new Error('Redis command timeout'));
+        // CRITICAL: Never splice a single timed-out entry out of this.queue while keeping
+        // the TCP socket open — the delayed Redis response would shift all subsequent replies
+        // off-by-one! Always hard-reset the socket on command timeout.
+        this.resetSocket(new Error('Redis command timeout'), activeSock);
       }, 2500);
       const entry = {
         resolve: (v) => {
@@ -207,7 +242,11 @@ class RedisConnection {
         },
       };
       this.queue.push(entry);
-      this.socket.write(encodeRespCommand(args));
+      try {
+        activeSock.write(encodeRespCommand(args));
+      } catch (writeErr) {
+        this.resetSocket(writeErr, activeSock);
+      }
     });
   }
 
@@ -217,6 +256,18 @@ class RedisConnection {
     return this.sendRaw(args);
   }
 }
+
+// Atomic single-round-trip fixed-window counter with guaranteed positive TTL.
+// Prevents race conditions and auto-heals any legacy key missing an expiration (ttl = -1).
+const INCR_WITH_TTL_LUA = [
+  "local c = redis.call('INCR', KEYS[1])",
+  "local t = redis.call('TTL', KEYS[1])",
+  "if c == 1 or t < 0 then",
+  "  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))",
+  "  t = tonumber(ARGV[1])",
+  "end",
+  "return {c, t}",
+].join('\n');
 
 let singleton = null;
 function getClient() {
@@ -229,19 +280,20 @@ function getClient() {
 }
 
 export async function incrWithTtl(key, ttlSec) {
+  const safeTtl = Math.max(1, Math.ceil(Number(ttlSec) || 60));
   const client = getClient();
   if (client) {
     try {
-      const count = await client.command(['INCR', key]);
-      if (count === 1) {
-        await client.command(['EXPIRE', key, String(Math.max(1, Math.ceil(ttlSec)))]);
-      } else {
-        const currentTtl = await client.command(['TTL', key]);
-        if (currentTtl === -1) {
-          await client.command(['EXPIRE', key, String(Math.max(1, Math.ceil(ttlSec)))]);
+      const reply = await client.command(['EVAL', INCR_WITH_TTL_LUA, '1', key, String(safeTtl)]);
+      if (Array.isArray(reply) && reply.length >= 2) {
+        const count = Number(reply[0]);
+        const ttl = Number(reply[1]);
+        if (Number.isFinite(count) && count >= 1 && Number.isFinite(ttl) && ttl >= 0) {
+          return { count, ttl: Math.max(1, Math.min(safeTtl, ttl || safeTtl)), backend: 'redis' };
         }
       }
-      return { count: Number(count), backend: 'redis' };
+      // Unexpected reply shape indicates framing/protocol drift — reset socket cleanly
+      client.resetSocket(new Error('Unexpected EVAL reply shape in incrWithTtl'));
     } catch {
       // Fall back cleanly to memoryStore if Redis transiently drops
     }
@@ -250,12 +302,13 @@ export async function incrWithTtl(key, ttlSec) {
   const now = Date.now();
   const existing = memoryStore.get(key);
   if (!existing || (existing.expiresAt && existing.expiresAt <= now)) {
-    const next = { value: 1, expiresAt: now + Math.max(1, ttlSec) * 1000 };
+    const next = { value: 1, expiresAt: now + safeTtl * 1000 };
     memoryStore.set(key, next);
-    return { count: 1, backend: 'memory' };
+    return { count: 1, ttl: safeTtl, backend: 'memory' };
   }
   existing.value = Number(existing.value || 0) + 1;
-  return { count: existing.value, backend: 'memory' };
+  const remainingSec = existing.expiresAt ? Math.max(1, Math.ceil((existing.expiresAt - now) / 1000)) : safeTtl;
+  return { count: existing.value, ttl: remainingSec, backend: 'memory' };
 }
 
 export async function setKeyEx(key, value, ttlSec) {

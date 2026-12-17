@@ -235,9 +235,13 @@ export function createRateLimiter({ name, maxRequests, windowSeconds, keyFn }) {
     const key = `rl:${name}:${subject}`;
 
     let count = 0;
+    let retryAfterSec = windowSeconds;
     try {
       const out = await incrWithTtl(key, windowSeconds);
       count = Number(out?.count || 0);
+      if (Number.isFinite(Number(out?.ttl)) && Number(out.ttl) > 0) {
+        retryAfterSec = Math.max(1, Math.min(windowSeconds, Math.ceil(Number(out.ttl))));
+      }
     } catch {
       // Fail-safe to in-memory counter instead of failing open!
       count = incrEmergencyMemoryRate(key, windowSeconds);
@@ -248,19 +252,19 @@ export function createRateLimiter({ name, maxRequests, windowSeconds, keyFn }) {
     res.setHeader('X-RateLimit-Remaining', String(remaining));
 
     if (count > maxRequests) {
-      res.setHeader('Retry-After', String(windowSeconds));
+      res.setHeader('Retry-After', String(retryAfterSec));
       SecurityEventLog.create({
         category: 'RATE_LIMIT',
         ipAddress: ip,
         path: req.originalUrl || req.path,
         method: req.method,
-        detail: `Limiter [${name}] tripped (${count}/${maxRequests} per ${windowSeconds}s)`,
+        detail: `Limiter [${name}] tripped (${count}/${maxRequests} per ${windowSeconds}s, retry=${retryAfterSec}s)`,
       }).catch(() => {});
       return res.status(429).json({
         ok: false,
         code: 'RATE_LIMIT_EXCEEDED',
-        error: `Too many requests. Please retry after ${windowSeconds} seconds.`,
-        retryAfterSeconds: windowSeconds,
+        error: `Too many requests. Please retry after ${retryAfterSec} seconds.`,
+        retryAfterSeconds: retryAfterSec,
       });
     }
 
