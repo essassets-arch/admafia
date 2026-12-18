@@ -6313,6 +6313,11 @@ app.listen(PORT, () => {
     })
     .catch((err) => {
       console.error('Failed to initialize MongoDB database:', err);
+      // Never remain alive as a zombie HTTP 500 process with a permanently rejected databaseReady
+      // promise after a cold VPS reboot — exit non-zero so Docker `restart: always` cleanly retries.
+      if (process.env.NODE_ENV !== 'test') {
+        setTimeout(() => process.exit(1), 250);
+      }
     });
 });
 

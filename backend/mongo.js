@@ -86,7 +86,7 @@ export async function initMongo() {
 
   initPromise = (async () => {
     const inDocker = fs.existsSync('/.dockerenv');
-    const maxAttempts = inDocker || process.env.NODE_ENV === 'production' ? 12 : 3;
+    const maxAttempts = inDocker || process.env.NODE_ENV === 'production' ? 40 : 3;
     const mongoUri = resolveAuthoritativeMongoUri();
 
     try {
@@ -127,6 +127,7 @@ export async function initMongo() {
 
         mongoose.connection.removeAllListeners('error');
         mongoose.connection.removeAllListeners('disconnected');
+        mongoose.connection.removeAllListeners('reconnected');
 
         mongoose.connection.on('error', (err) => {
           console.warn('[MongoDB] Connection error event:', err.message);
@@ -139,6 +140,13 @@ export async function initMongo() {
           mongoStatus.connected = false;
           isConnected = false;
           initPromise = null;
+        });
+
+        mongoose.connection.on('reconnected', () => {
+          console.log('[MongoDB] Reconnected to MongoDB server.');
+          mongoStatus.connected = true;
+          mongoStatus.lastError = null;
+          isConnected = true;
         });
 
         return mongoStatus;
