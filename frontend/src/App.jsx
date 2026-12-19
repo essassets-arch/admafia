@@ -30,6 +30,7 @@ const MarketingLayout = lazyWithRetry(() => import('./marketing/MarketingLayout'
 const GraphicsLayout = lazyWithRetry(() => import('./graphics/GraphicsLayout'));
 const SuperAdminLayout = lazyWithRetry(() => import('./superadmin/SuperAdminLayout'));
 const AdminLoginPage = lazyWithRetry(() => import('./admin/AdminLoginPage'));
+const LegalDocumentPage = lazyWithRetry(() => import('./components/LegalDocumentPage'));
 const CustomerAuthShell = lazyWithRetry(() =>
   import('./portal/AuthPages').then((mod) => ({ default: mod?.CustomerAuthShell }))
 );
@@ -209,7 +210,36 @@ const platformPages = [
 const resolveView = () => {
   if (typeof window === 'undefined') return 'landing';
   const h = (window.location.hash || '').toLowerCase();
-  const p = (window.location.pathname || '').toLowerCase();
+  const p = (window.location.pathname || '').toLowerCase().replace(/\/+$/, '') || '/';
+
+  // 0. Public Legal & Policy Pages (/terms, /privacy, /refund-policy)
+  // Always accessible directly regardless of active customer or staff session
+  if (
+    p === '/terms' ||
+    p === '/terms-and-conditions' ||
+    p === '/terms-of-service' ||
+    h === '#terms' ||
+    h === '#/terms'
+  ) {
+    return 'legal-terms';
+  }
+  if (
+    p === '/privacy' ||
+    p === '/privacy-policy' ||
+    h === '#privacy' ||
+    h === '#/privacy'
+  ) {
+    return 'legal-privacy';
+  }
+  if (
+    p === '/refund-policy' ||
+    p === '/refunds' ||
+    p === '/cancellation-policy' ||
+    h === '#refund-policy' ||
+    h === '#/refund-policy'
+  ) {
+    return 'legal-refund';
+  }
 
   // 1. Direct redirect to normal website if on /app/lead#login or any /app with #login, #signout, or #logout
   // Per User Request: "on https://admafia.marketing/app/lead#login sign out redirect to direct normal website"
@@ -892,6 +922,37 @@ export default function App({ initialCountry = null } = {}) {
           onBackToLogin={() => {
             try { window.history.pushState({}, '', '/#login'); } catch (e) {}
             setCurrentView('login');
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  // View: Dedicated Legal & Policy Pages (/terms, /privacy, /refund-policy)
+  if (currentView === 'legal-terms' || currentView === 'legal-privacy' || currentView === 'legal-refund') {
+    const legalDocKey =
+      currentView === 'legal-privacy'
+        ? 'privacy'
+        : currentView === 'legal-refund'
+          ? 'refund-policy'
+          : 'terms';
+    return (
+      <Suspense fallback={<WorkspaceChunkLoader label="Loading legal document..." />}>
+        <LegalDocumentPage
+          docKey={legalDocKey}
+          dailyRate={dailyRate}
+          onNavigateLegal={(path, key) => {
+            const nextView =
+              key === 'privacy'
+                ? 'legal-privacy'
+                : key === 'refund-policy'
+                  ? 'legal-refund'
+                  : 'legal-terms';
+            navigateTo(path, nextView);
+          }}
+          onBackToHome={() => {
+            if (typeof document !== 'undefined') document.title = site.title;
+            openPublicWebsitePreview();
           }}
         />
       </Suspense>
@@ -1907,6 +1968,39 @@ export default function App({ initialCountry = null } = {}) {
                     <span>WhatsApp Support</span>
                   </a>
                 </li>
+                <li>
+                  <a
+                    href="/terms"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateTo('/terms', 'legal-terms');
+                    }}
+                  >
+                    <span>Terms &amp; Conditions</span>
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/privacy"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateTo('/privacy', 'legal-privacy');
+                    }}
+                  >
+                    <span>Privacy Policy</span>
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/refund-policy"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateTo('/refund-policy', 'legal-refund');
+                    }}
+                  >
+                    <span>Refund &amp; Cancellation Policy</span>
+                  </a>
+                </li>
               </ul>
             </div>
           </div>
@@ -1915,6 +2009,37 @@ export default function App({ initialCountry = null } = {}) {
             <div>
               <span>&copy; {new Date().getFullYear()} {site.name}. All rights reserved.</span>
             </div>
+            <nav className="footer-legal-links" aria-label="Legal & Policies">
+              <a
+                href="/terms"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo('/terms', 'legal-terms');
+                }}
+              >
+                Terms &amp; Conditions
+              </a>
+              <span aria-hidden="true" className="footer-legal-sep">&middot;</span>
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo('/privacy', 'legal-privacy');
+                }}
+              >
+                Privacy Policy
+              </a>
+              <span aria-hidden="true" className="footer-legal-sep">&middot;</span>
+              <a
+                href="/refund-policy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo('/refund-policy', 'legal-refund');
+                }}
+              >
+                Refund Policy
+              </a>
+            </nav>
           </div>
         </div>
       </footer>

@@ -1605,6 +1605,31 @@ details p {
   color: #64748b;
 }
 
+.footer-legal-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.footer-legal-links a {
+  color: #94a3b8;
+  text-decoration: none;
+  font-weight: 500;
+  transition: color 0.16s ease;
+}
+
+.footer-legal-links a:hover {
+  color: #ffb800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.footer-legal-sep {
+  color: #475569;
+  user-select: none;
+}
+
 @media (max-width: 990px) {
   .desktop-nav-menu {
     display: none;
